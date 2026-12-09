@@ -68,6 +68,9 @@ impl VM {
                 self.input_buffer.extend(text.as_bytes());
                 self.input_buffer.extend(b"\x1b[201~");
             }
+            Event::Paste(text) if self.tty_input_enabled => {
+                self.input_buffer.extend(text.as_bytes());
+            }
             _ => {}
         }
     }
@@ -95,52 +98,58 @@ impl VM {
                 KeyCode::Char('x' | 'X') => self.keyboard_state.x = true,
                 _ => {}
             }
-        } else {
-            // Crossterm also represents a quickly typed Esc followed by a
-            // character as Alt+character. Preserve that escape for terminal
-            // applications which use Esc to leave an input mode.
-            if key.modifiers.contains(KeyModifiers::ALT)
-                && matches!(key.code, KeyCode::Char(_) | KeyCode::Enter
-                    | KeyCode::Backspace | KeyCode::Tab | KeyCode::Esc)
+            // Games poll the legacy key flags. A text application opts into
+            // character input by reading TTY_IN_STATUS or TTY_IN_POP.
+            if !self.tty_input_enabled || !matches!(key.code, KeyCode::Char(_)
+                | KeyCode::Enter | KeyCode::Backspace | KeyCode::Tab | KeyCode::Esc)
             {
-                self.input_buffer.push_back(27);
+                return;
             }
-            match key.code {
-                KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) && c.is_ascii() => {
-                    // Crossterm reports e.g. LF as Ctrl-J and EOF as Ctrl-D.
-                    // Preserve their control codes for guest terminal drivers.
-                    let byte = if c == '?' { 127 } else { c.to_ascii_uppercase() as u8 & 31 };
-                    self.input_buffer.push_back(byte);
-                }
-                KeyCode::Char(c) => {
-                    let mut octets = [0u8; 4];
-                    self.input_buffer.extend(c.encode_utf8(&mut octets).as_bytes());
-                }
-                KeyCode::Enter => self.input_buffer.push_back(b'\n'),
-                KeyCode::Backspace => self.input_buffer.push_back(8),
-                KeyCode::Tab => self.input_buffer.push_back(b'\t'),
-                KeyCode::Up => self.input_buffer.extend(b"\x1b[A"),
-                KeyCode::Down => self.input_buffer.extend(b"\x1b[B"),
-                KeyCode::Right => self.input_buffer.extend(b"\x1b[C"),
-                KeyCode::Left => self.input_buffer.extend(b"\x1b[D"),
-                KeyCode::Home => self.input_buffer.extend(b"\x1b[H"),
-                KeyCode::End => self.input_buffer.extend(b"\x1b[F"),
-                KeyCode::Delete => self.input_buffer.extend(b"\x1b[3~"),
-                KeyCode::Insert => self.input_buffer.extend(b"\x1b[2~"),
-                KeyCode::PageUp => self.input_buffer.extend(b"\x1b[5~"),
-                KeyCode::PageDown => self.input_buffer.extend(b"\x1b[6~"),
-                KeyCode::BackTab => self.input_buffer.extend(b"\x1b[Z"),
-                KeyCode::F(number @ 1..=12) => {
-                    let sequences: [&[u8]; 12] = [
-                        b"\x1bOP", b"\x1bOQ", b"\x1bOR", b"\x1bOS",
-                        b"\x1b[15~", b"\x1b[17~", b"\x1b[18~", b"\x1b[19~",
-                        b"\x1b[20~", b"\x1b[21~", b"\x1b[23~", b"\x1b[24~",
-                    ];
-                    self.input_buffer.extend(sequences[usize::from(number - 1)]);
-                }
-                KeyCode::Esc => self.input_buffer.push_back(27),
-                _ => {}
+        }
+        // Crossterm also represents a quickly typed Esc followed by a
+        // character as Alt+character. Preserve that escape for terminal
+        // applications which use Esc to leave an input mode.
+        if key.modifiers.contains(KeyModifiers::ALT)
+            && matches!(key.code, KeyCode::Char(_) | KeyCode::Enter
+                | KeyCode::Backspace | KeyCode::Tab | KeyCode::Esc)
+        {
+            self.input_buffer.push_back(27);
+        }
+        match key.code {
+            KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) && c.is_ascii() => {
+                // Crossterm reports e.g. LF as Ctrl-J and EOF as Ctrl-D.
+                // Preserve their control codes for guest terminal drivers.
+                let byte = if c == '?' { 127 } else { c.to_ascii_uppercase() as u8 & 31 };
+                self.input_buffer.push_back(byte);
             }
+            KeyCode::Char(c) => {
+                let mut octets = [0u8; 4];
+                self.input_buffer.extend(c.encode_utf8(&mut octets).as_bytes());
+            }
+            KeyCode::Enter => self.input_buffer.push_back(b'\n'),
+            KeyCode::Backspace => self.input_buffer.push_back(8),
+            KeyCode::Tab => self.input_buffer.push_back(b'\t'),
+            KeyCode::Up => self.input_buffer.extend(b"\x1b[A"),
+            KeyCode::Down => self.input_buffer.extend(b"\x1b[B"),
+            KeyCode::Right => self.input_buffer.extend(b"\x1b[C"),
+            KeyCode::Left => self.input_buffer.extend(b"\x1b[D"),
+            KeyCode::Home => self.input_buffer.extend(b"\x1b[H"),
+            KeyCode::End => self.input_buffer.extend(b"\x1b[F"),
+            KeyCode::Delete => self.input_buffer.extend(b"\x1b[3~"),
+            KeyCode::Insert => self.input_buffer.extend(b"\x1b[2~"),
+            KeyCode::PageUp => self.input_buffer.extend(b"\x1b[5~"),
+            KeyCode::PageDown => self.input_buffer.extend(b"\x1b[6~"),
+            KeyCode::BackTab => self.input_buffer.extend(b"\x1b[Z"),
+            KeyCode::F(number @ 1..=12) => {
+                let sequences: [&[u8]; 12] = [
+                    b"\x1bOP", b"\x1bOQ", b"\x1bOR", b"\x1bOS",
+                    b"\x1b[15~", b"\x1b[17~", b"\x1b[18~", b"\x1b[19~",
+                    b"\x1b[20~", b"\x1b[21~", b"\x1b[23~", b"\x1b[24~",
+                ];
+                self.input_buffer.extend(sequences[usize::from(number - 1)]);
+            }
+            KeyCode::Esc => self.input_buffer.push_back(27),
+            _ => {}
         }
     }
 
@@ -217,7 +226,9 @@ impl VM {
         self.terminal_raw_mode = true;
         self.terminal_saved_screen = true;
 
-        // Clear keyboard state when entering TEXT40 mode
+        // A new screen starts with game-key polling. Its first TTY input
+        // register read opts into text, independently of the previous mode.
+        self.tty_input_enabled = false;
         self.clear_keyboard_state();
 
         // Clear the screen
@@ -320,6 +331,24 @@ mod tests {
         vm.accept_terminal_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert!(vm.keyboard_state.up);
         assert!(!vm.terminal_quit_requested);
+    }
+
+    #[test]
+    fn text40_character_input_coexists_with_polled_game_keys() {
+        let mut vm = VM::with_memory_size(64, 4096);
+        vm.display_mode = DISP_TEXT40;
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        vm.accept_terminal_key(key(KeyCode::Char('x')));
+        assert!(vm.keyboard_state.x && vm.input_buffer.is_empty());
+        vm.tty_input_enabled = true;
+        vm.accept_terminal_key(key(KeyCode::Up));
+        assert!(vm.keyboard_state.up && vm.input_buffer.is_empty());
+        vm.accept_terminal_key(key(KeyCode::Char('Z')));
+        assert!(vm.keyboard_state.z);
+        vm.accept_terminal_key(key(KeyCode::Backspace));
+        vm.accept_terminal_event(Event::Paste("go".into()));
+        vm.accept_terminal_key(key(KeyCode::Enter));
+        assert_eq!(vm.input_buffer.iter().copied().collect::<Vec<_>>(), b"Z\x08go\n");
     }
 
     #[test]
