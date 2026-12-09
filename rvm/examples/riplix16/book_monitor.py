@@ -60,11 +60,23 @@ def main():
     parser.add_argument("--then", action="append", default=[], metavar="COMMAND",
                         help="monitor command after the visitor stops, e.g. REGS or C")
     parser.add_argument("--frame", type=Path, help="save the first guest presentation as .png or .rgb565")
+    parser.add_argument("--last-frame", type=Path, help="save the last guest RGB presentation")
+    parser.add_argument("--text40", type=Path, metavar="FILE",
+                        help="save the last guest TEXT40 flush as .txt or .json (character/attribute cells)")
+    parser.add_argument("--stop-after", type=int, metavar="N",
+                        help="send panel STOP after N guest instructions, counting from entry")
     args = parser.parse_args()
-    if (args.sheet or args.live) and (args.then or args.frame):
-        parser.error("--then and --frame are checks for automated runs")
-    if args.frame and args.frame.suffix not in (".png", ".rgb565"):
-        parser.error("--frame needs a .png or .rgb565 file")
+    captures = [path for path in (args.frame, args.last_frame, args.text40) if path]
+    if (args.sheet or args.live) and (args.then or captures or args.stop_after is not None):
+        parser.error("capture, counted STOP and --then are for automated runs")
+    if any(path.suffix not in (".png", ".rgb565") for path in (args.frame, args.last_frame) if path):
+        parser.error("RGB capture needs a .png or .rgb565 file")
+    if args.text40 and args.text40.suffix not in (".txt", ".json"):
+        parser.error("--text40 needs a .txt or .json file")
+    if len({path.resolve() for path in captures}) != len(captures):
+        parser.error("each capture needs a separate output file")
+    if args.stop_after is not None and not 0 <= args.stop_after <= 2**64 - 1:
+        parser.error("--stop-after needs a nonnegative 64-bit instruction count")
     if any(not s.strip() or not s.isascii() or "\n" in s or "\r" in s for s in args.then):
         parser.error("each --then must be one monitor command")
     job = json.loads(args.listing.read_text())
@@ -94,8 +106,9 @@ def main():
             return
 
         replay = job.get("keys")
+        symbols = json.loads((work / "symbols.json").read_text())["code"]
         session = {
-            "read_key": json.loads((work / "symbols.json").read_text())["code"]["read_key"],
+            "read_key": symbols["read_key"],
             "deposits": "\r".join(sheet[:-1]) + "\r",
             "go": sheet[-1],
             "entry": job["code"][0][:2],
@@ -103,6 +116,9 @@ def main():
             "keys": json.dumps(replay) if isinstance(replay, list) else replay,
             "then": args.then,
             "frame": str(args.frame.resolve()) if args.frame else None,
+            "last_frame": str(args.last_frame.resolve()) if args.last_frame else None,
+            "text40": str(args.text40.resolve()) if args.text40 else None,
+            "stop_after": args.stop_after,
         }
         driver = root / "target/release/examples/book_console"
         if not driver.is_file():

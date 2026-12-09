@@ -110,7 +110,8 @@ impl VM {
         false
     }
 
-    pub(super) fn panel_status(&self) -> u16 {
+    /// Host view of the suspension reason exposed to the monitor at D 0:000B.
+    pub fn panel_status(&self) -> u16 {
         self.panel
             .as_ref()
             .and_then(|p| p.suspended.as_ref())

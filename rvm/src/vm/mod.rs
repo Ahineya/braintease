@@ -34,6 +34,8 @@ pub struct VM {
     pub devices: crate::devices::DeviceState,
     pub executed_instructions: u64,
     pub presented_frames: u64,
+    /// Completed native TEXT40 flushes, independently of RGB presentations.
+    pub presented_text_pages: u64,
     pub device_error: Option<String>,
     pub host_input_enabled: bool,
     /// Forward Ctrl-C to a guest terminal rather than stopping the host.
@@ -174,6 +176,7 @@ impl VM {
             mmu_pending: None,
             executed_instructions: 0,
             presented_frames: 0,
+            presented_text_pages: 0,
             device_error: None,
             host_input_enabled: true,
             guest_ctrl_c: false,
@@ -704,6 +707,7 @@ impl VM {
         self.reset_machine_state();
         self.executed_instructions = 0;
         self.presented_frames = 0;
+        self.presented_text_pages = 0;
         self.memory.fill(0);
         self.panel = None;
     }

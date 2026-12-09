@@ -91,11 +91,12 @@ impl VM {
             return; // Display not in TEXT40 mode or not enabled
         }
 
+        self.presented_text_pages += 1;
         if self.terminal_raw_mode {
             // Render to actual terminal in TEXT40 mode
             let mut stderr = io::stderr();
 
-            let snapshot = Text40Snapshot::from_memory(&self.memory, self.presented_frames);
+            let snapshot = Text40Snapshot::from_memory(&self.memory, self.presented_text_pages);
             if let Err(error) = snapshot.render(&mut stderr) {
                 self.device_error = Some(format!("Rendering TEXT40: {error}"));
             }
