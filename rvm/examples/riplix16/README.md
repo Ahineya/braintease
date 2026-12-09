@@ -20,16 +20,22 @@ cargo build --release --locked --manifest-path src/ripple-asm/Cargo.toml --bins
 ## First experiment
 
 Press Return after each command. All operands are hexadecimal. The monitor
-starts with the first instruction of the addition selected.
+starts at `[I 1:0000]`, the first instruction of the addition. The prompt
+always shows where the next write will go. `I` selects instruction memory
+and `D` selects data memory.
 
 | Type | What to look for |
 | --- | --- |
 | `G 1:0` | An asterisk on the console, or beside **Program output** in TEXT40. |
 | `D 2:0` | `002A`, the sum in RAM, followed by its printable character. |
 | `I 1:0` | Four instruction fields and the decoded `LI T0 0015`. |
-| `W 000E 000F 0021 0000` | The immediate changes from hex 15 to hex 21 (decimal 33). |
+| `W E F 21` | Writes `LI T0 0021` (decimal 33), shows the following `ADD`, and prompts at `[I 1:0001]`. |
 | `G 1:0` | The same addition prints `B`. |
 | `D 2:0` | The result is now `0042`, decimal 66. |
+
+Try two consecutive data writes in spare RAM. At `D 2:10`, enter `W 2A`
+then `W 42`. The prompts advance to `[D 2:0011]` and `[D 2:0012]`.
+Enter `D 2:10` to see the asterisk, then press Return to see the `B`.
 
 The default program is six instructions. Ripple data cells hold 16 bits.
 The serial device takes the low eight bits, so decimal 42 prints as `*`.
@@ -55,12 +61,17 @@ when the program returns.
 | --- | --- |
 | `I [bank:offset]` or `D [bank:offset]` | Select instruction or data memory and examine a location. A lone offset keeps the current bank for that space. Changing spaces starts at I 1:0 or D 2:0. |
 | `N` or an empty Return | Examine the next location in the same bank. |
-| `W value` | Deposit one 16-bit data cell at the selected address. |
-| `W opcode a b c` | Deposit one instruction at the selected address. The opcode occupies eight bits, each operand sixteen. |
+| `W value` | Write one 16-bit data cell and select the next cell. |
+| `W opcode [fields]` | Write one instruction and select the next instruction. Trailing fields the opcode ignores default to zero. The full four-field encoding still works. Unknown opcodes require all four fields. |
 | `G [bank:offset]` | Call an instruction address. `RET` returns to the monitor, `HALT` stops RVM. From data view, plain `G` calls I 1:0. |
 | `?` / `Q` | Show help / quit. |
 | Backspace / Escape | Erase one character / clear the input line. |
 | Ctrl+C | Stop RVM even if a guest program loops. Relaunch for a fresh machine. |
+
+A successful write at the last offset (`0FFF`) leaves that cell selected.
+A syntax error also leaves the selection in place. On an automatic advance
+into a device register, the prompt shows the new address. Use `D` to read
+that register explicitly, since reading the keyboard data register consumes a key.
 
 ## Machine map
 

@@ -52,15 +52,27 @@ fn inspect_patch_and_run_the_workbench() {
         panic!("monitor failed to return to input after {keys:?}");
     };
 
-    assert!(type_line("").contains("LI T0 0015"));
+    // Check the actual edit row independently of old addresses in history.
+    let prompt = |screen: &str| screen.lines().nth(22).unwrap().trim_end().to_owned();
+    let first = type_line("");
+    assert!(first.contains("LI T0 0015"));
+    assert_eq!(prompt(&first), "[I 1:0000]");
     assert!(type_line("g 1:0\r").contains("Program output: *"));
     assert!(type_line("d 2:0\r").contains("D 2:0000  002A *"));
     type_line("i 1:0\r");
-    assert!(type_line("w 0e 0f 21 0\r").contains("LI T0 0021"));
-    assert!(type_line("g\r").contains("Program output: B"));
+    assert_eq!(prompt(&type_line("w e f 21")), "[I 1:0000] W E F 21");
+    let next = type_line("\r");
+    assert_eq!(prompt(&next), "[I 1:0001]");
+    assert!(next.contains("ADD T1 T0 T0"));
+    assert!(type_line("g 1:0\r").contains("Program output: B"));
     assert!(type_line("d 2:0\r").contains("D 2:0000  0042 B"));
-    assert!(type_line("w abcd\r").contains("D 2:0000  ABCD"));
-    assert!(type_line("w 10000\r").contains("Syntax?"));
+    assert_eq!(prompt(&type_line("w abcd\r")), "[D 2:0001]");
+    assert_eq!(prompt(&type_line("w 42\r")), "[D 2:0002]");
+    let invalid = type_line("w 10000\r");
+    assert!(invalid.contains("Syntax?"));
+    assert_eq!(prompt(&invalid), "[D 2:0002]");
+    assert!(type_line("d 2:0\r").contains("D 2:0000  ABCD"));
+    assert!(type_line("\r").contains("D 2:0001  0042 B"));
     type_line("i 1:0\r");
     assert!(type_line("w 0e ff\r").contains("Syntax?"));
     assert!(type_line("i ffff:0\r").contains("Offset 0000-0FFF."));
@@ -68,6 +80,14 @@ fn inspect_patch_and_run_the_workbench() {
     assert!(type_line("\r").contains("ADD T1 T0 T0"));
     assert!(type_line("i 1:ffx\x08f\r").contains("I 1:0FFF"));
     assert!(type_line("n\r").contains("Offset 0000-0FFF."));
+    assert_eq!(prompt(&type_line("w 42\r")), "[I 1:0FFF]");
+    assert!(type_line("i\r").contains("NOP"));
+    // Even a 37-character command still fits above the footer and survives editing.
+    let long = format!("i{}1:0", " ".repeat(33));
+    let editing = type_line(&long);
+    assert!(editing.lines().nth(23).unwrap().contains("1:0"));
+    assert!(editing.lines().nth(24).unwrap().contains("? Help"));
+    assert_eq!(prompt(&type_line("\r")), "[I 1:0000]");
     let help = type_line("?\r");
     assert!(help.contains("Call code (RET returns)"));
     assert!(help.contains("RIPLIX16  /  RESIDENT MONITOR"));
@@ -85,7 +105,12 @@ fn inspect_patch_and_run_the_workbench() {
 #[test]
 fn serial_monitor_uses_cell_zero_without_touching_video_ram() {
     let (mut vm, _) = boot(include_str!("../examples/riplix16/tty.asm"));
-    vm.push_input_string("g 1:0\rd 2:0\ri 1:4\ri 1:0\rw 0e 0f 21 0\rg\rd 2:9\x080\r?\rq\r");
+    vm.push_input_string(concat!(
+        "g 1:0\rd 2:0\ri 1:4\ri 1:0\rw e f 21\rg 1:0\rd 2:9\x080\r",
+        "i 1:10\rw 000e 000f 0015 0000\rw 1 10 f f\rw 42\rw 0\r",
+        "i 1:10\r\r\r\r",
+        "d 1:fff\rw 2a\rd\rd 0:1\rw 0\rd 2:0\r?\rq\r"
+    ));
     for _ in 0..500_000 {
         vm.step().unwrap();
         if matches!(vm.state, VMState::Halted) {
@@ -96,11 +121,21 @@ fn serial_monitor_uses_cell_zero_without_touching_video_ram() {
     let bytes: Vec<_> = vm.output_buffer.iter().copied().collect();
     let console = String::from_utf8(bytes).unwrap();
     assert!(console.starts_with("RIPLIX16  /  RESIDENT MONITOR\n"));
-    assert!(console.contains("> G 1:0\n*\nReturned to monitor."));
+    assert!(console.contains("[I 1:0000] G 1:0\n*\nReturned to monitor."));
     assert!(console.contains("D 2:0000  002A *\n"));
     assert!(console.contains("STORE T1 R0 R0\n"));
-    assert!(console.contains("> G\nB\nReturned to monitor."));
+    assert!(console.contains("[I 1:0001] G 1:0\nB\nReturned to monitor."));
     assert!(console.contains("D 2:0000  0042 B\n"));
+    assert!(console.contains("[I 1:0010] W 000E 000F 0015 0000"));
+    assert!(console.contains("[I 1:0011] W 1 10 F F"));
+    assert!(console.contains("[I 1:0012] W 42"));
+    assert!(console.contains("[I 1:0013] W 0"));
+    assert!(console.contains("I 1:0010  000E 000F 0015 0000"));
+    assert!(console.contains("I 1:0011  0001 0010 000F 000F"));
+    assert!(console.contains("I 1:0012  0042 0000 0000 0000"));
+    assert!(console.contains("I 1:0013  0000 0000 0000 0000"));
+    assert!(console.contains("Written. Last cell in this bank.\n[D 1:0FFF] D\nD 1:0FFF  002A *"));
+    assert!(console.contains("[D 0:0001] W 0\n[D 0:0002] D 2:0\nD 2:0000  0042 B"));
     assert!(console.contains("Call code (RET returns)"));
     assert!(vm.memory[TEXT40_BASE_WORD..TEXT40_BASE_WORD + 1000]
         .iter()

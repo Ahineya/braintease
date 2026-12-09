@@ -216,33 +216,68 @@ deposit:
     BEQ S0, T0, deposit_code
     CALL end_line
     STORE X0, S1, S2
-    JAL R0, 0, show_cell
+    JAL R0, 0, deposited
 deposit_code:
     LI T0, 256
     SLTU T0, X0, T0
     BEQ T0, R0, syntax
+    ; The opcode format determines which trailing words can be omitted.
+    ; Keep all four raw fields available, including for unknown opcodes.
+    LI RV1, 49
+    LI T0, 0x42
+    BEQ X0, T0, deposit_nop
+    LI T0, 0x27
+    BGE X0, T0, deposit_operands
+    LI T0, %data_offset(op_formats)
+    ADD T0, T0, X0
+    LOAD RV1, R0, T0
+    JAL R0, 0, deposit_operands
+deposit_nop:
+    LI RV1, 48
+deposit_operands:
+    LI X1, 0
+    LI X2, 0
+    LI X3, 0
+    CALL skip_spaces
+    BEQ RV0, R0, need_no_operands
     CALL hex_number
     MOVE X1, RV0
+    CALL skip_spaces
+    BEQ RV0, R0, need_no_operands
     CALL hex_number
     MOVE X2, RV0
+    CALL skip_spaces
+    BNE RV0, R0, deposit_last_word
+    LI T0, 51
+    BEQ RV1, T0, store_instruction
+need_no_operands:
+    LI T0, 48
+    BNE RV1, T0, syntax
+    JAL R0, 0, store_instruction
+deposit_last_word:
     CALL hex_number
     MOVE X3, RV0
     CALL end_line
+store_instruction:
     STORC R0, S1, S2
+deposited:
+    LI T0, 0xFFF
+    BEQ S2, T0, end_of_bank
+    INC S2
+    ; Preview ordinary memory. Only an explicit examine should read a
+    ; device register such as D 0:0002, which consumes a keyboard byte.
+    LI T0, 68
+    BNE S0, T0, show_cell
+    BNE S1, R0, show_cell
+    LI T0, 32
+    BLT S2, T0, prompt
+    JAL R0, 0, show_cell
+end_of_bank:
+    LI A0, %data_offset(last_cell)
+    JAL R0, 0, message
 show_cell:
     CALL open_line
-    ORI T0, S0, 0x0B00
-    STORE T0, R0, A1
-    ADDI A1, A1, 2
-    ADDI T0, S1, 48
-    ORI T0, T0, 0x0B00
-    STORE T0, R0, A1
-    INC A1
-    LI T0, 0x0B3A
-    STORE T0, R0, A1
-    INC A1
-    MOVE A0, S2
-    CALL print_hex
+    CALL write_address
     ADDI A1, A1, 2
     LI T0, 73
     BEQ S0, T0, show_code
@@ -384,6 +419,35 @@ hex_end:
 
 ; Reply formatting. A0 = number or data address, A1 = destination cell.
 ; Lightweight helpers clobber T0..T2. All resident code fits in code bank 0.
+write_prompt:
+    MOVE T4, RA
+    LI T0, 0x0B5B
+    STORE T0, R0, A1
+    INC A1
+    CALL write_address
+    LI T0, 0x0B5D
+    STORE T0, R0, A1
+    INC A1
+    LI T0, 0x0B20
+    STORE T0, R0, A1
+    INC A1
+    JALR R0, R0, T4
+write_address:
+    ORI T0, S0, 0x0B00
+    STORE T0, R0, A1
+    INC A1
+    LI T0, 0x0B20
+    STORE T0, R0, A1
+    INC A1
+    ADDI T0, S1, 48
+    ORI T0, T0, 0x0B00
+    STORE T0, R0, A1
+    INC A1
+    LI T0, 0x0B3A
+    STORE T0, R0, A1
+    INC A1
+    MOVE A0, S2
+    ; Fall through to the four-digit offset.
 print_hex:
     LI T1, 12
 hex_out:
@@ -446,12 +510,13 @@ welcome:        .asciiz "21 + 21 is loaded at I 1:0000."
 try_run:        .asciiz "G 1:0 runs it. D 2:0 shows the sum."
 bad_input:      .asciiz "Syntax? Type ? for commands."
 range_error:    .asciiz "I banks 0-1, D 0-3. Offset 0000-0FFF."
+last_cell:      .asciiz "Written. Last cell in this bank."
 returned:       .asciiz "Returned to monitor."
 help_i:         .asciiz "I [bank:addr]   Inspect instruction"
 help_d:         .asciiz "D [bank:addr]   Inspect data"
-help_w:         .asciiz "W word (data) / W op a b c (code)"
+help_w:         .asciiz "W word / W op [fields]   Write + next"
 help_g:         .asciiz "G [bank:addr]   Call code (RET returns)"
-help_patch:     .asciiz "Try I 1:0 then W 000E 000F 0021 0000"
+help_patch:     .asciiz "Try I 1:0 then W E F 21"
 help_value:     .asciiz "G 1:0 prints B. All numbers are hex."
 nop_name:       .asciiz "NOP"
 unknown_name:   .asciiz "Unknown opcode"

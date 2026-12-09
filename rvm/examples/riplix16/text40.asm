@@ -28,16 +28,16 @@ title_strip:
     CALL puts
     JAL R0, 0, display_init_done
 
-; The prompt is 2 cells and admits 37 characters plus the block cursor.
+; Rows 22 and 23 accommodate the address, all 37 input characters and cursor.
 ; T6 points to the end of the zero-terminated input buffer.
 display_prompt:
 display_echo:
 display_erase:
     LI A1, 952
     CALL clear_row
-    LI T0, 0x0B3E
-    STORE T0, R0, A1
-    ADDI A1, A1, 2
+    LI A1, 912
+    CALL clear_row
+    CALL write_prompt
     LI A0, %data_offset(command_buffer)
     CALL puts
     LI T0, 0xB020
@@ -52,9 +52,13 @@ display_submit:
     LI T0, %data_offset(command_buffer)
     BEQ T6, T0, parse_input
     CALL open_line
-    LI T0, 0x0B3E
-    STORE T0, R0, A1
-    ADDI A1, A1, 2
+    CALL write_prompt
+    ; If the command would exceed one history row, put it on its own row.
+    LI T0, %data_offset(command_buffer)
+    ADDI T0, T0, 29
+    BGE T0, T6, history_command
+    CALL open_line
+history_command:
     LI A0, %data_offset(command_buffer)
     CALL puts
     JAL R0, 0, parse_input
