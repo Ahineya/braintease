@@ -4,11 +4,10 @@ The owner's manual. [OUTLINE.md](OUTLINE.md) has the plan, the settled decisions
 
 ## Build the draft
 
-Needs Bun, Python 3, the release builds of the assembler and of RVM with its monitor driver, and the listing runner. From the repository root:
+Needs Bun, Python 3, the release build of the assembler, and the listing runner. The monitor driver is built automatically into `target/book-root`, which takes a minute or two the first time. From the repository root:
 
 ```sh
 cargo build --release --locked --manifest-path src/ripple-asm/Cargo.toml --bins
-cargo build --release --locked -p rvm --bin rvm --example book_console
 cargo build --manifest-path book/runner/Cargo.toml --target-dir target/book
 bun book/prepare.ts
 ```

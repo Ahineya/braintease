@@ -2,7 +2,7 @@
 // the text promises, and writes dist/The-Ripple-Machine-draft.html.
 // Every listing is also typed into the resident monitor, through its keyboard, and must give the
 // same registers, memory and output there. A listing that does not stops the build.
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -12,6 +12,9 @@ const repo = join(here, "..");
 const rasm = join(repo, "src/ripple-asm/target/release/rasm");
 const runner = join(repo, "target/book/debug/book-runner");
 const monitor = join(repo, "rvm/examples/riplix16/book_monitor.py");
+// The monitor driver is built from this checkout into a root of its own, because other sessions
+// build newer versions into the shared target folder while the book is being checked.
+const tools = join(repo, "target/book-root");
 // The Riplix16 machine, and where a visitor's program normally lives in it.
 const ORIGIN: Address = { bank: 1, at: 0x200 };
 const BANK_SIZE = 64000, MEMORY = 4 * BANK_SIZE, STEP_LIMIT = 5_000_000;
@@ -230,7 +233,7 @@ async function throughMonitor(l: Listing, job: Job, base: string) {
   const command = ["python3", monitor, base + ".json", "--then", "REGS", ...cells.flatMap(([at]) => ["--then", "D " + at])];
   if (l.shows.some(s => s.kind === "returns")) command.push("--then", "C");
   if (picture) command.push("--frame", base + ".rgb565");
-  const p = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, RIPPLE_ROOT: tools } });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   const fail = (why: string) => { throw Error(`${l.where}, at the monitor: ${why}`); };
   if (await p.exited) fail(err.trim());
@@ -281,6 +284,9 @@ try {
       if (JSON.stringify(result(clean)[key]) !== JSON.stringify(result(junk)[key])) throw Error(`${l.where}: its ${key} depend on registers the program never set`);
     l.run = clean;
   });
+  await tool("monitor driver", ["cargo", "build", "--release", "--locked", "--manifest-path", join(repo, "Cargo.toml"), "-p", "rvm", "--example", "book_console", "--target-dir", join(tools, "target")]);
+  await mkdir(join(tools, "src"), { recursive: true });
+  await symlink(join(repo, "src/ripple-asm"), join(tools, "src/ripple-asm")).catch(e => { if (e.code !== "EEXIST") throw e; });
   await Promise.all(listings.map((l, n) => throughMonitor(l, programs[n]!, join(work, `monitor-${n}`))));
 } finally { await rm(work, { recursive: true, force: true }); }
 
