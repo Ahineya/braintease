@@ -97,6 +97,8 @@ parse_input:
     BEQ T0, T1, select_i
     LI T1, 68
     BEQ T0, T1, select_d
+    LI T1, 66
+    BEQ T0, T1, select_bank
     LI T1, 78
     BEQ T0, T1, next_command
     LI T1, 87
@@ -119,9 +121,13 @@ help:
     CALL history_text
     LI A0, %data_offset(help_d)
     CALL history_text
+    LI A0, %data_offset(help_bank)
+    CALL history_text
     LI A0, %data_offset(help_w)
     CALL history_text
     LI A0, %data_offset(help_g)
+    CALL history_text
+    LI A0, %data_offset(help_addr)
     CALL history_text
     LI A0, %data_offset(help_patch)
     CALL history_text
@@ -134,6 +140,14 @@ advance:
     BEQ S2, T0, bad_address
     ADDI S2, S2, 1
     JAL R0, 0, show_cell
+select_bank:
+    CALL hex_number
+    MOVE T4, RV0
+    CALL end_line
+    MOVE A2, S0
+    CALL validate_bank
+    MOVE S1, T4
+    JAL R0, 0, prompt
 select_i:
     LI A2, 73
     JAL R0, 0, select_address
@@ -149,13 +163,6 @@ address:
     ; Parse into candidates, so malformed input never changes the selection.
     MOVE T4, S1
     MOVE T5, S2
-    BEQ A2, S0, address_args
-    LI T4, 1
-    LI T5, 0
-    LI T0, 73
-    BEQ A2, T0, address_args
-    LI T4, 2
-address_args:
     CALL skip_spaces
     BEQ RV0, R0, select_valid
     CALL hex_number
@@ -174,13 +181,7 @@ select_valid:
     LI T0, 0x1000
     SLTU T0, T5, T0
     BEQ T0, R0, bad_address
-    LI T1, 73
-    LI T0, 4
-    BNE A2, T1, check_bank
-    LI T0, 2
-check_bank:
-    SLTU T0, T4, T0
-    BEQ T0, R0, bad_address
+    CALL validate_bank
     MOVE S0, A2
     MOVE S1, T4
     MOVE S2, T5
@@ -208,6 +209,17 @@ check_bank:
     CALL display_return
     LI A0, %data_offset(returned)
     JAL R0, 0, message
+
+; Check candidate bank T4 against the destination space A2 before committing.
+validate_bank:
+    LI T1, 73
+    LI T0, 4
+    BNE A2, T1, check_bank
+    LI T0, 2
+check_bank:
+    SLTU T0, T4, T0
+    BEQ T0, R0, bad_address
+    RET
 
 deposit:
     CALL hex_number
@@ -507,17 +519,19 @@ title:          .asciiz "RIPLIX16  /  RESIDENT MONITOR"
 command_buffer: .space 38
 footer:         .asciiz "? Help     Enter Next     Q Quit"
 welcome:        .asciiz "21 + 21 is loaded at I 1:0000."
-try_run:        .asciiz "G 1:0 runs it. D 2:0 shows the sum."
+try_run:        .asciiz "G runs it. D 2:0 shows the sum."
 bad_input:      .asciiz "Syntax? Type ? for commands."
 range_error:    .asciiz "I banks 0-1, D 0-3. Offset 0000-0FFF."
 last_cell:      .asciiz "Written. Last cell in this bank."
 returned:       .asciiz "Returned to monitor."
-help_i:         .asciiz "I [bank:addr]   Inspect instruction"
-help_d:         .asciiz "D [bank:addr]   Inspect data"
+help_i:         .asciiz "I [addr]        Inspect instruction"
+help_d:         .asciiz "D [addr]        Inspect data"
+help_bank:      .asciiz "B bank          Set bank, keep offset"
 help_w:         .asciiz "W word / W op [fields]   Write + next"
-help_g:         .asciiz "G [bank:addr]   Call code (RET returns)"
+help_g:         .asciiz "G [addr]        Call code (RET returns)"
+help_addr:      .asciiz "addr = offset or bank:offset, in hex."
 help_patch:     .asciiz "Try I 1:0 then W E F 21"
-help_value:     .asciiz "G 1:0 prints B. All numbers are hex."
+help_value:     .asciiz "G 0 runs the patch and prints B."
 nop_name:       .asciiz "NOP"
 unknown_name:   .asciiz "Unknown opcode"
 idle_packet:    .byte 1, 4, 8, 0

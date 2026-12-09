@@ -26,11 +26,11 @@ and `D` selects data memory.
 
 | Type | What to look for |
 | --- | --- |
-| `G 1:0` | An asterisk on the console, or beside **Program output** in TEXT40. |
+| `G` | Runs from the address in the prompt. The addition prints an asterisk, beside **Program output** in TEXT40. |
 | `D 2:0` | `002A`, the sum in RAM, followed by its printable character. |
 | `I 1:0` | Four instruction fields and the decoded `LI T0 0015`. |
 | `W E F 21` | Writes `LI T0 0021` (decimal 33), shows the following `ADD`, and prompts at `[I 1:0001]`. |
-| `G 1:0` | The same addition prints `B`. |
+| `G 0` | Runs from offset zero in the current bank. The patched addition prints `B`. |
 | `D 2:0` | The result is now `0042`, decimal 66. |
 
 Try two consecutive data writes in spare RAM. At `D 2:10`, enter `W 2A`
@@ -59,14 +59,21 @@ when the program returns.
 
 | Command | Action |
 | --- | --- |
-| `I [bank:offset]` or `D [bank:offset]` | Select instruction or data memory and examine a location. A lone offset keeps the current bank for that space. Changing spaces starts at I 1:0 or D 2:0. |
+| `I [address]` or `D [address]` | Examine instruction or data memory. With no address, keep the bank and offset shown in the prompt. An offset alone changes only the offset, even when switching spaces. |
+| `B bank` | Change the selected bank while keeping the space and offset. Use `I` or `D` to examine the cell. |
 | `N` or an empty Return | Examine the next location in the same bank. |
 | `W value` | Write one 16-bit data cell and select the next cell. |
 | `W opcode [fields]` | Write one instruction and select the next instruction. Trailing fields the opcode ignores default to zero. The full four-field encoding still works. Unknown opcodes require all four fields. |
-| `G [bank:offset]` | Call an instruction address. `RET` returns to the monitor, `HALT` stops RVM. From data view, plain `G` calls I 1:0. |
+| `G [address]` | Call the instruction at the displayed bank and offset, or supply an address. From a data prompt, `G` uses the matching instruction address. On `RET` the prompt shows the instruction you called. `HALT` stops RVM. |
 | `?` / `Q` | Show help / quit. |
 | Backspace / Escape | Erase one character / clear the input line. |
 | Ctrl+C | Stop RVM even if a guest program loops. Relaunch for a fresh machine. |
+
+For example, at `[D 0:0000]`, type `B 1` to get `[D 1:0000]`, then
+`I 0200` to examine `[I 1:0200]`. The full `bank:offset` form works
+with `I`, `D`, and `G`. Instruction banks are 0–1 and data banks are
+0–3. If the selected bank has no instruction memory, `I` and `G` report
+the range and leave the data selection in place.
 
 A successful write at the last offset (`0FFF`) leaves that cell selected.
 A syntax error also leaves the selection in place. On an automatic advance
