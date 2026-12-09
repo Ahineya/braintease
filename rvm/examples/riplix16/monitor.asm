@@ -160,6 +160,8 @@ parse_input:
     BEQ T0, T1, register_or_reset
     LI T1, 67
     BEQ T0, T1, continue_command
+    LI T1, 83
+    BEQ T0, T1, step_command
     LI T1, 81
     BEQ T0, T1, quit
 syntax:
@@ -283,6 +285,9 @@ stopped:
     CALL display_return
     LI T0, 11
     LOAD T1, R0, T0
+    LI T0, 3
+    LI A0, %data_offset(step_text)
+    BEQ T0, T1, stop_message
     LI T0, 2
     LI A0, %data_offset(stop_text)
     BNE T0, T1, stop_message
@@ -305,15 +310,33 @@ recall_pc:
     LOAD S1, T0, T1
     JAL R0, 0, show_cell
 
+step_command:
+    ; S and STEP share one command. end_line rejects any other suffix.
+    LI A0, %data_offset(step_suffix)
+    CALL match_suffix
+    LI A3, 6
+    JAL R0, 0, resume_command
 continue_command:
+    LI A3, 3
+resume_command:
     CALL end_line
     CALL require_snapshot
     LI T0, 3
+    BEQ A3, T0, resume_visitor
+    LI T1, 0x100
+    LI T2, %data_offset(before_step)
+    LI T4, 0x120
+copy_register:
+    LOAD T3, T0, T1
+    STORE T3, R0, T2
+    INC T1
+    INC T2
+    BNE T1, T4, copy_register
+resume_visitor:
     LI T1, 3
     STORE S3, T0, T1
     LI T0, 11
-    LI T1, 3
-    STORE T1, R0, T0
+    STORE A3, R0, T0
     JAL R0, 0, prompt
 
 register_or_reset:
@@ -331,6 +354,8 @@ register_or_reset:
 list_regs:
     CALL end_line
     CALL require_snapshot
+    LI T0, 11
+    LOAD T4, R0, T0
     LI T6, 0
 register_row:
     CALL open_line
@@ -344,6 +369,16 @@ register_cell:
     ADDI T1, T6, 0x100
     LOAD A0, T0, T1
     CALL print_hex
+    LI T0, 3
+    BNE T4, T0, register_done
+    LI T1, %data_offset(before_step)
+    ADD T1, T1, T6
+    LOAD T2, R0, T1
+    BEQ A0, T2, register_done
+    LI T0, 0x0b2a
+    STORE T0, R0, A1
+    INC A1
+register_done:
     INC T6
     ANDI T0, T6, 3
     BEQ T0, R0, register_row_done
@@ -708,11 +743,14 @@ help_g:         .asciiz "G [addr]        Call code (RET returns)"
 help_addr:      .asciiz "addr = offset or bank:offset, in hex."
 help_patch:     .asciiz "Try I 1:0 then W E F 21"
 help_value:     .asciiz "G 0 runs the patch and prints B."
-stop_text:      .asciiz "STOP. REGS, PC, or C to continue."
-break_text:     .asciiz "BRK. C continues after this instruction."
+stop_text:      .asciiz "STOP. S steps, REGS inspects, C resumes."
+break_text:     .asciiz "BRK. S or C resumes after this opcode."
 reset_text:     .asciiz "Warm RESET. Workbench memory retained."
 no_snapshot:    .asciiz "No stopped program."
-help_debug:     .asciiz "REGS registers / PC stop site / C resume"
+help_debug:     .asciiz "S/STEP one / REGS / PC stop / C resume"
+step_text:      .asciiz "STEP. Next instruction. REGS: * changed."
+step_suffix:    .asciiz "TEP"
+before_step:    .space 32
 help_panel:     .asciiz "Ctrl+] or F5 STOP / F6 or RESET restart"
 pc_suffix:      .asciiz "C"
 regs_suffix:    .asciiz "EGS"

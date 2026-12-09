@@ -216,7 +216,15 @@ fn stop_patch_and_continue_inside_an_irq_handler() {
     assert_eq!(&vm.memory[0x3100..0x3120], &interrupted);
     assert_eq!(vm.memory[HDR_IRQ_BUSY], 0);
     assert!(serial_output(&vm).ends_with("[I 1:0300] "));
-    vm.push_input_string("REGS\rD 3:010F\rPC\rW 42\rC\r");
+    // Step the self-jump, then repair it. Step through NOP, LI, ACK and
+    // IRET and inspect the interrupted program before it prints K.
+    vm.push_input_string("S\rREGS\rD 3:010F\rPC\rW 42\rS\rS\rS\rS\rREGS\r");
+    until(&mut vm, 0, waiting as u16);
+    let after_iret = serial_output(&vm);
+    assert!(after_iret.ends_with("[I 1:0203] "));
+    assert!(after_iret.contains("PC=0203*"));
+    assert!(!after_iret.contains("\nK\n"));
+    vm.push_input_string("C\r");
     until(&mut vm, 0, waiting as u16);
     let out = serial_output(&vm);
     assert!(out.contains("PC=0300"));
@@ -275,6 +283,14 @@ fn text40_stop_and_reset_work_even_with_the_guest_irq_mask_cleared() {
             .collect()
     };
     assert!(row(&vm).starts_with("[I 1:0200]"));
+    vm.push_input_string("W E F 2A\rW 13 0 1 0200\rSTEP\rREGS\r");
+    until(&mut vm, 0, waiting as u16);
+    assert!(row(&vm).starts_with("[I 1:0201]"));
+    let cells: String = vm.memory[TEXT40_BASE_WORD..TEXT40_BASE_WORD + 1000]
+        .iter()
+        .map(|&cell| char::from(cell as u8))
+        .collect();
+    assert!(cells.contains("T0=002A*"));
     vm.push_input_string("C\r");
     until(&mut vm, 1, 0x200);
     assert_eq!(vm.memory[rvm::constants::HDR_IRQ_ENABLE], 0);
@@ -282,4 +298,47 @@ fn text40_stop_and_reset_work_even_with_the_guest_irq_mask_cleared() {
     until(&mut vm, 0, waiting as u16);
     assert!(row(&vm).starts_with("[I 1:0000]"));
     assert_eq!(vm.memory[rvm::constants::HDR_IRQ_ENABLE], 3);
+}
+
+#[test]
+fn step_from_a_break_executes_one_instruction_in_each_runner() {
+    let commands = concat!(
+        "STEP\rSTUFF\rS 12\r", // A snapshot is required, and neither spelling takes operands.
+        "I 1:200\rW 19\rW E F 15\rW 1 10 F F\rW 13 0 1 205\rW 0\rW 19\rW 14 0 4 3\r",
+        "G 200\rD 2:123\rSTEP\rREGS\rS\rREGS\rS\rREGS\rS\rC\rQ\r"
+    );
+    for (batched, jit) in [(false, false), (true, false), (true, true)] {
+        let (mut vm, _) = boot(include_str!("../examples/riplix16/tty.asm"));
+        vm.jit_enabled = jit;
+        vm.push_input_string(commands);
+        for _ in 0..200_000 {
+            if batched {
+                // A zero-budget poll between batches must not consume a step.
+                assert_eq!(vm.run_batch(0).unwrap(), 0);
+                vm.run_batch(4096).unwrap();
+            } else {
+                vm.step().unwrap();
+            }
+            if matches!(vm.state, VMState::Halted) {
+                break;
+            }
+        }
+        assert!(matches!(vm.state, VMState::Halted));
+        let out = serial_output(&vm);
+        assert!(out.contains("No stopped program."));
+        assert_eq!(out.matches("Syntax? Type ?").count(), 2);
+        assert_eq!(out.matches("STEP. Next instruction.").count(), 4);
+        let mut stops = out.split("STEP. Next instruction.").skip(1);
+        let li = stops.next().unwrap();
+        assert!(li.contains("I 1:0202  0001") && li.contains("ADD T1 T0 T0"));
+        assert!(li.contains("T0=0015*") && li.contains("PC=0202*"));
+        let add = stops.next().unwrap();
+        assert!(add.contains("I 1:0203  0013") && add.contains("T1=002A*"));
+        assert!(add.contains("T0=0015\n"));
+        let jump = stops.next().unwrap();
+        assert!(jump.contains("I 1:0205  0019") && jump.contains("PC=0205*"));
+        assert!(!jump.contains("T1=002A*"));
+        let brk = stops.next().unwrap();
+        assert!(brk.contains("I 1:0206  0014") && brk.contains("Returned to monitor."));
+    }
 }

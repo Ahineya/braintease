@@ -17,6 +17,8 @@ enum Signal {
     Stop,
     Break { bank: u16, pc: u16 },
     Continue,
+    Step,
+    StopAfterInstruction(u64),
     Reset,
 }
 
@@ -93,7 +95,10 @@ impl VM {
     pub(super) fn queue_panel_break(&mut self) -> bool {
         if let Some(p) = self.panel.as_mut() {
             if p.visiting {
-                if !matches!(p.signal, Some(Signal::Reset)) {
+                if !matches!(
+                    p.signal,
+                    Some(Signal::Reset | Signal::StopAfterInstruction(_))
+                ) {
                     p.signal = Some(Signal::Break {
                         bank: self.registers[Register::Pcb as usize],
                         pc: self.registers[Register::Pc as usize],
@@ -126,6 +131,7 @@ impl VM {
             3 if p.suspended.is_some() => p.signal = Some(Signal::Continue),
             4 => p.signal = Some(Signal::Reset),
             5 => p.quit = true,
+            6 if p.suspended.is_some() => p.signal = Some(Signal::Step),
             _ => {}
         }
     }
@@ -147,20 +153,29 @@ impl VM {
         false
     }
 
-    pub(crate) fn service_panel(&mut self) -> Result<(), String> {
+    /// Returns true when the next dispatch has a one-instruction budget.
+    pub(crate) fn service_panel(&mut self) -> Result<bool, String> {
         let Some(signal) = self.panel.as_mut().and_then(|p| p.signal.take()) else {
-            return Ok(());
+            return Ok(false);
         };
         let p = self.panel.as_mut().unwrap();
         match signal {
-            Signal::Stop | Signal::Break { .. } => {
-                if !p.visiting {
-                    return Ok(());
+            Signal::Stop | Signal::Break { .. } | Signal::StopAfterInstruction(_) => {
+                if !p.visiting || !matches!(self.state, VMState::Running) {
+                    return Ok(false);
+                }
+                if let Signal::StopAfterInstruction(start) = signal {
+                    if self.executed_instructions == start {
+                        // Zero budget and a pending device tick can both defer execution.
+                        p.signal = Some(signal);
+                        return Ok(true);
+                    }
                 }
                 let pc = self.registers[Register::Pc as usize];
                 let bank = self.registers[Register::Pcb as usize];
                 let (reason, site, site_bank) = match signal {
                     Signal::Break { pc, bank } => (2, pc, bank),
+                    Signal::StopAfterInstruction(_) => (3, pc, bank),
                     _ => (1, pc, bank),
                 };
                 // Registers hold the continuation. A software BRK has already
@@ -182,9 +197,9 @@ impl VM {
                 self.sync_irq_memory();
                 self.jit_flush_mappings();
             }
-            Signal::Continue => {
+            Signal::Continue | Signal::Step => {
                 let Some(s) = p.suspended.take() else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 self.irq = s.irq;
                 if let Some(deadline) = self.irq.timer_deadline.as_mut() {
@@ -195,6 +210,9 @@ impl VM {
                     .copy_from_slice(&self.memory[DEBUG_RAM..DEBUG_RAM + 32]);
                 self.registers[0] = 0;
                 p.visiting = true;
+                if matches!(signal, Signal::Step) {
+                    p.signal = Some(Signal::StopAfterInstruction(self.executed_instructions));
+                }
                 self.sync_irq_memory();
                 self.jit_flush_mappings();
                 if self.display_mode != s.display_mode {
@@ -219,6 +237,6 @@ impl VM {
             }
         }
         self.state = VMState::Running;
-        Ok(())
+        Ok(matches!(signal, Signal::Step))
     }
 }

@@ -465,7 +465,7 @@ impl VM {
     /// The caller owns host polling and tick/capture/limit policies. A pending
     /// tick or device error leaves the VM untouched, as do HALT and breakpoints.
     pub fn run_batch(&mut self, budget: u64) -> Result<u64, String> {
-        self.service_panel()?;
+        let single_step = self.service_panel()?;
         if budget == 0 {
             return Ok(0);
         }
@@ -474,6 +474,9 @@ impl VM {
             && self.device_error.is_none()
         {
             self.update_irq_timer();
+        }
+        if single_step {
+            return self.run_batch_interpreted(1);
         }
         let budget = self.interrupt_budget(budget);
         if self.jit_enabled && !self.debug_mode && !self.verbose {

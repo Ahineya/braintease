@@ -68,8 +68,9 @@ when the program returns.
 | `?` / `Q` | Show help / quit. |
 | Backspace / Escape | Erase one character / clear the input line. |
 | Ctrl+] or F5 | Press STOP while visitor code is running. The prompt selects the suspended instruction. |
-| `REGS` | Display all 32 saved registers. |
-| `PC` | Return the selection to the instruction where STOP or BRK occurred. |
+| `S` or `STEP` | Run one instruction from the saved continuation and show the next instruction. |
+| `REGS` | Display all 32 saved registers. After a step, an asterisk marks values that differ from just before that step. |
+| `PC` | Return to the stop site. After a step this selects the next instruction. |
 | `C` | Continue the suspended program using its saved registers and current instructions in RAM. |
 | F6 or `RESET` | Warm reset. F6 also works during a loop, at HALT, or after a guest instruction fault. |
 | Ctrl+C | Exit the default launcher. Relaunch for a fresh machine. |
@@ -118,6 +119,36 @@ It discards the stopped context, resets the CPU and devices, and returns to
 edits to the addition demo. The typed command `RESET` does the same thing at
 a working prompt. On a Mac keyboard with media keys, use **Fn+F5** or **Fn+F6**.
 
+## Single-step the addition
+
+To catch the addition at its first instruction every time, put a breakpoint
+and a jump in spare instruction memory. The addition at 1:0000 stays intact.
+
+```text
+I 1:0200
+W 19
+W 13 0 1 0
+G 0200
+```
+
+The monitor stops at the planted `BRK`. Type `S` once to execute the jump.
+You should see `[I 1:0000]` and `LI T0 0015`. Each row below starts where
+the previous row left off.
+
+| Type | What you should see |
+| --- | --- |
+| `S` | The prompt moves to `[I 1:0001]` and shows the upcoming `ADD T1 T0 T0`. |
+| `REGS` | `T0=0015*`. The load put decimal 21 in T0. |
+| `STEP` then `REGS` | The prompt moves to `[I 1:0002]`. `T1=002A*` is decimal 42. |
+| `C` | The rest of the program runs and prints the asterisk. |
+
+`S` works after a physical STOP as well. Browsing with `I` or `D` changes
+the selection. `S` and `C` both resume from the saved registers. A jump or
+return selects its destination, so stepping a jump to itself shows the same
+address again. With an IRQ pending, normal hardware dispatch applies and the
+first handler instruction can be the one executed. Stepping across `BRK`
+selects its successor. `HALT` halts the machine as usual and F6 warm-resets it.
+
 ## Machine map
 
 Each bank spans offsets 0000–0FFF. Instruction bank 0 holds the resident
@@ -140,9 +171,9 @@ and address mappings are suspended while the monitor runs and restored by `C`.
 
 The launcher selects this machine with `--riplix16-panel`. The profile expects
 three resident entry jumps in I0 (cold, stop, warm) and the four ABI words
-`52 31 36 01` at D0:0408. D0:000B reads 0 for running, 1 for STOP, or 2 for
-BRK. The monitor writes 1 to arm a call, 2 on return, 3 to continue, 4 to
-warm reset, and 5 before quitting. Other RVM images keep their usual BRK
+`52 31 36 01` at D0:0408. D0:000B reads 0 for running, 1 for STOP, 2 for
+BRK, or 3 after a single step. The monitor writes 1 to arm a call, 2 on return, 3 to continue, 4 to
+warm reset, 5 before quitting, and 6 to single-step. Other RVM images keep their usual BRK
 debugger and batch behavior.
 
 Both consoles read keyboard bytes from device cells 3 (status) and 2 (data).
