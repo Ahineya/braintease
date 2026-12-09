@@ -22,6 +22,8 @@ pub use asm_formatter::{format_asm_line, format_instruction_spans, get_instructi
 pub use vm::{Instr, VM};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cassette;
 pub mod devices;
 #[cfg_attr(target_arch = "wasm32", path = "web/input.rs")]
 pub mod input;

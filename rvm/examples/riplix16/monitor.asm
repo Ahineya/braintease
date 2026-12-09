@@ -7,6 +7,8 @@ _start:
     JAL R0, 0, cold_start
     JAL R0, 0, stopped
     JAL R0, 0, warm_start
+    JAL R0, 0, tape_save
+    JAL R0, 0, tape_load
 cold_start:
     LI S0, 73
     LI S1, 1
@@ -766,3 +768,290 @@ op_formats:
     .string "21141222"
     .string "20111222"
     .string "1103301"
+
+; Cassette vectors I 0:0003/0004. D3:0080..85: space, bank, base, count,
+; result, elements completed. The modem deals only in octets. The firmware
+; checks a complete header/block in scratch before depositing visitor memory.
+.code
+tape_save:
+    LI S0, 1
+    JAL R0, 0, tape_init
+tape_load:
+    LI S0, 0
+tape_init:
+    LI S1, 3
+    LI T0, 0x8C
+    STORE RA, S1, T0
+    INC T0
+    STORE RAB, S1, T0
+    LI T0, 0x84
+    LI T1, 0xFFFF
+    STORE T1, S1, T0
+    INC T0
+    STORE R0, S1, T0
+    LI T0, 0x88
+    LI T1, 1
+    STORE T1, S1, T0
+    INC T0
+    LI T1, 4
+    STORE T1, S1, T0
+    LI T0, 27
+    STORE S1, R0, T0
+    INC T0
+    LI T1, 0x88
+    STORE T1, R0, T0
+
+    ; Copy parameters into scratch. Loading replaces these only after header CRC.
+    LI A2, 0x80
+    LI A3, 0xD0
+tape_copy_parameters:
+    LOAD T0, S1, A2
+    STORE T0, S1, A3
+    INC A2
+    INC A3
+    LI T0, 0x84
+    BNE A2, T0, tape_copy_parameters
+    BEQ S0, R0, tape_start
+    JAL T7, 0, tape_validate
+tape_start:
+    ADDI A1, S0, 1
+    JAL T7, 0, tape_operation
+    LI T4, 0xFFFF
+    LI A0, 0x4952
+    JAL T5, 0, tape_word
+    LI T0, 0x4952
+    BNE A0, T0, tape_format_error
+    LI A0, 0x3154
+    JAL T5, 0, tape_word
+    LI T0, 0x3154
+    BNE A0, T0, tape_format_error
+    LI A2, 0xD0
+    LI A3, 0xD4
+tape_header:
+    LOAD A0, S1, A2
+    JAL T5, 0, tape_word
+    STORE A0, S1, A2
+    INC A2
+    BNE A2, A3, tape_header
+    MOVE RV1, T4
+    MOVE A0, T4
+    JAL T5, 0, tape_word
+    BNE A0, RV1, tape_crc_error
+    JAL T7, 0, tape_validate
+    LI A2, 0x80
+    LI A3, 0xD0
+tape_publish_header:
+    LOAD T0, S1, A3
+    STORE T0, S1, A2
+    INC A2
+    INC A3
+    LI T0, 0x84
+    BNE A2, T0, tape_publish_header
+    LI S2, 0
+tape_block:
+    LI T0, 0x85
+    LOAD T1, S1, T0
+    LI T0, 0x83
+    LOAD T2, S1, T0
+    SUB S3, T2, T1
+    BEQ S3, R0, tape_ok
+    LI T0, 0x80
+    LOAD T2, S1, T0
+    LI T3, 16
+    BEQ T2, R0, tape_bound
+    LI T3, 64
+tape_bound:
+    SLTU T1, T3, S3
+    BEQ T1, R0, tape_sized
+    MOVE S3, T3
+tape_sized:
+    BEQ S0, R0, tape_block_wire
+    JAL T7, 0, tape_transfer
+tape_block_wire:
+    LI T4, 0xFFFF
+    MOVE A0, S2
+    JAL T5, 0, tape_word
+    BNE A0, S2, tape_format_error
+    LI A2, 0x90
+    MOVE A3, S3
+    LI T0, 0x80
+    LOAD T1, S1, T0
+    BNE T1, R0, tape_words_ready
+    SLLI A3, A3, 2
+tape_words_ready:
+    ADD A3, A3, A2
+tape_block_words:
+    LOAD A0, S1, A2
+    JAL T5, 0, tape_word
+    STORE A0, S1, A2
+    INC A2
+    BNE A2, A3, tape_block_words
+    MOVE RV1, T4
+    MOVE A0, T4
+    JAL T5, 0, tape_word
+    BNE A0, RV1, tape_crc_error
+    BNE S0, R0, tape_block_done
+    JAL T7, 0, tape_transfer
+tape_block_done:
+    LI T0, 0x85
+    LOAD T1, S1, T0
+    ADD T1, T1, S3
+    STORE T1, S1, T0
+    INC S2
+    JAL R0, 0, tape_block
+
+; Caller T7. Stage/commit S3 elements at base + done. X0..3 are the
+; hardware instruction transfer latches. T5 = visitor bank, T6 = space.
+tape_transfer:
+    LI T0, 0x80
+    LOAD T6, S1, T0
+    INC T0
+    LOAD T5, S1, T0
+    INC T0
+    LOAD A2, S1, T0
+    LI T0, 0x85
+    LOAD T1, S1, T0
+    ADD A2, A2, T1
+    ADD A3, A2, S3
+    LI T0, 0x90
+tape_transfer_loop:
+    BEQ S0, R0, tape_deposit
+    BNE T6, R0, tape_fetch_data
+    LOADC R0, T5, A2
+    STORE X0, S1, T0
+    INC T0
+    STORE X1, S1, T0
+    INC T0
+    STORE X2, S1, T0
+    INC T0
+    STORE X3, S1, T0
+    JAL R0, 0, tape_next_element
+tape_fetch_data:
+    LOAD T1, T5, A2
+    STORE T1, S1, T0
+    JAL R0, 0, tape_next_element
+tape_deposit:
+    BNE T6, R0, tape_deposit_data
+    LOAD X0, S1, T0
+    INC T0
+    LOAD X1, S1, T0
+    INC T0
+    LOAD X2, S1, T0
+    INC T0
+    LOAD X3, S1, T0
+    STORC R0, T5, A2
+    JAL R0, 0, tape_next_element
+tape_deposit_data:
+    LOAD T1, S1, T0
+    STORE T1, T5, A2
+tape_next_element:
+    INC T0
+    INC A2
+    BNE A2, A3, tape_transfer_loop
+    JALR R0, R0, T7
+
+; Validate using limit - base, avoiding wrapped 16-bit end addresses.
+tape_validate:
+    LI T0, 0xD0
+    LOAD T1, S1, T0
+    INC T0
+    LOAD T2, S1, T0
+    LI T3, 1
+    BEQ T2, R0, tape_range_error
+    BEQ T1, R0, tape_code_range
+    BNE T1, T3, tape_range_error
+    LI T3, 3
+    SLTU T1, T2, T3
+    BEQ T1, R0, tape_range_error
+    LI T3, 64000
+    JAL R0, 0, tape_range
+tape_code_range:
+    BNE T2, T3, tape_range_error
+    LI T3, 63999
+tape_range:
+    INC T0
+    LOAD T1, S1, T0
+    SLTU T2, T1, T3
+    BEQ T2, R0, tape_range_error
+    SUB T3, T3, T1
+    INC T0
+    LOAD T1, S1, T0
+    BEQ T1, R0, tape_range_error
+    SLTU T2, T3, T1
+    BNE T2, R0, tape_range_error
+    JALR R0, R0, T7
+
+; Exchange little-endian word A0. T5/T6/T7 are word/byte/modem links.
+tape_word:
+    MOVE RV0, A0
+    ANDI A1, A0, 255
+    JAL T6, 0, tape_byte
+    MOVE A0, A1
+    SRLI A1, RV0, 8
+    JAL T6, 0, tape_byte
+    SLLI A1, A1, 8
+    OR A0, A0, A1
+    JALR R0, R0, T5
+tape_byte:
+    LI T0, 0x8B
+    STORE A1, S1, T0
+    ADDI A1, S0, 4
+    JAL T7, 0, tape_operation
+    LI T0, 0x8B
+    LOAD A1, S1, T0
+    SLLI T0, A1, 8
+    XOR T4, T4, T0
+    LI T1, 8
+tape_crc_bit:
+    SRLI T0, T4, 15
+    SLLI T4, T4, 1
+    BEQ T0, R0, tape_crc_next
+    XORI T4, T4, 0x1021
+tape_crc_next:
+    ADDI T1, T1, -1
+    BNE T1, R0, tape_crc_bit
+    JALR R0, R0, T6
+tape_operation:
+    LI T0, 0x8A
+    STORE A1, S1, T0
+tape_retry:
+    ; Re-select the descriptor for every operation (another device may have run).
+    LI T0, 27
+    STORE S1, R0, T0
+    INC T0
+    LI T1, 0x88
+    STORE T1, R0, T0
+    INC T0
+    LI T1, 0x400
+    STORE T1, R0, T0
+    INC T0
+    LOAD T2, R0, T0
+    LI T1, 8
+    BEQ T2, T1, tape_retry
+    BNE T2, R0, tape_finish
+    JALR R0, R0, T7
+tape_format_error:
+    LI T2, 16
+    JAL R0, 0, tape_finish
+tape_crc_error:
+    LI T2, 17
+    JAL R0, 0, tape_finish
+tape_range_error:
+    LI T2, 18
+    JAL R0, 0, tape_finish
+tape_ok:
+    LI T2, 0
+tape_finish:
+    LI T0, 0x84
+    STORE T2, S1, T0
+    LI T0, 0x8A
+    LI T1, 3
+    STORE T1, S1, T0
+    LI T0, 29
+    LI T1, 0x400
+    STORE T1, R0, T0
+    LI T0, 0x8C
+    LOAD RA, S1, T0
+    INC T0
+    LOAD RAB, S1, T0
+    RET

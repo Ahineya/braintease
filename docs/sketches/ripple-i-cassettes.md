@@ -1,6 +1,8 @@
 # Ripple I cassette recorder
 
-Design draft for the exhibit and the book. The first experiment is to save a
+The implemented addresses, wire format, reference WAV and tested key sequences are in the [cassette reference](../arch/ripple-i-cassette.md).
+
+Original design brief for the exhibit and the book. The first experiment is to save a
 program entered by hand, cold-start an empty machine, and recover it from a
 recording that also plays on an ordinary computer.
 

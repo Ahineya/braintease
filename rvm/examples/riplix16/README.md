@@ -253,3 +253,7 @@ through cell zero. This output also works in headless RVM. The TEXT40 option
 draws its own cursor and history in the 40×25 character/attribute buffer.
 
 Run the guest regression with `cargo test -p rvm --test riplix16_monitor`.
+
+## Cassette recorder
+
+Ripple I accepts cassette commands through the device mailbox. The [firmware and WAV reference](../../../docs/arch/ripple-i-cassette.md) includes both console workflows, the callable entries, reserved scratch, status codes and the reference recording.

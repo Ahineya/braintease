@@ -388,6 +388,9 @@ struct DescriptorPointer {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceState {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub cassette: Option<std::sync::Arc<std::sync::Mutex<crate::cassette::Recorder>>>,
     #[serde(default)]
     host_clock: crate::host_clock::HostClock,
     #[serde(default)]
@@ -425,7 +428,8 @@ impl DeviceState {
         if snapshot.tick_hz == 0
             || !snapshot.input.validate(snapshot.tick)
             || snapshot.script_position > snapshot.script.events.len()
-            || !matches!(snapshot.status, 0..=10 | STATUS_PENDING)
+            || !(matches!(snapshot.status, 0..=10 | STATUS_PENDING)
+                || (snapshot.command == 0x0400 && matches!(snapshot.status, 11..=15)))
             || snapshot.pending_tick.is_some() != (snapshot.status == STATUS_PENDING)
             || snapshot.pending_tick.is_some() && snapshot.command != COMMAND_NEXT_TICK
         {
@@ -452,6 +456,8 @@ impl DeviceState {
         }
         Ok(Self {
             host_clock: crate::host_clock::HostClock::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cassette: None,
             network: crate::network::NetworkDevice::default(),
             audio: crate::audio::AudioDevice::default(),
             descriptor: DescriptorPointer { bank: 0, offset: 0 },
@@ -472,7 +478,14 @@ impl DeviceState {
         audio.reset();
         let network = std::mem::take(&mut self.network);
         network.reset();
+        #[cfg(not(target_arch = "wasm32"))]
+        let cassette = self.cassette.take();
         *self = Self::new(self.tick_hz).expect("an initialized tick rate is nonzero");
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(recorder) = cassette {
+            recorder.lock().unwrap().release();
+            self.cassette = Some(recorder);
+        }
         self.script = script;
         self.network = network;
         self.audio = audio;
@@ -627,6 +640,17 @@ impl DeviceState {
         display_mode: u16,
         storage: Option<&mut crate::vm::Storage>,
     ) -> Result<Option<PresentFrame>, u16> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if command == crate::cassette::COMMAND {
+            let recorder = self.cassette.as_ref().ok_or(STATUS_UNKNOWN_COMMAND)?;
+            let range = Self::descriptor_range(self.descriptor, memory, bank_size, 4)?;
+            let operation = memory.read(range.start + 2);
+            let argument = memory.read(range.start + 3);
+            let value = recorder.lock().map_err(|_| STATUS_IO)?.command(operation, argument)?;
+            memory.write(range.start + 3, value);
+            self.status = STATUS_OK;
+            return Ok(None);
+        }
         let length = match command {
             COMMAND_PRESENT | COMMAND_NEXT_TICK | COMMAND_GET_TIME | COMMAND_TTY_WRITE => 8,
             COMMAND_INPUT_READ => 10,

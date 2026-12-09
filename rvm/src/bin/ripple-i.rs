@@ -131,6 +131,7 @@ impl Machine {
         vm.mirror_stdout = false;
         vm.set_code_memory_limit(2 * usize::from(BANK))?;
         vm.load_panel_image(&image.to_binary())?;
+        vm.devices.cassette = Some(Default::default());
         vm.devices.audio.set_output(opt.audio, None)?;
         let mut m = Self {
             vm,
@@ -310,6 +311,18 @@ impl Machine {
                     *limit = limit.saturating_sub(retired);
                 }
             }
+            // An unready modem cannot make progress until the next sample-clock grant.
+            if visitor
+                && budget % 256 == 0
+                && self
+                    .vm
+                    .devices
+                    .cassette
+                    .as_ref()
+                    .is_some_and(|r| r.lock().unwrap().waiting)
+            {
+                break;
+            }
             was_working = true;
             if !self.vm.output_buffer.is_empty() {
                 if self.terminal || visitor {
@@ -413,6 +426,14 @@ impl Machine {
             _ if self.halted() => self.what = true,
             "STOP" => {
                 self.line = Line::default();
+                self.vm
+                    .devices
+                    .cassette
+                    .as_ref()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .release();
                 self.vm.request_panel_stop();
                 self.advance(0)?;
             }
@@ -463,6 +484,8 @@ impl Machine {
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Request {
+    tape: Option<rvm::cassette::Control>,
+    tape_samples: u32,
     press: String,
     tty: String,
     advance: u32,
@@ -470,6 +493,14 @@ struct Request {
 }
 
 fn transact(m: &mut Machine, request: Request) -> Result<Value, String> {
+    let recorder = m.vm.devices.cassette.as_ref().unwrap().clone();
+    {
+        let mut deck = recorder.lock().unwrap();
+        if let Some(c) = request.tape {
+            deck.control(c)?;
+        }
+        deck.tick(request.tape_samples);
+    }
     m.keys(&request.press, 4096)?;
     if (m.terminal || m.visiting()) && !m.halted() {
         m.vm.push_input_string(&request.tty);
@@ -492,6 +523,13 @@ fn transact(m: &mut Machine, request: Request) -> Result<Value, String> {
     }
     let mut reply = json!({"lamps":m.lamps(),"terminal":m.terminal,"running":m.visiting(),
         "mode":m.displayed_mode,"output":String::from_utf8_lossy(&m.output),"fault":m.fault});
+    {
+        let mut deck = recorder.lock().unwrap();
+        reply["tape"] = deck.state();
+        if !deck.audio.is_empty() {
+            reply["tape_pcm"] = json!(std::mem::take(&mut deck.audio));
+        }
+    }
     m.output.clear();
     if let Some(Value::Object(frame)) = m.presentation.take() {
         reply.as_object_mut().unwrap().extend(frame);
