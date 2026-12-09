@@ -81,7 +81,7 @@ with `I`, `D`, and `G`. Instruction banks are 0–1 and data banks are
 0–3. If the selected bank has no instruction memory, `I` and `G` report
 the range and leave the data selection in place.
 
-A successful write at the last offset (`0FFF`) leaves that cell selected.
+A successful write at the last offset (`F9FF`) leaves that cell selected.
 A syntax error also leaves the selection in place. On an automatic advance
 into a device register, the prompt shows the new address. Use `D` to read
 that register explicitly, since reading the keyboard data register consumes a key.
@@ -151,7 +151,20 @@ selects its successor. `HALT` halts the machine as usual and F6 warm-resets it.
 
 ## Machine map
 
-Each bank spans offsets 0000–0FFF. Instruction bank 0 holds the resident
+Ripple addresses are bank and offset pairs. Each bank has **64,000 decimal**
+addresses, from `0000` through `F9FF` inclusive. The first invalid offset
+is `FA00`. There are two instruction banks (128,000 eight-byte slots) and
+four data banks (256,000 sixteen-bit words, 500 KiB of data memory). The
+assembler and linker use that same bank size. The RVM image header carries
+it into the running machine. Old ABI 1 images with 4,096-address banks
+can still run with their original geometry.
+
+The Riplix Unix BIOS and kernel also use this bank size. See the BIOS and
+kernel link rules in `ports/fuzix/Makefile` and the RVM launch defaults in
+`ports/fuzix/tools/launch.py`. Unix normally gets 16,384,000 data words,
+or 256 banks. The resident monitor needs four.
+
+Instruction bank 0 holds the resident
 monitor. Instruction bank 1 holds the editable sample and space for new code.
 Data bank 0 contains MMIO, TEXT40 video RAM at 0020–0407, and the monitor’s
 strings and working buffers starting at 0408. Data banks 1 and 2 are available for experiments.

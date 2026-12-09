@@ -7,8 +7,6 @@ use ripple_asm::Register;
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::IsTerminal;
 
-const BANK: usize = 4096;
-const DEBUG_RAM: usize = 3 * BANK + 0x100;
 const STOP_VECTOR: u16 = 1;
 const WARM_VECTOR: u16 = 2;
 
@@ -48,10 +46,12 @@ impl VM {
         offset: usize,
         size: usize,
     ) -> Result<(), String> {
-        if self.bank_size as usize != BANK
-            || self.memory.len() < BANK * 4
-            || self.code_memory_capacity() < BANK * 2
-            || !(3..=BANK).contains(&self.instructions.len())
+        let bank = usize::from(self.bank_size);
+        // ABI 1 also shipped with 4,096-address banks in the first monitor.
+        if !matches!(bank, 4096 | 64_000)
+            || self.memory.len() < bank * 4
+            || self.code_memory_capacity() < bank * 2
+            || !(3..=bank).contains(&self.instructions.len())
             || self.instructions[..3].iter().any(|i| {
                 i.opcode != 0x13
                     || i.word1 != 0
@@ -60,7 +60,7 @@ impl VM {
             })
             || entry != 0
             || offset != DATA_SECTION_OFFSET
-            || offset + size > BANK
+            || offset + size > bank
             || size < 4
             || self.memory[offset..offset + 4] != [82, 49, 54, 1]
         {
@@ -158,6 +158,8 @@ impl VM {
         let Some(signal) = self.panel.as_mut().and_then(|p| p.signal.take()) else {
             return Ok(false);
         };
+        let monitor_ram = 3 * usize::from(self.bank_size);
+        let debug_ram = monitor_ram + 0x100;
         let p = self.panel.as_mut().unwrap();
         match signal {
             Signal::Stop | Signal::Break { .. } | Signal::StopAfterInstruction(_) => {
@@ -180,9 +182,9 @@ impl VM {
                 };
                 // Registers hold the continuation. A software BRK has already
                 // retired, so its site and continuation can even be in different banks.
-                self.memory[DEBUG_RAM..DEBUG_RAM + 32].copy_from_slice(&self.registers);
-                self.memory[DEBUG_RAM + 32] = site;
-                self.memory[DEBUG_RAM + 33] = site_bank;
+                self.memory[debug_ram..debug_ram + 32].copy_from_slice(&self.registers);
+                self.memory[debug_ram + 32] = site;
+                self.memory[debug_ram + 33] = site_bank;
                 p.suspended = Some(Suspended {
                     irq: std::mem::take(&mut self.irq),
                     mmu: std::mem::take(&mut self.mmu),
@@ -207,7 +209,7 @@ impl VM {
                 }
                 self.mmu = s.mmu;
                 self.registers
-                    .copy_from_slice(&self.memory[DEBUG_RAM..DEBUG_RAM + 32]);
+                    .copy_from_slice(&self.memory[debug_ram..debug_ram + 32]);
                 self.registers[0] = 0;
                 p.visiting = true;
                 if matches!(signal, Signal::Step) {
@@ -225,8 +227,8 @@ impl VM {
                 self.memory[DATA_SECTION_OFFSET..DATA_SECTION_OFFSET + p.data.len()]
                     .copy_from_slice(&p.data);
                 self.memory[..32].fill(0);
-                self.memory[3 * BANK..3 * BANK + 4].fill(0);
-                self.memory[DEBUG_RAM..DEBUG_RAM + 34].fill(0);
+                self.memory[monitor_ram..monitor_ram + 4].fill(0);
+                self.memory[debug_ram..debug_ram + 34].fill(0);
                 p.visiting = false;
                 p.suspended = None;
                 p.faulted = false;

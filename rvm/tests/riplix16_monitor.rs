@@ -2,9 +2,12 @@
 use ripple_asm::{AssemblerOptions, Linker, RippleAssembler};
 use rvm::{constants::TEXT40_BASE_WORD, vm::VMState, VM};
 
+const BANK_SIZE: u16 = 64_000;
+const BANK: usize = BANK_SIZE as usize;
+
 fn boot(console: &str) -> (VM, u32) {
     let asm = RippleAssembler::new(AssemblerOptions {
-        bank_size: 4096,
+        bank_size: BANK_SIZE,
         memory_offset: 1032,
         ..Default::default()
     });
@@ -14,11 +17,11 @@ fn boot(console: &str) -> (VM, u32) {
             include_str!("../examples/riplix16/monitor.asm")
         ))
         .unwrap();
-    let image = Linker::new(4096).link(vec![object]).unwrap();
+    let image = Linker::new(BANK_SIZE).link(vec![object]).unwrap();
     let waiting = image.labels["read_key"].absolute_address / 4;
-    let mut vm = VM::with_options(4096, 16384, None);
+    let mut vm = VM::with_options(BANK_SIZE, 4 * BANK, None);
     vm.host_input_enabled = false;
-    vm.set_code_memory_limit(8192).unwrap();
+    vm.set_code_memory_limit(2 * BANK).unwrap();
     vm.load_panel_image(&image.to_binary()).unwrap();
 
     (vm, waiting)
@@ -78,12 +81,12 @@ fn inspect_patch_and_run_the_workbench() {
     assert!(type_line("\r").contains("D 2:0001  0042 B"));
     type_line("i 1:0\r");
     assert!(type_line("w 0e ff\r").contains("Syntax?"));
-    assert!(type_line("i ffff:0\r").contains("Offset 0000-0FFF."));
+    assert!(type_line("i ffff:0\r").contains("Offset 0000-F9FF."));
     assert!(type_line("i\r").contains("LI T0 0021"));
     assert!(type_line("\r").contains("ADD T1 T0 T0"));
-    assert!(type_line("i 1:ffx\x08f\r").contains("I 1:0FFF"));
-    assert!(type_line("n\r").contains("Offset 0000-0FFF."));
-    assert_eq!(prompt(&type_line("w 42\r")), "[I 1:0FFF]");
+    assert!(type_line("i 1:f9fx\x08f\r").contains("I 1:F9FF"));
+    assert!(type_line("n\r").contains("Offset 0000-F9FF."));
+    assert_eq!(prompt(&type_line("w 42\r")), "[I 1:F9FF]");
     assert!(type_line("i\r").contains("NOP"));
     // Even a 37-character command still fits above the footer and survives editing.
     let long = format!("i{}1:0", " ".repeat(33));
@@ -126,7 +129,7 @@ fn serial_monitor_uses_cell_zero_without_touching_video_ram() {
         "g 1:0\rd 2:0\ri 1:4\ri 1:0\rw e f 21\rg 1:0\rd 2:9\x080\r",
         "i 1:10\rw 000e 000f 0015 0000\rw 1 10 f f\rw 42\rw 0\r",
         "i 1:10\r\r\r\r",
-        "d 1:fff\rw 2a\rd\rd 0:1\rw 0\rd 2:0\r?\rq\r"
+        "d 1:f9ff\rw 2a\rd\rd 0:1\rw 0\rd 2:0\r?\rq\r"
     ));
     assert!(console.starts_with("RIPLIX16  /  RESIDENT MONITOR\n"));
     assert!(console.contains("[I 1:0000] G 1:0\n*\nReturned to monitor."));
@@ -142,7 +145,7 @@ fn serial_monitor_uses_cell_zero_without_touching_video_ram() {
     assert!(console.contains("I 1:0011  0001 0010 000F 000F"));
     assert!(console.contains("I 1:0012  0042 0000 0000 0000"));
     assert!(console.contains("I 1:0013  0000 0000 0000 0000"));
-    assert!(console.contains("Written. Last cell in this bank.\n[D 1:0FFF] D\nD 1:0FFF  002A *"));
+    assert!(console.contains("Written. Last cell in this bank.\n[D 1:F9FF] D\nD 1:F9FF  002A *"));
     assert!(console.contains("[D 0:0001] W 0\n[D 0:0002] D 2:0\nD 2:0000  0042 B"));
     assert!(console.contains("Call code (RET returns)"));
     assert!(vm.memory[TEXT40_BASE_WORD..TEXT40_BASE_WORD + 1000]
@@ -165,7 +168,7 @@ fn addresses_follow_the_prompt_across_memory_spaces() {
     assert!(console.contains("[D 1:0002] B 0\n[D 0:0002] B 3\n[D 3:0002] G"));
     for command in ["G", "I 10", "B 4"] {
         assert!(console.contains(&format!(
-            "[D 3:0002] {command}\nI banks 0-1, D 0-3. Offset 0000-0FFF.\n[D 3:0002]"
+            "[D 3:0002] {command}\nI banks 0-1, D 0-3. Offset 0000-F9FF.\n[D 3:0002]"
         )));
     }
     for command in ["B 1:0", "B"] {
@@ -174,7 +177,7 @@ fn addresses_follow_the_prompt_across_memory_spaces() {
         )));
     }
     assert!(console.contains("[D 3:0002] G 1:0200\nK\nReturned to monitor.\n[I 1:0200] B 2"));
-    assert!(console.ends_with("Offset 0000-0FFF.\n[I 1:0200] Q\n"));
+    assert!(console.ends_with("Offset 0000-F9FF.\n[I 1:0200] Q\n"));
 }
 
 fn until(vm: &mut VM, bank: u16, pc: u16) {
@@ -213,7 +216,7 @@ fn stop_patch_and_continue_inside_an_irq_handler() {
     let interrupted = vm.registers;
     vm.request_panel_stop();
     until(&mut vm, 0, waiting as u16);
-    assert_eq!(&vm.memory[0x3100..0x3120], &interrupted);
+    assert_eq!(&vm.memory[3 * BANK + 0x100..3 * BANK + 0x120], &interrupted);
     assert_eq!(vm.memory[HDR_IRQ_BUSY], 0);
     assert!(serial_output(&vm).ends_with("[I 1:0300] "));
     // Step the self-jump, then repair it. Step through NOP, LI, ACK and
@@ -243,23 +246,42 @@ fn break_keeps_site_and_editable_continuation_separate() {
     assert!(console.contains("PC=0201"));
     assert!(console.contains("[I 1:0200] C\nZ\nReturned to monitor."));
     assert!(console.contains("No stopped program."));
-    assert_eq!(&vm.memory[0x3120..0x3122], &[0x200, 1]);
+    assert_eq!(&vm.memory[3 * BANK + 0x120..3 * BANK + 0x122], &[0x200, 1]);
+}
+
+#[test]
+fn high_addresses_are_distinct_and_break_can_cross_the_bank_boundary() {
+    let (vm, console) = run_serial(concat!(
+        "D 0:7FFF\rW 1\rD 0:1000\rW AAAA\rD 1:0\rW BBBB\rD 3:F9FF\rW CAFE\r",
+        "D FA00\rD FFFF\rD\rI 0:F9FF\rW 19\rI FA00\rG\r",
+        "REGS\rPC\rS\rREGS\rC\rQ\r"
+    ));
+    assert!(console.contains("D 0:8000  0000"));
+    assert_eq!(vm.memory[0x1000], 0xaaaa);
+    assert_eq!(vm.memory[BANK], 0xbbbb);
+    assert_eq!(vm.memory[4 * BANK - 1], 0xcafe);
+    assert_eq!(console.matches("Offset 0000-F9FF.").count(), 3);
+    assert!(console.contains("D 3:F9FF  CAFE"));
+    assert!(console.contains("I 0:F9FF  0019"));
+    assert!(console.contains("PCB=0001") && console.contains("PC=0000"));
+    assert!(console.contains("I 1:0001  0001") && console.contains("T0=0015*"));
+    assert!(console.contains("*\nReturned to monitor."));
 }
 
 #[test]
 fn warm_reset_repairs_resident_code_and_data_and_keeps_workbench() {
     use rvm::constants::DATA_SECTION_OFFSET;
     let (mut vm, waiting) = boot(include_str!("../examples/riplix16/tty.asm"));
-    vm.push_input_string("W E F 21\rD 1:AB\rW CAFE\rI 1:0200\rW 13 0 1 0200\rG 0200\r");
+    vm.push_input_string("W E F 21\rD 1:F9FF\rW CAFE\rI 1:0200\rW 13 0 1 0200\rG 0200\r");
     until(&mut vm, 1, 0x200);
-    vm.instructions[2] = vm.instructions[0x1200];
+    vm.instructions[2] = vm.instructions[BANK + 0x200];
     vm.memory[DATA_SECTION_OFFSET] = 0xdead;
     vm.state = VMState::Halted;
     vm.request_panel_reset();
     until(&mut vm, 0, waiting as u16);
     assert_eq!(vm.memory[DATA_SECTION_OFFSET], 82);
-    assert_eq!(vm.memory[0x10ab], 0xcafe);
-    assert_eq!(vm.instructions[0x1200].word3, 0x200);
+    assert_eq!(vm.memory[2 * BANK - 1], 0xcafe);
+    assert_eq!(vm.instructions[BANK + 0x200].word3, 0x200);
     vm.push_input_string("C\rG\r");
     until(&mut vm, 0, waiting as u16);
     let out = serial_output(&vm);

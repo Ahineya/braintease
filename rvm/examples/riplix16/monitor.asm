@@ -24,7 +24,7 @@ seed_demo:
     ADDI T0, T0, 1
     ADDI T2, T2, 1
     BNE T0, T1, seed_demo
-    LI T2, 0x0FFF
+    LI T2, 0xF9FF
     STORC R0, S1, T2
 
     LI T7, 0
@@ -197,7 +197,7 @@ help:
 next_command:
     CALL end_line
 advance:
-    LI T0, 0xFFF
+    LI T0, 0xF9FF
     BEQ S2, T0, bad_address
     ADDI S2, S2, 1
     JAL R0, 0, show_cell
@@ -239,7 +239,7 @@ address:
 address_end:
     CALL end_line
 select_valid:
-    LI T0, 0x1000
+    LI T0, 0xFA00
     SLTU T0, T5, T0
     BEQ T0, R0, bad_address
     CALL validate_bank
@@ -480,7 +480,7 @@ deposit_last_word:
 store_instruction:
     STORC R0, S1, S2
 deposited:
-    LI T0, 0xFFF
+    LI T0, 0xF9FF
     BEQ S2, T0, end_of_bank
     INC S2
     ; Preview ordinary memory. Only an explicit examine should read a
@@ -488,8 +488,8 @@ deposited:
     LI T0, 68
     BNE S0, T0, show_cell
     BNE S1, R0, show_cell
-    LI T0, 32
-    BLT S2, T0, prompt
+    SRLI T0, S2, 5
+    BEQ T0, R0, prompt
     JAL R0, 0, show_cell
 end_of_bank:
     LI A0, %data_offset(last_cell)
@@ -732,7 +732,7 @@ footer:         .asciiz "? Help   Ctrl+] Stop   F6 Reset   Q Quit"
 welcome:        .asciiz "21 + 21 is loaded at I 1:0000."
 try_run:        .asciiz "G runs it. D 2:0 shows the sum."
 bad_input:      .asciiz "Syntax? Type ? for commands."
-range_error:    .asciiz "I banks 0-1, D 0-3. Offset 0000-0FFF."
+range_error:    .asciiz "I banks 0-1, D 0-3. Offset 0000-F9FF."
 last_cell:      .asciiz "Written. Last cell in this bank."
 returned:       .asciiz "Returned to monitor."
 help_i:         .asciiz "I [addr]        Inspect instruction"

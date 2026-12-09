@@ -11,7 +11,8 @@ NanoWM and NXDSKTOP on demand.
 - Complete implementation of all Ripple VM instructions
 - Support for all 32 registers
 - 16-bit cell width with wrap-around arithmetic  
-- Configurable bank size (default: 4096)
+- Configurable bank size. A nonzero RLINK header sets the bank size at load time.
+  The CLI fallback is 65,535. Riplix Unix and the [Riplix16 resident monitor](examples/riplix16/README.md) use 64,000.
 - Memory-mapped I/O for output
 - Debug mode for step-by-step execution
 - Binary program loader (RLINK format)

@@ -37,10 +37,11 @@ for tool in "$rasm" "$rlink" "$rvm"; do
         exit 1
     fi
 done
+bank_size=64000
 run_dir=$(mktemp -d "${TMPDIR:-/tmp}/riplix16.XXXXXX")
 trap 'rm -rf -- "$run_dir"' EXIT
 cat "$here/monitor.asm" "$here/$mode.asm" > "$run_dir/source.asm"
-"$rasm" assemble "$run_dir/source.asm" --bank-size 4096 --memory-offset 1032 -o "$run_dir/monitor.pobj" > /dev/null
-"$rlink" "$run_dir/monitor.pobj" --bank-size 4096 -f binary -o "$run_dir/monitor.bin" > /dev/null
-"$rvm" "$run_dir/monitor.bin" --memory 16384 --code-memory 8192 \
+"$rasm" assemble "$run_dir/source.asm" --bank-size "$bank_size" --memory-offset 1032 -o "$run_dir/monitor.pobj" > /dev/null
+"$rlink" "$run_dir/monitor.pobj" --bank-size "$bank_size" -f binary -o "$run_dir/monitor.bin" > /dev/null
+"$rvm" "$run_dir/monitor.bin" --memory "$((4 * bank_size))" --code-memory "$((2 * bank_size))" \
     --riplix16-panel --disk "$run_dir/scratch.disk" --net off --audio off
