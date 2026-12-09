@@ -691,7 +691,7 @@ A few instructions do have to pick a side, and they are worth learning as a list
 
 # 5 | Thirty-Two Registers
 
-@epigraph Register R0 is guaranteed for the life of the machine to contain nothing. -- from the warranty card
+@epigraph Register R0 is guaranteed for life to contain nothing. I have approved the expense. -- Morticia Ledger, Chief Financial Officer
 
 ## registers | On the Workbench
 
@@ -1657,7 +1657,7 @@ The cure is to put a NOP in the last place, and the CALL after it.
 
 # 12 | Programs That Write Programs
 
-@epigraph We cannot recommend this, but we can explain how it is done. -- from the service manual
+@epigraph Then who wrote this one? -- the Chairman, at an emergency meeting
 
 ## door | The Door in the Wall
 
@@ -1868,7 +1868,7 @@ You don't need to learn this table. You need to know where it is. It is printed 
 
 # 14 | The Terminal
 
-@epigraph It will say anything you like. It has no judgement of its own. -- from the owner of the demonstration model
+@epigraph It said hello. I said hello back. -- Billy Beginner, very quietly
 
 ## printing | Printing
 
@@ -3070,7 +3070,7 @@ These four chapters take the understanding away a piece at a time. First somethi
 
 # 21 | Interrupts
 
-@epigraph If the telephone rings while you are in the bath, the bath will still be there. -- from the fault-finding guide
+@epigraph (a scream) -- the Ancient Bald Eagle, in the middle of the lecture on this subject
 
 ## shoulder | A Tap on the Shoulder
 
@@ -3550,7 +3550,7 @@ With that, the supervisor has everything: it can let a program in, refuse it thi
 
 # 24 | Maps
 
-@epigraph You are here. Or so we have told you. -- printed on the map
+@epigraph In principle, it is perfectly simple. -- the Professor, forty minutes in
 
 ## lie | A Useful Lie
 
@@ -4003,7 +4003,7 @@ You can use the same cell to start a stopped program anywhere you like. That let
 
 # 27 | Keeping Your Work
 
-@epigraph There are two kinds of operator: those who have lost an evening's work, and those who have not owned the machine long. -- from the owner's questionnaire
+@epigraph Did you commit it? -- Mike the Sysadmin, to everybody
 
 ## evening | The End of the Evening
 

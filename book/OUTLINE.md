@@ -98,6 +98,7 @@ Sound, networking and cryptography are kept for later "expansion card" supplemen
 
 ## Conventions
 
+- Six epigraphs are signed by the Institute's staff, one each: Morticia Ledger (5), the Chairman (12), Billy Beginner (14), the Eagle (21), the Professor (24) and Mike (27). That is enough. The cast does not appear in the text.
 - `panel` fences are worked on the real front panel (`ripple-i --serve`), and the lamps in the picture are the ones it reported. The controls that Mikuseum puts around the panel are not part of the machine, and stay out of the book.
 - `session` fences are conversations with a freshly started monitor. They are typed and recorded during the build, so nothing in them is written by hand.
 - The family history in chapter 1 is true. Its sources are the commit log, `docs/historical-archive.md` and the author's article on r/brainfuck of August 2025. The entries quoted from the "laboratory notebook" are commit messages. The language is never named.
