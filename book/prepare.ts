@@ -1,6 +1,7 @@
 // Reads manuscript.md, assembles and runs every listing on RVM, checks the register values
 // the text promises, and writes dist/The-Ripple-Machine-draft.html.
-// A listing that does not assemble, halt and leave the promised values stops the build.
+// Every listing is also typed into the resident monitor, through its keyboard, and must give the
+// same registers, memory and output there. A listing that does not stops the build.
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,9 @@ const here = new URL(".", import.meta.url).pathname;
 const repo = join(here, "..");
 const rasm = join(repo, "src/ripple-asm/target/release/rasm");
 const runner = join(repo, "target/book/debug/book-runner");
-// Provisional: the machine in the box is gap G1 in OUTLINE.md.
+const monitor = join(repo, "rvm/examples/riplix16/book_monitor.py");
+// The Riplix16 machine, and where a visitor's program normally lives in it.
+const ORIGIN: Address = { bank: 1, at: 0x200 };
 const BANK_SIZE = 64000, MEMORY = 4 * BANK_SIZE, STEP_LIMIT = 5_000_000;
 
 const names = "R0 PC PCB RA RAB RV0 RV1 A0 A1 A2 A3 X0 X1 X2 X3 T0 T1 T2 T3 T4 T5 T6 T7 S0 S1 S2 S3 SC SB SP FP GP".split(" ");
@@ -18,11 +21,12 @@ type Address = { bank: number; at: number };
 type Line = { label: string; text: string; comment: string; address?: Address; cells?: number[] };
 type Listing = { where: string; lang: string; caption: string; lines: Line[]; shows: { kind: string; arg: string }[]; run?: Run };
 type Run = {
-  halted: boolean; error: string | null; output: string; count: number; last: number[];
+  halted: boolean; error: string | null; output: string; count: number; last: number[]; frames: number;
   screen: { cells: number[] } | { width: number; height: number; pixels: number[] } | null;
   steps: { bank: number; at: number; cells: number[] | null; user: boolean; registers: number[] }[];
   memory: number[][]; code: number[][][];
 };
+type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; memory: number[][]; show: number[][]; keep: number };
 type Block = { html: string } | { listing: Listing } | { programs: true };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -194,7 +198,7 @@ function data(l: Listing): [number, number, number[]][] {
 /** Labels are worked out here rather than by a linker, because listings choose their own addresses. */
 function resolve(l: Listing): string[] {
   const labels = new Map<string, Address>();
-  let next: Address = { bank: 0, at: 0 };
+  let next = ORIGIN;
   for (const x of l.lines) {
     if (isOrigin(x)) { const r = range(x.text.slice(3), l.where); next = { bank: r.bank, at: r.from }; continue; }
     if (x.label) { if (labels.has(x.label)) throw Error(`${l.where}: two labels called ${x.label}`); labels.set(x.label, next); }
@@ -214,9 +218,44 @@ function resolve(l: Listing): string[] {
     throw Error(`${l.where}: ${x.text} cannot reach ${place(to)}`);
   });
 }
+/** Type the listing at the monitor's keyboard, press G, and read what a visitor would see. */
+let monitored = 0;
+async function throughMonitor(l: Listing, job: Job, base: string) {
+  const run = l.run!;
+  // A program that never ends needs somebody to press STOP, which the tool cannot do yet.
+  if (!run.halted) return;
+  await Bun.write(base + ".json", JSON.stringify({ code: job.code, data: job.data, input: job.input, keys: job.keys }));
+  const cells = job.memory.flatMap(([bank, from, count], r) => Array.from({ length: count! }, (_, k) => [`${bank!.toString(16).toUpperCase()}:${hex(from! + k)}`, run.memory[r]![k]!] as const));
+  const picture = run.screen && "pixels" in run.screen && run.frames === 1 ? run.screen : undefined;
+  const command = ["python3", monitor, base + ".json", "--then", "REGS", ...cells.flatMap(([at]) => ["--then", "D " + at])];
+  if (l.shows.some(s => s.kind === "returns")) command.push("--then", "C");
+  if (picture) command.push("--frame", base + ".rgb565");
+  const p = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  const fail = (why: string) => { throw Error(`${l.where}, at the monitor: ${why}`); };
+  if (await p.exited) fail(err.trim());
+  const text = out.replaceAll("\r\n", "\n");
+  const go = text.slice(text.lastIndexOf(`] G ${place(ORIGIN)}\n`) < 0 ? text.search(/\] G \w+:\w{4}\n/) : text.lastIndexOf(`] G ${place(ORIGIN)}\n`));
+  const guest = go.slice(go.indexOf("\n") + 1);
+  const printed = guest.slice(0, guest.indexOf("\nBRK."));
+  if (printed !== run.output) fail(`it printed ${JSON.stringify(printed)}`);
+  const registers = new Map([...guest.matchAll(/\b([A-Z]+\d?)=([0-9A-F]{4})/g)].map(m => [m[1]!, parseInt(m[2]!, 16)]));
+  for (const name of l.shows.filter(s => s.kind === "after").flatMap(s => s.arg.split(/\s+/)).map(s => s.split("=")[0]!))
+    if (registers.get(name) !== run.last[register(name, l.where)]) fail(`REGS shows ${name}=${hex(registers.get(name) ?? 0)}`);
+  for (const [at, value] of cells) {
+    const seen = new RegExp(`\nD ${at} +([0-9A-F]{4})`).exec(guest)?.[1];
+    if (seen !== hex(value)) fail(`D ${at} shows ${seen}, not ${hex(value)}`);
+  }
+  if (l.shows.some(s => s.kind === "returns") && !guest.includes("\nReturned to monitor.")) fail("C did not return to the prompt");
+  if (picture) {
+    const frame = new Uint16Array(await Bun.file(base + ".rgb565").arrayBuffer());
+    if (frame.length !== picture.pixels.length || frame.some((v, i) => v !== picture.pixels[i])) fail("it drew a different picture");
+  }
+  monitored++;
+}
 const work = await mkdtemp(join(tmpdir(), "ripple-book-"));
 try {
-  const programs: object[] = [];
+  const programs: Job[] = [];
   for (const [n, l] of listings.entries()) {
     const base = join(work, String(n));
     await Bun.write(base + ".asm", resolve(l).join("\n") + "\n");
@@ -228,7 +267,7 @@ try {
     const ranges = (kind: string) => l.shows.filter(s => s.kind === kind).flatMap(s => s.arg.split(" | ")[0]!.split(/\s+/)).map(s => range(s, l.where)).map(r => [r.bank, r.from, r.count]);
     const setting = (kind: string) => { const s = l.shows.find(s => s.kind === kind); return s && JSON.parse(s.arg); };
     const keep = Math.max(0, ...l.shows.filter(s => s.kind === "trace").map(s => /^all\b/.test(s.arg) ? 5000 : Number(/-(\d+)/.exec(s.arg)![1])));
-    programs.push({ where: l.where, code: program.map(x => [x.address!.bank, x.address!.at, ...x.cells!]), memory: ranges("memory"), show: ranges("code"), data: data(l), input: setting("input") ?? "", keys: setting("keys") && JSON.stringify(setting("keys")), keep });
+    programs.push({ where: l.where, code: program.map(x => [x.address!.bank, x.address!.at, ...x.cells!]), memory: ranges("memory"), show: ranges("code"), data: data(l), input: setting("input") ?? (l.shows.some(s => s.kind === "press") ? " " : ""), keys: setting("keys") && JSON.stringify(setting("keys")), keep });
   }
   await Bun.write(join(work, "jobs.json"), JSON.stringify({ bankSize: BANK_SIZE, memory: MEMORY, limit: STEP_LIMIT, disk: join(work, "disk.img"), programs }));
   await tool("runner", [runner, join(work, "jobs.json"), join(work, "runs.json")]);
@@ -242,6 +281,7 @@ try {
       if (JSON.stringify(result(clean)[key]) !== JSON.stringify(result(junk)[key])) throw Error(`${l.where}: its ${key} depend on registers the program never set`);
     l.run = clean;
   });
+  await Promise.all(listings.map((l, n) => throughMonitor(l, programs[n]!, join(work, `monitor-${n}`))));
 } finally { await rm(work, { recursive: true, force: true }); }
 
 const opcodes = "HALT ADD SUB AND OR XOR SLL SRL SLT SLTU ADDI ANDI ORI XORI LI SLLI SRLI LOAD STORE JAL JALR BEQ BNE BLT BGE BRK MUL DIV MOD MULI DIVI MODI LOADC STORC IRET CSRR CSRW SYSCALL ENTERU".split(" ");
@@ -291,14 +331,18 @@ function draw(screen: NonNullable<Run["screen"]>): string {
 function render(l: Listing): string {
   const program = coded(l);
   const wide = l.shows.some(s => s.kind === "sheet");
-  // Bank numbers appear only in programs that use more than one.
-  const banked = l.run?.steps.some(s => s.bank) || program.some(x => x.address?.bank);
-  const where = (a: Address) => banked ? place(a) : hex(a.at);
+  // Everything a visitor has to type is on the sheet: instructions at I addresses, data words at D addresses.
+  const words = data(l);
+  let d = 0;
   const rows = l.lines.map(x => {
-    const row = [x.label ? `<b>${x.label}</b>` : "", `<code>${esc(x.text)}</code>`, inline(x.comment)];
-    return wide ? [...(x.cells ? [where(x.address!), ...x.cells.map(hex)] : ["", "", "", "", ""]), ...row] : row;
+    const row = [x.label ? `<b>${x.label}</b>` : "", isData(x) ? `<code class="data">${esc(x.text.replace(/^DATA \S+ /, "DATA "))}</code>` : `<code>${esc(x.text)}</code>`, inline(x.comment)];
+    if (l.lang === "fragment") return row;
+    if (isData(x)) { const [bank, at, values] = words[d++]!; const cells = `<span class="cells">${values.map(hex).join(" ")}</span>`; return wide ? ["D " + place({ bank, at }), cells, "", "", "", ...row] : ["D " + place({ bank, at }), cells, ...row]; }
+    if (!x.cells) return [...Array(wide ? 5 : 2).fill(""), ...row];
+    return ["I " + place(x.address!), ...(wide ? x.cells.map(hex) : [x.cells.map(hex).join(" ")]), ...row];
   });
-  let html = `<figure>${table([...(wide ? ["At", "Opcode", "1st", "2nd", "3rd"] : []), "Label", "Instruction", "What it does"], rows, "listing")}`;
+  const heads = l.lang === "fragment" ? [] : wide ? ["At", "Opcode", "1st", "2nd", "3rd"] : ["At", "Cells"];
+  let html = `<figure>${table([...heads, "Label", "Instruction", "What it does"], rows, "listing")}`;
   const run = l.run;
   const panel = (title: string, content: string) => { html += `<div class="panel"><span>${inline(title)}</span>${content}</div>`; };
   if (run) {
@@ -317,7 +361,7 @@ function render(l: Listing): string {
     let memories = 0, codes = 0;
     for (const { kind, arg } of l.shows) {
       const [spec, caption] = arg.split(" | ");
-      if (kind === "sheet" || kind === "stuck" || kind === "keys") continue;
+      if (["sheet", "stuck", "keys", "press", "returns"].includes(kind)) continue;
       if (kind === "screen") {
         if (!run.screen) throw Error(`${l.where}: nothing was ever shown on the screen`);
         panel(arg || "The screen", draw(run.screen));
@@ -343,21 +387,21 @@ function render(l: Listing): string {
         for (const item of spec!.split(/\s+/)) {
           const r = range(item, l.where), values = run.memory[memories++]!;
           if (r.want && r.want.join() !== values.join()) throw Error(`${l.where}: ${item} holds ${values.join()}`);
-          for (let k = 0; k < values.length; k += 8) body.push([`<b>${place({ bank: r.bank, at: r.from + k })}</b>`, values.slice(k, k + 8).map(hex).join(" ")]);
+          for (let k = 0; k < values.length; k += 8) body.push([`<b>D ${place({ bank: r.bank, at: r.from + k })}</b>`, values.slice(k, k + 8).map(hex).join(" ")]);
         }
         panel(caption ?? "Data memory after the run", table(["Address", "Cells"], body, "registers"));
       } else if (kind === "code") {
         const body: string[][] = [];
         for (const item of spec!.split(/\s+/)) {
           const r = range(item, l.where);
-          run.code[codes++]!.forEach((cells, k) => { const a = { bank: r.bank, at: r.from + k }; body.push([`<b>${place(a)}</b>`, cells.map(hex).join(" "), `<code>${esc(shownAs(a, cells))}</code>`]); });
+          run.code[codes++]!.forEach((cells, k) => { const a = { bank: r.bank, at: r.from + k }; body.push([`<b>I ${place(a)}</b>`, cells.map(hex).join(" "), `<code>${esc(shownAs(a, cells))}</code>`]); });
         }
         panel(caption ?? "Code memory after the run", table(["Address", "Cells", "Instruction"], body, "listing"));
       } else if (kind === "trace") {
         const [steps, ...watch] = spec!.split(/\s+/);
         const [a, b] = steps === "all" ? [1, run.count] : steps!.split("-").map(Number) as [number, number];
         if (b > run.count) throw Error(`${l.where}: the run has only ${run.count} steps`);
-        const body = run.steps.slice(a - 1, b).map((s, k) => [String(a + k), where(s), `<code>${s.cells ? esc(shownAs(s, s.cells)) : "(nothing there)"}</code>`, ...watch.map(w => w === "MODE" ? (s.user ? "user" : "super") : hex(s.registers[register(w, l.where)]!))]);
+        const body = run.steps.slice(a - 1, b).map((s, k) => [String(a + k), place(s), `<code>${s.cells ? esc(shownAs(s, s.cells)) : "(nothing there)"}</code>`, ...watch.map(w => w === "MODE" ? (s.user ? "user" : "super") : hex(s.registers[register(w, l.where)]!))]);
         panel(caption ?? "Step by step", table(["Step", "At", "Instruction", ...watch.map(w => w === "MODE" ? "Mode" : w)], body, "listing"));
       } else throw Error(`${l.where}: unknown directive @${kind}`);
     }
@@ -372,4 +416,4 @@ const contents = toc.map(t => `<li class="l${t.level}"><a href="#${t.id}">${inli
 const css = await Bun.file(join(here, "reading.css")).text();
 await mkdir(join(here, "dist"), { recursive: true });
 await Bun.write(join(here, "dist/The-Ripple-Machine-draft.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The Ripple Machine (draft)</title><style>${css}</style></head><body><header><small>Royal Institute of Unnecessary Computing</small><strong>The Ripple Machine</strong><em>Working draft</em></header><nav><ul>${contents}</ul></nav><main>${body}</main></body></html>`);
-console.log(`${listings.length} listings ran on RVM and matched the text. Wrote book/dist/The-Ripple-Machine-draft.html`);
+console.log(`${listings.length} listings ran on RVM and matched the text; ${monitored} of them were also typed into the monitor. Wrote book/dist/The-Ripple-Machine-draft.html`);

@@ -121,6 +121,7 @@ fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, lim
         "output": String::from_utf8_lossy(&output),
         "steps": steps,
         "count": count,
+        "frames": frames,
         "last": vm.registers.to_vec(),
         "screen": screen,
         "memory": memory,

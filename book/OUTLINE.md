@@ -19,8 +19,8 @@ Status: **ready** = can be written now. **partial** = can be written except for 
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 1 | What You Have Bought | The machine at a glance, what a cell is, the short family history | partial: G1 |
-| 2 | Switching It On | First contact, first program | waiting: G1, G2 |
+| 1 | What You Have Bought | The machine at a glance, what a cell is, the short family history | ready |
+| 2 | Switching It On | First contact, first program | ready |
 
 ## Part II | The Processor
 
@@ -37,8 +37,8 @@ Status: **ready** = can be written now. **partial** = can be written except for 
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 9 | Banks | Bank and address pairs, LOAD and STORE, operands that are always registers | drafted, provisional: G1 |
-| 10 | Two Memories | Code and data kept apart, crossing code banks | drafted, provisional: G1 |
+| 9 | Banks | Bank and address pairs, LOAD and STORE, operands that are always registers | drafted |
+| 10 | Two Memories | Code and data kept apart, crossing code banks | drafted |
 | 11 | Programs That Write Programs | LOADC, STORC, X0 to X3, self-modification | drafted |
 
 ## Part IV | The Outside World
@@ -49,7 +49,7 @@ Status: **ready** = can be written now. **partial** = can be written except for 
 | 13 | The Terminal | Output, input, status cells, printing numbers | drafted |
 | 14 | Chance | The random number generator and its seed | drafted |
 | 15 | Forty by Twenty-Five | TEXT40, attributes, flushing | drafted |
-| 16 | Pixels | RGB565, double buffering, the bank-size limit | drafted, provisional: G1 |
+| 16 | Pixels | RGB565, double buffering, the bank-size limit | drafted |
 | 17 | The Disk | Blocks, the auto-advancing address, committing, errors | drafted |
 | 18 | The Mailbox | Descriptors, commands, status, asking the machine what it can do | drafted |
 | 19 | Keys, Pointer and Time | Events, held keys, logical ticks, host clocks | drafted |
@@ -65,15 +65,15 @@ Status: **ready** = can be written now. **partial** = can be written except for 
 
 ## Part VI | Operating the Ripple Machine
 
-Waiting: G2, G3. Chapters to be decided once the resident monitor and the hardware debugging exist.
+Ready to write. The monitor, STOP, RESET, BRK and stepping exist.
 
 ## Appendices (drafted, as Part VII)
 
-The build checks the opcode and register tables against `src/ripple-asm/src/types.rs`. The entry for BRK is provisional (G3), and the memory map follows G1.
+The build checks the opcode and register tables against `src/ripple-asm/src/types.rs`. 
 
 - A. Instruction card: every opcode with its encoding
 - B. Register card
-- C. Memory map (provisional: G1, G2)
+- C. Memory map 
 - D. Device cells and mailbox commands
 - E. Control registers and fault causes
 - F. Characters, colours and key codes
@@ -86,26 +86,21 @@ Sound, networking and cryptography are kept for later "expansion card" supplemen
 
 | | Question | Where it stands |
 | --- | --- | --- |
-| G1 | What is in the box | Snapshot `33413a69`, not final: 64,000-address banks, 2 code banks (0 holds the monitor, 1 is the visitor's), 4 data banks (0 devices and monitor data, 1 and 2 free, 3 partly the monitor's). Peripherals and other configurations are still being discussed |
-| G2 | The resident monitor | Working, not final: commands `I D B W G S REGS PC C RESET ? Q`, and a bank-and-offset prompt. Described in `docs/Riplix16-book-handoff-33413a69.zip`. Do not write chapters about it until the author says so |
-| G3 | What BRK does | Snapshot: during a G call it stops the program and returns to the monitor with the registers saved, ready for S or C |
-| G4 | How programs in the book end, and where they live | New. See [RIPLIX16-FIT.md](RIPLIX16-FIT.md), which compares all 67 programs with the snapshot |
+| G1 | What is in the box | Settled for now: 2 code banks and 4 data banks of 64,000 addresses. See `rvm/examples/riplix16/README.md`. Other models (a front panel with 0, 1 and Enter; a Ripple II and III) are ideas, not plans |
+| G2 | The resident monitor | Called final for now on 9 December 2026. Chapters 1, 2 and Part VI can be written |
+| G3 | What BRK does | Settled: stops the program and returns to the monitor with the registers saved |
+| G4 | Seeing the text screen | Chapter 15 waits for a key before BRK, as the pictures do. Still to be confirmed by hand with the serial and the TEXT40 monitor |
 
-## Provisional choices in the draft
+## Conventions
 
-Revisit these when the gaps close:
-
-- The factorial program in chapter 8 keeps its stack in bank 1, starting at address 0 (G1).
-- Listings run with 64,000-cell banks and four banks of memory (G1). The bank size is one constant in `prepare.ts`; the text uses `{{bank}}`, `{{bankhex}}`, `{{last}}`, `{{lasthex}}` and `{{nearhex}}` for it.
-- Addresses are written `bank:offset` in hex, as in `1:0040`.
-- By custom a program keeps data in bank 1 (`GP`) and its stack in bank 2 (`SB`) (G1, G2).
-- Chapter 11 says that writing into a code bank fills the rest of it with NOPs. It does not say what reading or running a bank that was never written does; today RVM stops with an error (G1, G2).
-- Every program ends in HALT. The draft does not say what the reader sees then, only what the registers hold (G2, G3).
-
-- Chapters 22 and 23 keep the supervisor, its tables and its spare stack in bank 1, and use banks 2 and 3 for guests (G1, G2).
-- The largest mode 3 picture follows the bank size (`{{pixels}}`). In chapter 18, "Ripples" fills bank 2 exactly because 320 x 200 is 64,000 (G1).
-- `DATA 1:0200 "text", 0` in a listing says what must be in data memory before the program starts. How the owner puts it there is for chapter 2 (G2).
-- The arithmetic unit (cell 10, command 15), sound, networking, cryptography and high-quality random numbers are left to supplements.
+- A program begins at `I 1:0200`, uses data banks 1 and 2, and ends in BRK. RET is for routines, and HALT for stopping the machine.
+- A program that shows a picture or a text screen waits for a key before its BRK.
+- Every listing prints its cells. `@sheet` splits them into separate columns, for chapters that discuss the encoding.
+- The machine promises visitors `I 0:F9FE` to `F9FF` (chapter 10) and `D 3:0200` to `03FF` (chapter 23).
+- Chapters 22 and 23 put the guest at `I 1:0800`, and the supervisor's tables and spare stack in data bank 1.
+- The book quotes the prompt, the commands, `REGS`, and the register save area at `D 3:0100`. The coding agent has been asked to say so before changing them.
+- The bank size is one constant in `prepare.ts`; the text uses `{{bank}}`, `{{bankhex}}`, `{{last}}`, `{{lasthex}}`, `{{nearhex}}`, `{{pages}}` and `{{pixels}}`.
+- The arithmetic unit, sound, networking, cryptography and high-quality random numbers are left to supplements.
 
 ## Device behaviour described as it is today
 

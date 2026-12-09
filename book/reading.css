@@ -37,3 +37,7 @@ aside b { font-family: "Avenir Next", system-ui, sans-serif; color: var(--accent
 svg.screen { font: 13.2px Menlo, "DejaVu Sans Mono", monospace; image-rendering: auto; }
 .blank td { height: 1.9rem; border-right: 1px solid var(--line); } .blank td:nth-child(-n+5) { width: 3.6rem; } .blank td:last-child { width: 32%; border-right: 0; }
 @media print { nav { display: none; } figure { break-inside: avoid; } h2 { break-before: page; } }
+main { max-width: 52rem; } main > :not(figure, .scroll) { max-width: 43.5rem; }
+.cells { display: inline-block; max-width: 11.5rem; white-space: normal; }
+td code.data { display: inline-block; max-width: 13rem; white-space: normal; }
+figure > .scroll .listing td:last-child { min-width: 11rem; }

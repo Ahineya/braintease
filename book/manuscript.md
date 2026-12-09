@@ -44,11 +44,13 @@ What happens when you add one to 65,535? There is no room for a seventeenth bit,
         ADDI T0, T0, 1    ; add one to it
         LI   T1, 0        ; put the smallest number there is in T1
         ADDI T1, T1, -1   ; take one away from it
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T0=0 T1=65535
 
 You have not been introduced to these instructions yet. Read the right-hand column and trust it for now. Every listing in this manual has a comment on every line, because a program at this level says *how* and never says *why*.
+
+The last one, BRK, is how nearly every program in this manual ends. It stops the program and hands you back to the monitor, with everything in the registers exactly as the program left it. Type `REGS` and you will see them all. The panel under each listing shows the ones worth looking at.
 
 This is called **wrapping**, and it works like the mileage counter in a car: after all nines come all zeros, and if you drive backwards from zero you get all nines. The machine does not stop or complain, and it does not leave a note. If a result might not fit, checking is your job. Chapter 6 shows how to notice, and how to use two cells for numbers that need them.
 
@@ -80,7 +82,7 @@ Most instructions never need to know. Adding, subtracting and multiplying produc
 ```asm | Minus three, times five
         LI   T0, -3       ; the cell FFFD
         MULI T1, T0, 5    ; 65533 times 5, or minus 3 times 5
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T0=-3 T1=-15
 
@@ -153,7 +155,7 @@ For ordinary work, use `T0` to `T7` first. This manual does.
         LI   T1, 1234     ; an ordinary number
         ADD  T2, T1, R0   ; add zero to it: this copies T1 into T2
         SUB  T3, R0, T1   ; take it away from zero: this negates it
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T0=0 T1=1234 T2=1234 T3=-1234
 
@@ -166,20 +168,20 @@ Copying is so common that it gets a shorthand. When this manual writes `MOVE T2,
 The **program counter**, `PC`, holds the address of the instruction being carried out. Because it is an ordinary register number, an ordinary instruction can read it:
 
 ```asm | A program that knows where it is
-        NOP               ; do nothing, at address 0
-        NOP               ; do nothing again, at address 1
+        NOP               ; do nothing, at 0200
+        NOP               ; do nothing again, at 0201
         MOVE T0, PC       ; ask for our own address
-        HALT              ; stop
+        BRK               ; stop
 ```
-@after T0=2
+@after T0=0x0202
 
-The MOVE is the third instruction, the first one is at address 0, and so the answer is 2. The program found out where it was standing. Chapter 8 does something useful with that.
+The first instruction is at `0200`, the MOVE is two further on, and so the answer is `0202`. You could have predicted that from the monitor's prompt, and the program worked it out by itself. Type the same four instructions in at `1:0300` and it will say `0302`. Chapter 8 does something useful with that.
 
 >! You can also *write* to `PC` with an ordinary instruction, and you should not. The machine puts your number in `PC`, finishes the instruction, and then moves on to the next address as it always does, so you land one past the place you asked for. There are proper instructions for jumping. Chapters 7 and 8 are about them.
 
 ## poweron | What Is in Them at First?
 
-A program should not assume anything about a register it has not set itself, apart from `R0`. Perhaps it holds zero. Perhaps it holds whatever the last program left there. If you need a zero in `T1`, the instruction `LI T1, 0` costs almost nothing, and an afternoon spent looking for the place you left it out costs an afternoon.
+A program should not assume anything about a register it has not set itself, apart from `R0`. Perhaps it holds zero. More likely it holds whatever the last program left there, and the last program was the monitor, which is always busy with something. If you need a zero in `T1`, the instruction `LI T1, 0` costs almost nothing, and an afternoon spent looking for the place you left it out costs an afternoon.
 
 ## registers-exercises | Exercises
 
@@ -204,7 +206,7 @@ The **opcode** is a number that says what to do. The three **operands** say what
 
 The example above reads: opcode `000A`, which is ADDI; first operand `000F`, which is register 15, also known as `T0`; second operand `000F`, the same register again; third operand `0001`, the number one. In other words, `ADDI T0, T0, 1`: add one to `T0` and put the result in `T0`.
 
-Programs live in their own memory, separate from data, and there each *address* holds one complete instruction. Address 0 is the first instruction, all four cells of it, and address 1 is the second. You never have to multiply by four, and you can't land in the middle of an instruction. Chapter 10 says more about the two memories.
+Programs live in their own memory, separate from data, and there each *address* holds one complete instruction. `1:0200` is the first instruction of your program, all four cells of it, and `1:0201` is the second. You never have to multiply by four, and you can't land in the middle of an instruction. Chapter 10 says more about the two memories.
 
 ## shapes | What the Operands Mean
 
@@ -251,12 +253,29 @@ Let us assemble `MUL T2, T0, T1`. MUL is `1A`. `T2` is register 17, which is `11
         LI  T0, 6         ; six
         LI  T1, 7         ; seven
         MUL T2, T0, T1    ; multiplied together
-        HALT              ; stop
+        BRK               ; stop, and look
+        RET               ; go back to the monitor
 ```
 @sheet
+@returns
 @after T2=42
 
-We will call this layout a **coding sheet**. The left-hand side is what goes into the machine, and the right-hand side is what you meant. Fill in the right side first, always. There is a blank sheet at the back of the manual, and you have our permission to photocopy it.
+We will call this layout a **coding sheet**. The left-hand side is what goes into the machine, and the right-hand side is what you meant. Fill in the right side first, always.
+
+To try it, select `I 1:0200` at the monitor and type each row after a `W`. You can leave out zeros at the front of a number, and at the end of a row:
+
+```text
+[I 1:0200] W E F 6
+[I 1:0201] W E 10 7
+[I 1:0202] W 1A 11 F 10
+[I 1:0203] W 19
+[I 1:0204] W 14 0 4 3
+[I 1:0205] G 1:0200
+```
+
+The program stops at the BRK. `REGS` shows `T2=002A`, which is 42. Then type `C`, for "continue", and the RET takes you back to the monitor.
+
+From here on, every listing comes with its cells, in a single column, so that you can type in anything in the book. There is a blank sheet at the back of the manual, and you have our permission to photocopy it.
 
 >* Write the register numbers in hex from the start. `T0` is `0F`, `A0` is `07`, `S0` is `17`. After a page or two you will know the common ones the way you know your own telephone number.
 
@@ -282,11 +301,15 @@ For as long as it is running, the processor repeats three steps:
 2. **Carry it out.**
 3. **Move on** by adding one to `PC`, unless the instruction was a jump or a branch that has already chosen the next address.
 
-That is all. It doesn't look ahead, and it doesn't know where your program ends. After the last instruction you wrote, it will cheerfully fetch whatever comes next. So every program in this manual has a HALT in it, and yours should too.
+That is all. It doesn't look ahead, and it doesn't know where your program ends. After the last instruction you wrote, it will cheerfully fetch whatever comes next. So a program needs an ending, and there are three to choose from:
+
+- **BRK** stops the program where you can look at it, and gives you back the monitor. Use it when you want to see what happened. Nearly every program in this manual ends this way.
+- **RET** goes back to whoever called. `G` calls your program, so RET takes you back to the monitor. It works as long as the program has not lost its way back, which is a story for Chapter 8.
+- **HALT** stops the whole machine, monitor and all. Only the RESET button will wake it. Use it when you mean it.
 
 ## anatomy-exercises | Exercises
 
-1. Assemble `LI A0, 100`, `SUB T3, A0, T0` and `HALT` by hand.
+1. Assemble `LI A0, 100`, `SUB T3, A0, T0` and `BRK` by hand.
 2. What does `0004 0011 000F 0000` do? There is a name for that in Chapter 4, although the shorthand there uses a different opcode.
 3. HALT is `0000 0000 0000 0000`. What does that suggest the machine will do if it wanders into an area that has been filled with zeros? Is it a good choice?
 4. Change the program in this chapter to compute 12 × 12. How many cells do you have to change?
@@ -315,7 +338,7 @@ DIV and MOD make a good pair. Here they turn 50,000 seconds into hours, minutes 
         MODI T0, T0, 3600 ; the seconds that did not make an hour
         DIVI T2, T0, 60   ; whole minutes
         MODI T3, T0, 60   ; the seconds that did not make a minute
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T1=13 T2=53 T3=20
 
@@ -338,7 +361,7 @@ Many processors keep a carry in a special place called a flag. This one has no f
         SLTU T0, RV0, A0  ; smaller than it was? then carry 1
         ADD  RV1, A1, A3  ; add the high cells
         ADD  RV1, RV1, T0 ; and the carry
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after RV0=3392 RV1=3
 
@@ -355,7 +378,7 @@ The second surprise catches everybody. DIV and MOD read their numbers as **unsig
         DIVI T1, T0, 2    ; divide by two
         MODI T2, T0, 2    ; and the remainder
         DIV  T3, T0, R0   ; while we are here, divide by zero
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T0=-7 T1=32764 T2=1 T3=0
 
@@ -391,7 +414,7 @@ Shifts and logic together let you pack small things into one cell. A letter need
         OR   T2, T2, T1   ; drop the M into the lower half
         SRLI T3, T2, 8    ; unpack: slide the upper half back down
         ANDI T4, T2, 0xFF ; unpack: keep only the lower half
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T2=0x524D T3=0x52 T4=0x4D
 
@@ -421,7 +444,7 @@ The trick is in forgetting the sign without having to make a decision. Make a **
         SUB  RV0, RV0, T4 ; by flipping and adding one again
         XOR  RV1, RV1, T0 ; the remainder takes the first number's sign
         SUB  RV1, RV1, T0 ; in the same way
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after RV0=-3 RV1=-1
 
@@ -458,7 +481,7 @@ Two instructions ask "is this less than that?" and write the answer into a regis
         LI   T1, 1        ; one, beyond dispute
         SLT  T2, T0, T1   ; less than, reading both as signed
         SLTU T3, T0, T1   ; less than, reading both as unsigned
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T2=1 T3=0
 
@@ -487,16 +510,16 @@ Here is a program that finds the larger of two numbers. It guesses the first, an
         MOVE RV0, A0      ; guess that the first is larger
         BGE  A0, A1, done ; if it is, we are finished
         MOVE RV0, A1      ; otherwise the second is the answer
-done:   HALT              ; stop
+done:   BRK               ; stop
 ```
 @sheet
 @after RV0=30
 
-The word `done` is a **label**, a name for an address. Labels exist only on paper. Look at what became of it in the third operand of the BGE: the number `0002`. That is a *distance*. The BGE is at address 3, `done` is at address 5, and 5 − 3 is 2. To go backwards, the distance is negative.
+The word `done` is a **label**, a name for an address. Labels exist only on paper. Look at what became of it in the third operand of the BGE: the number `0002`. That is a *distance*. The BGE is at `0203`, `done` is at `0205`, and the difference is 2. To go backwards, the distance is negative.
 
 To fill in a branch by hand: **the address of the place, minus the address of the branch**. Count from the branch itself, not from the instruction after it.
 
->! A branch with a distance of zero goes to itself, and does so for ever. If the machine has gone quiet and will not come back, this is the first thing to look for.
+>! A branch with a distance of zero goes to itself, and does so for ever. If the machine has gone quiet and will not come back, press STOP, and this is the first thing to look for.
 
 ## missing | The Branches That Are Not There
 
@@ -524,17 +547,17 @@ Branch backwards and you have a loop. This one adds up the numbers from 10 down 
 again:  ADD  T1, T1, T0   ; add the number to the total
         DEC  T0           ; the next number is one smaller
         BNE  T0, R0, again ; if it is not zero yet, go round again
-        HALT              ; stop
+        BRK               ; stop
 ```
 @sheet
 @after T0=0 T1=55
 @trace 3-8 T0 T1 | The first two times round
 
-The BNE is at address 4 and `again` is at address 2, so the distance is −2, which is `FFFE` on the sheet.
+The BNE is at `0204` and `again` is at `0202`, so the distance is −2, which is `FFFE` on the sheet.
 
 Notice that the loop counts *down*. Counting up to ten would need a register to hold the ten, so as to compare with it. Counting down to zero compares with `R0`, which is always there. When the order doesn't matter, count down.
 
-Counting down and including the zero is just as easy with BGE, since zero is "greater than or equal to" zero. To prove it, here is a countdown you can see. We are borrowing something from Chapter 13: storing a number in address 0 of bank 0 prints it as a character on the terminal. The digit 0 is character 48, the digit 1 is 49, and so on up.
+Counting down and including the zero is just as easy with BGE, since zero is "greater than or equal to" zero. To prove it, here is a countdown you can see. We are borrowing something from Chapter 13: storing a number in data cell `0:0000` prints it as a character on the terminal. The digit 0 is character 48, the digit 1 is 49, and so on up.
 
 ```asm | A countdown
         LI   T0, 5        ; start at five
@@ -542,7 +565,7 @@ next:   ADDI T1, T0, 48   ; turn the number into a digit character
         STORE T1, R0, R0  ; print it (see Chapter 13)
         DEC  T0           ; count down
         BGE  T0, R0, next ; carry on until we pass zero
-        HALT              ; liftoff
+        BRK               ; liftoff
 ```
 @output "543210"
 @after T0=-1
@@ -560,7 +583,7 @@ loop:   MOD  T0, A0, A1   ; the remainder of the first by the second
         MOVE A0, A1       ; the second becomes the first
         MOVE A1, T0       ; the remainder becomes the second
         BNE  A1, R0, loop ; until there is no remainder
-        HALT              ; the answer is in A0
+        BRK               ; the answer is in A0
 ```
 @after A0=21
 @trace 3-14 A0 A1 | Three times round
@@ -594,21 +617,23 @@ Coming back means jumping to the bank and address you wrote down. That is JALR, 
 ```asm | A subroutine that doubles
         LI   A0, 21       ; the number to double
         CALL twice        ; go there, and remember to come back
-        HALT              ; we come back here
+        BRK               ; we come back here
 twice:  ADD  RV0, A0, A0  ; the answer is the argument plus itself
         RET               ; go back to whoever called
 ```
 @sheet
-@after RV0=42 RA=2
+@after RV0=42 RA=0x0202
 @trace all RA RV0 | There and back
 
-The CALL was at address 1, so the way back is address 2, and that is what `RA` holds. Follow the *At* column in the trace: 0, 1, 3, 4, 2.
+The CALL was at `0201`, so the way back is `0202`, and that is what `RA` holds. Follow the *At* column in the trace: `0200`, `0201`, `0203`, `0204`, `0202`.
 
-Look at the CALL on the coding sheet. Its operands are `0003`, which is register `RA`; `0000`, which is bank zero; and `0003`, which is the address of `twice`. The last two are plain numbers, not registers, and the last one is an address, not a distance. Branches measure how far. Jumps say where.
+Look at the CALL on the coding sheet. Its operands are `0003`, which is register `RA`; `0001`, which is bank 1; and `0203`, which is the address of `twice`. The last two are plain numbers, not registers, and the last one is an address, not a distance. Branches measure how far. Jumps say where.
+
+Now you can see why this program must not end in RET. The monitor called it, and `RA` held the way back to the monitor. Our own CALL wrote over that. So it ends in BRK, like every program here that calls something.
 
 ## plainjump | Just Jumping
 
-If you don't want to come back, throw the link away: `JAL R0, 0, place` jumps to a place in bank zero and remembers nothing. When the link register is `R0`, the machine leaves `RAB` alone as well, so a plain jump inside a subroutine does not spoil the way home.
+If you don't want to come back, throw the link away: `JAL R0, 1, place` jumps to a place in bank 1 and remembers nothing. When the link register is `R0`, the machine leaves `RAB` alone as well, so a plain jump inside a subroutine does not spoil the way home.
 
 A plain jump reaches anywhere in the machine. For short distances, `BEQ R0, R0, place` does the same job and doesn't need to know which bank it is in.
 
@@ -628,30 +653,30 @@ Here is a program that relies on all three rules, to print a two-digit number:
         CALL digit        ; print them
         MODI A0, S0, 10   ; the units
         CALL digit        ; print them
-        HALT              ; stop
+        BRK               ; stop
 digit:  ADDI T0, A0, 48   ; turn the number in A0 into a character
         STORE T0, R0, R0  ; print it
         RET               ; and go back, to a different place each time
 ```
 @output "42"
 
-The same RET went to address 3 the first time and to address 5 the second.
+The same RET went to `0203` the first time and to `0205` the second.
 
 ## nested | One Notebook
 
 There is only one `RA`. If a subroutine calls another one, the second CALL writes over the first one's way back. This is what happens to a subroutine that forgets that:
 
 ```asm | A subroutine that forgets
-        CALL outer        ; the way back is address 1
-        HALT              ; we never get here
-outer:  CALL inner        ; the way back is now address 3
+        CALL outer        ; the way back is 0201
+        BRK               ; we never get here
+outer:  CALL inner        ; the way back is now 0203
         RET               ; so this returns... to itself
 inner:  RET               ; this one works perfectly
 ```
 @stuck
 @trace 1-8 RA | The first eight steps, of infinitely many
 
-`inner` returns correctly to address 3. The instruction at address 3 is RET, and `RA` still says 3. So it returns to address 3, where it finds a RET. It would do this until the power ran out. There isn't even an error, because every single instruction is doing precisely what it should.
+`inner` returns correctly to `0203`. The instruction at `0203` is RET, and `RA` still says `0203`. So it returns to `0203`, where it finds a RET. It would do this until the power ran out, or until you press STOP, which is what the button is for. Press it, and the monitor will show you the RET, looking innocent. There isn't even an error, because every single instruction is doing precisely what it should.
 
 A subroutine that calls anything must first save `RA` and `RAB` somewhere safe. The question is where.
 
@@ -681,7 +706,7 @@ With a stack, a subroutine can call anything. It can even call itself. The facto
         LI   SP, 0        ; ...starting at address 0
         LI   A0, 7        ; seven, please
         CALL fact         ; work it out
-        HALT              ; the answer is in RV0
+        BRK               ; the answer is in RV0
 fact:   BNE  A0, R0, more ; is the number zero?
         LI   RV0, 1       ; then the answer is one
         RET               ; and that was easy
@@ -717,7 +742,7 @@ JALR gets its destination from registers, and a register can hold anything you c
 
 ```asm | Choosing from a menu
         LI   A0, 2        ; the choice: 0, 1 or 2
-        MOVE T0, PC       ; we are at address 1
+        MOVE T0, PC       ; we are at 0201
         ADD  T0, T0, A0   ; add the choice
         ADDI T0, T0, 4    ; the menu begins four places further on
         JALR R0, PCB, T0  ; go to that line of the menu, in this bank
@@ -725,11 +750,11 @@ JALR gets its destination from registers, and a register can hold anything you c
         BEQ  R0, R0, milk ; choice 1
         BEQ  R0, R0, rum  ; choice 2
 tea:    LI   RV0, 100     ; a sensible choice
-        HALT              ; stop
+        BRK               ; stop
 milk:   LI   RV0, 200     ; also sensible
-        HALT              ; stop
+        BRK               ; stop
 rum:    LI   RV0, 300     ; it has been a long chapter
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after RV0=300
 @trace all T0 RV0 | Straight to the third line
@@ -762,7 +787,9 @@ A register can hold 65,536 different numbers, so it can name 65,536 different ce
 
 Data memory is divided into **banks** of {{bank}} cells each. The first number says which bank. The second, called the **offset**, says how far into it. We write them with a colon in between, the bank first, and always in hex: `1:0040` is the cell at offset 40 (that is 64 in decimal) in bank 1.
 
-How many banks you have depends on your machine. Whatever the number is, they are counted from zero, and the last offset in each one is `{{lasthex}}`.
+Your machine has four banks of data memory, counted from zero, and the last offset in each one is `{{lasthex}}`.
+
+At the monitor, `D 1:0040` shows you that cell, and `W` writes to it.
 
 ## loadstore | Fetching and Carrying
 
@@ -774,7 +801,7 @@ Only two instructions touch data memory. STORE carries a cell from a register to
         LI    T2, 1234    ; something to remember
         STORE T2, T0, T1  ; put it in cell 1:0040
         LOAD  T3, T0, T1  ; fetch it again, into a different register
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T3=1234
 @memory 1:0040=1234
@@ -785,20 +812,20 @@ Those are the only two. You can't add a number to a cell in memory, or compare t
 
 ## trap | The Trap
 
-Now for the mistake that everybody makes. It is very tempting to write the bank and the offset straight into the instruction. Here is somebody who wants to put 99 in cell `1:0005`:
+Now for the mistake that everybody makes. It is very tempting to write the bank and the offset straight into the instruction. Here is somebody who wants to put 99 in cell `2:0005`:
 
 ```asm | Where did it go?
         LI    T0, 99      ; the number to store
         LI    RV0, 7      ; something unrelated
-        STORE T0, 1, 5    ; store it at bank 1, offset 5. Surely?
-        HALT              ; stop
+        STORE T0, 2, 5    ; store it at bank 2, offset 5. Surely?
+        BRK               ; stop
 ```
 @sheet
-@memory 1:0005=0 2:0007=99
+@memory 2:0005=0 1:0007=99
 
-Cell `1:0005` is untouched. The 99 went to `2:0007`, where nobody is ever going to look for it.
+Cell `2:0005` is untouched. The 99 went to `1:0007`, where nobody is ever going to look for it. Don't take our word for it. Look at both, with `D 2:5` and `D 1:7`.
 
-The operands of LOAD and STORE are **always** register numbers. The machine read `0001` and `0005` on the coding sheet and did as it was told. Register 1 is `PC`, which held 2, because that is the address of the STORE. Register 5 is `RV0`, which held 7. So the bank was 2 and the offset was 7. It is perfectly logical, and it can ruin an entire evening.
+The operands of LOAD and STORE are **always** register numbers. The machine read `0002` and `0005` on the coding sheet and did as it was told. Register 2 is `PCB`, which held 1, because the program is in code bank 1. Register 5 is `RV0`, which held 7. So the bank was 1 and the offset was 7. It is perfectly logical, and it can ruin an entire evening.
 
 The cure is to use register names and nothing else. `STORE T0, T1, T2` can only mean one thing. If you find yourself writing a digit in the second or third place of a LOAD or a STORE, put the pencil down.
 
@@ -806,7 +833,9 @@ The cure is to use register names and nothing else. `STORE T0, T1, T2` can only 
 
 ## places | A Place for Everything
 
-Bank 0 is not like the others. Its first cells aren't memory at all. They are wired to the outside world: the terminal, the screen, the disk. Storing a number there can print a letter or start a drawing, which is wonderful when you mean it. Part IV is about those cells. Until then, stay out of bank 0.
+Bank 0 is not like the others. Its first cells aren't memory at all. They are wired to the outside world: the terminal, the screen, the disk. Storing a number there can print a letter or start a drawing, which is wonderful when you mean it. Part IV is about those cells. Further along in the same bank, the monitor keeps its own things. Until Part IV, stay out of bank 0.
+
+The monitor also uses the beginning of bank 3. Among other things, that is where it keeps your registers while your program is stopped. Banks 1 and 2 are entirely yours.
 
 For the rest, there is a custom, and registers to go with it. `GP` holds the number of the bank where a program keeps its data, usually 1. `SB` holds the number of the bank where it keeps its stack, usually 2. The factorial program in Chapter 8 had no data, so its stack moved into bank 1, but normally each of them gets a bank to itself. A stack grows upwards, and it does not look where it is going.
 
@@ -828,7 +857,7 @@ fill:   MUL  T1, T0, T0   ; its square
         LI   T0, 7        ; now, what is seven squared?
         ADDI T2, T0, 0x0100 ; find its place in the same way
         LOAD RV0, GP, T2  ; and simply read the answer
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after RV0=49
 @memory 1:0100-0109=0,1,4,9,16,25,36,49,64,81 | The table
@@ -855,7 +884,7 @@ A piece of text is a table of letters, one to a cell. The only question is how t
         STORE R0, GP, T1  ; a zero, to mark the end
         LI   A0, 0x0200   ; where the text starts
         CALL say          ; print it
-        HALT              ; stop
+        BRK               ; stop
 say:    LOAD T0, GP, A0   ; fetch the next letter
         BEQ  T0, R0, over ; a zero means there are no more
         STORE T0, R0, R0  ; print it (see Chapter 13)
@@ -881,13 +910,13 @@ The last cell of bank 1 is `1:{{lasthex}}`. But a register can hold numbers larg
         STORE T2, T0, T1  ; store it there, wherever that is
         LI   T0, 2        ; now look in bank 2...
         LOAD T3, T0, R0   ; ...in its very first cell
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T3=77
 
 It is the first cell of bank 2. To find a cell, the machine multiplies the bank number by {{bank}} and adds the offset, without checking whether the offset was sensible. Banks are laid end to end, so a slightly large offset lands slightly inside the next bank.
 
-Don't make a habit of it. The trick runs out at offset `FFFF`, after which the next offset is `0000`, and you are suddenly back at the start of the bank you came from. And if there is no next bank, because you were in the last one, the machine stops.
+Don't make a habit of it. The trick runs out at offset `FFFF`, after which the next offset is `0000`, and you are suddenly back at the start of the bank you came from. And if there is no next bank, because you were in the last one, the machine stops dead and needs a RESET.
 
 To walk safely through something larger than a bank, take one careful step at a time:
 
@@ -900,7 +929,7 @@ more:   STORE S0, A0, A1  ; write the number
         CALL next         ; step to the next cell
         INC  S0           ; the next number
         BNE  S0, S1, more ; until four are written
-        HALT              ; stop
+        BRK               ; stop
 next:   INC  A1           ; one cell along
         LI   T0, 0x{{bankhex}}  ; the size of a bank
         BNE  A1, T0, same ; not at the end yet? nothing more to do
@@ -920,7 +949,7 @@ Most programs never need this. If everything you have fits in one bank, keep the
 2. Add up the table of squares. Then find the largest number in it, without using the fact that it is the last one.
 3. Write a subroutine that measures a piece of text: given its offset in `A0`, return the number of letters in `RV0`, not counting the zero.
 4. Write a subroutine that copies `A2` cells from offset `A0` to offset `A1`, both in the bank in `GP`. Then use it to move ten cells one place to the right. What goes wrong, and in which direction should you have copied?
-5. In "Where did it go?", what would have happened if the STORE had been the first instruction of the program?
+5. In "Where did it go?", what would `STORE T0, 1, 5` have done instead? Work out which bank it would ask for, and you will see why we suggest doing this one on paper.
 
 # 10 | Two Memories
 
@@ -928,26 +957,27 @@ Most programs never need this. If everything you have fits in one bank, keep the
 
 ## apart | Side by Side
 
-When Chapter 5 said that programs live in their own memory, separate from data, it meant it. The Ripple Machine has two memories. One holds cells, and is the subject of Chapter 9. The other holds instructions, and the processor fetches its work from there. Both have banks and offsets, and both start at `0:0000`. They are not the same place.
+When Chapter 5 said that programs live in their own memory, separate from data, it meant it. The Ripple Machine has two memories. One holds cells, and is the subject of Chapter 9. The other holds instructions, and the processor fetches its work from there. Both have banks and offsets, and both start at `0:0000`. They are not the same place. At the monitor, you choose between them with the letter in front: `I` for instructions, `D` for data.
 
-So an address on its own is only half an answer. There is a *data* cell `1:0000` and a *code* address `1:0000`, and they can be used at the same time without ever meeting:
+So an address on its own is only half an answer. There is a *data* cell `D 1:0300` and a *code* address `I 1:0300`, and they can be used at the same time without ever meeting:
 
 ```asm | The same address, twice
         LI   T0, 1        ; bank 1
-        LI   T1, 999      ; a number
-        STORE T1, T0, R0  ; store it in data memory at 1:0000
-        CALL there        ; call the subroutine in code memory at 1:0000
-        HALT              ; stop
-AT 1:0000                 ; what follows goes in code bank 1
+        LI   T1, 0x0300   ; offset 0300
+        LI   T2, 999      ; a number
+        STORE T2, T0, T1  ; store it in data memory at 1:0300
+        CALL there        ; call the subroutine in code memory at 1:0300
+        BRK               ; stop
+AT 1:0300                 ; what follows goes further along in code memory
 there:  LI   RV0, 5       ; a subroutine that answers five
         RET               ; go back
 ```
 @sheet
-@after RV0=5 RAB=0
-@memory 1:0000=999
-@code 1:0000-0001
+@after RV0=5
+@memory 1:0300=999
+@code 1:0300-0301
 
-The line `AT 1:0000` is not an instruction. It is a note to whoever is filling in the coding sheet, saying that what follows goes at that address.
+The line `AT 1:0300` is not an instruction. It is a note to whoever is filling in the coding sheet, saying that what follows goes at that address.
 
 LOAD and STORE only ever see data memory. The processor only ever fetches instructions from code memory. This is called a **Harvard** machine, after an early computer at Harvard that kept its program on paper tape and its numbers somewhere else entirely. Chapter 1 tells how the Ripple Machine came by the same idea.
 
@@ -963,6 +993,8 @@ The price is that a program can't keep its tables alongside its instructions, an
 
 A bank of code memory has room for {{bank}} instructions, and each address holds a complete one, all four cells of it. `PC` is the offset and `PCB` is the bank.
 
+Your machine has two. Bank 0 belongs to the monitor, and bank 1 is yours. But the monitor needs only a little of bank 0, and its owners have kindly promised you the last two places in it, `0:{{nearhex}}` and `0:{{lasthex}}`. That is just enough to find out what happens at the edge.
+
 When the processor reaches the end of a bank, it steps into the next one by itself:
 
 ```asm | Over the edge
@@ -970,10 +1002,12 @@ AT 0:{{nearhex}}                 ; begin two instructions before the end of bank
         LI   T0, 1        ; one
         INC  T0           ; two: this is the last instruction in bank 0
         INC  T0           ; three: and this is the first in bank 1
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T0=3
 @trace all PCB T0 | Walking into bank 1
+
+Start this one with `G 0:{{nearhex}}`. Two of its instructions sit at the very beginning of bank 1, on top of the addition that came with your machine. If you miss it, leave the monitor with `Q` and start again.
 
 The trace shows `PCB` as it was left *after* each step, so it changes on the instruction before the edge.
 
@@ -989,9 +1023,22 @@ stay:   NOP               ; the program continues here
 
 ## wayback | Why There Is a RAB
 
-In "The same address, twice", the CALL went from bank 0 to bank 1 and came back. Look at what was needed for that. `RA` held the offset to return to, but the offset alone would have meant `1:0004`, in the wrong bank, where there is nothing. `RAB` held the other half.
+Two places at the end of bank 0 are also enough for the shortest possible program that calls something in another bank:
 
-That is why CALL always writes down both, and RET always uses both. It is also why the stack in Chapter 8 saved both, even though everything in that program was in bank 0 and the second number was always zero. We said that one day your program would not fit in one bank. This is the day.
+```asm | A call from next door
+AT 0:{{nearhex}}                 ; the last two places in bank 0
+        CALL there        ; call a subroutine in the other bank
+        BRK               ; and back again
+AT 1:0300                 ; somewhere in bank 1
+there:  LI   RV0, 5       ; a subroutine that answers five
+        RET               ; go back, to the right bank
+```
+@after RV0=5 RA=0x{{lasthex}} RAB=0
+@trace all PCB RA RAB | Out of one bank and home again
+
+`RA` held the offset to return to, but the offset alone would have meant `1:{{lasthex}}`, at the far end of the wrong bank. `RAB` held the other half.
+
+That is why CALL always writes down both, and RET always uses both. It is also why the stack in Chapter 8 saved both, even though everything in that program was in one bank and the second number never changed. We said that one day your program would not fit in one bank. This is the day.
 
 ## lastplace | The Worst Place for a CALL
 
@@ -1004,7 +1051,7 @@ AT 0:{{nearhex}}                 ; two instructions before the end of bank 0
         LI   T0, 0        ; nothing counted yet
         CALL idle         ; the very last place: call a subroutine that does nothing
         INC  T0           ; count to one: this is at 1:0000
-        HALT              ; stop
+        BRK               ; stop
 idle:   RET               ; come straight back
 ```
 @after T0=2
@@ -1020,7 +1067,7 @@ The cure is to put a NOP in the last place, and the CALL after it.
 
 1. A program is 1,000 instructions long. How many cells of data memory does it take up?
 2. A full bank of code memory holds {{bank}} instructions. How many cells is that altogether?
-3. Rewrite `BLT A0, A1, place` for the case where `place` is in bank 3.
+3. Rewrite `BLT A0, A1, place` for the case where `place` is in bank 0.
 4. Can a program find out which code bank it is running in? Can it find out how long it is?
 5. Would "A CALL in the last place" have gone wrong if the instruction at `1:0000` had been `LI T0, 1`? What does that tell you about finding this kind of mistake?
 
@@ -1047,7 +1094,7 @@ An instruction is four cells, so it takes four registers to hold one, and they a
         LI   T0, target   ; the offset of the instruction to read
         LOADC R0, PCB, T0 ; read it, from the bank we are in
 target: LI   T1, 1234     ; this one
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after X0=14 X1=16 X2=1234 X3=0
 
@@ -1065,11 +1112,11 @@ Once an instruction is in registers it is only four numbers, and you can do sums
         INC  X2           ; add one to its second operand
         STORC R0, PCB, T0 ; put it back
 target: LI   T1, 41       ; at least, that is what it said this morning
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T1=42
 @trace 3-5 X0 X1 X2 X3 T1 | The instruction changes just before it is used
-@code 0:0004
+@code 1:0204
 
 The listing says 41, and the register says 42. The listing is out of date. It was true when the program started.
 
@@ -1079,59 +1126,65 @@ The change took effect at once. The STORC wrote to the very next instruction, an
 
 ## build | Starting from Nothing
 
-You needn't start from an instruction that already exists. Any four numbers will do, and Chapter 5 told you which ones. This program writes the doubling subroutine from Chapter 8 into an empty bank of code memory, two instructions from scratch, and then calls it:
+You needn't start from an instruction that already exists. Any four numbers will do, and Chapter 5 told you which ones. This program writes the doubling subroutine from Chapter 8 into an empty part of code memory, two instructions from scratch, and then calls it:
 
 ```asm | Writing a subroutine, then calling it
-        LI   T0, 1        ; we will write into code bank 1
+        LI   T0, 0x1000   ; we will write at 1:1000
         LI   X0, 0x01     ; opcode ADD
         LI   X1, 5        ; the result goes in RV0
         LI   X2, 7        ; A0...
         LI   X3, 7        ; ...plus A0
-        STORC R0, T0, R0  ; write that at 1:0000
+        STORC R0, PCB, T0 ; write that, in the bank we are in
         LI   X0, 0x14     ; opcode JALR
         LI   X1, 0        ; keep no link
         LI   X2, 4        ; the bank is in RAB
         LI   X3, 3        ; the offset is in RA: this is a RET
-        LI   T1, 1        ; the next offset
-        STORC R0, T0, T1  ; write that at 1:0001
+        INC  T0           ; the next place
+        STORC R0, PCB, T0 ; write that
         LI   A0, 21       ; the number to double
-        JAL  RA, 1, 0     ; call the subroutine that did not exist a moment ago
-        HALT              ; stop
+        JAL  RA, 1, 0x1000 ; call the subroutine that did not exist a moment ago
+        BRK               ; stop
 ```
 @after RV0=42
 @trace 14-17 RA RAB RV0 | Calling it
-@code 1:0000-0002
+@code 1:1000-1002
 
 The numbers on the right of each LI are straight off a coding sheet. You are watching a program do hand assembly, and it did not even need a pencil.
 
-Have a look at the third line of code memory. We wrote two instructions, and `1:0002` holds a NOP. When you write into a bank of code memory for the first time, the machine fills the rest of it with NOPs. It's a considerate choice. A processor that strays into that part of the bank will walk quietly to the far end without breaking anything.
+Have a look at the third line of code memory. We wrote two instructions, and `1:1002` holds a NOP. So does every other place in your code bank that nobody has written to. It's a considerate choice. A processor that strays into them will walk quietly to the far end without breaking anything.
 
 >* Only the lower half of `X0` is kept when you write an instruction, because an opcode never needs more. The operands keep all sixteen bits.
 
 ## moving | A Program That Moves House
 
-Now we can do something properly unsettling. This program copies itself into bank 1, every instruction, and then jumps across into the copy:
+Now we can do something properly unsettling. This program copies itself to `1:1000`, every instruction, and then jumps across into the copy:
 
 ```asm | Moving house
-        LI   T0, 0        ; start with the instruction at offset 0
-        LI   T1, 1        ; the new bank
+start:  LI   T0, start    ; the old address: begin with this very instruction
+        LI   T1, 0x1000   ; the new address
         LI   T2, end      ; stop when we get here
 copy:   LOADC R0, PCB, T0 ; pick up an instruction
-        STORC R0, T1, T0  ; put it at the same offset in the new bank
+        STORC R0, PCB, T1 ; put it down at the new address
         INC  T0           ; the next one
+        INC  T1           ; and the next place
         BNE  T0, T2, copy ; until we have them all
-        LI   T3, landed   ; the place to arrive at
-        JALR R0, T1, T3   ; jump there, but in the new bank
-landed: MOVE RV0, PCB     ; which bank are we in?
-        HALT              ; stop
+        SUB  T4, T1, T0   ; how far have we moved?
+        LI   T3, landed   ; the place to arrive at...
+        ADD  T3, T3, T4   ; ...in the new house
+        JALR R0, PCB, T3  ; jump there
+landed: MOVE RV0, PC      ; where are we?
+        BRK               ; stop
 end:                      ; one past the last instruction
 ```
-@after RV0=1
-@trace 48-51 PCB RV0 | The last four steps
+@after RV0=0x100C
+@trace 76-79 RV0 | The last four steps
+@code 1:020C 1:100C | The same instruction at the old address and the new
 
-The last two instructions were carried out in bank 1, by the copy. The original is still sitting in bank 0, two instructions from the end, and it will never get there.
+`RV0` says `100C`. The last two instructions were carried out by the copy. The original is still sitting at `1:020C`, two instructions from the end, and it will never get there.
 
-The copy works because nothing in it depends on where it is. The branch holds a distance, and the distance from the BNE to `copy` is the same in any bank. If the loop had ended with a JAL to `0:0003`, the copy would have contained a jump to `0:0003` as well, straight back into the original.
+When the program stops, the monitor's prompt says `I 1:100D`, although you started it at `1:0200`. That is the new house.
+
+The copy works because nothing it does after landing depends on where it is. The branch helps, too: it holds a distance, and the distance from the BNE to `copy` is the same everywhere. If the loop had ended with a JAL to `1:0203`, the copy would have contained a jump to `1:0203` as well, straight back into the original.
 
 A program that can run anywhere is called **position-independent**. You met one already, at the end of Chapter 8. The recipe is short: branch by distance, use `PCB` when you need the bank, and never write down where you are.
 
@@ -1148,7 +1201,7 @@ A program running in user mode can't use STORC at all. Chapter 22 explains how t
 1. What four numbers would you put in `X0` to `X3` to write a HALT? And a NOP?
 2. Change "A program that changes its mind" so that it alters the opcode, and turns an ADD into a SUB.
 3. Write a program that puts five `INC T0` instructions into bank 1, followed by a RET, and calls them. Then make the number five come from a register.
-4. Make "Moving house" move twice, from bank 0 to bank 1 and then to bank 2. Change as little as possible.
+4. Make "Moving house" move twice, to `1:1000` and then on to `1:2000`. Change as little as possible.
 5. Write a program that counts how many NOPs it contains.
 
 # Part IV | The Outside World
@@ -1163,13 +1216,13 @@ This part is about everything on the other end of a wire: the terminal, the scre
 
 ## magic | Cells That Do Things
 
-In Chapter 9 we asked you to stay out of bank 0. Here is why. The first thirty-two cells of data memory are not memory. Each is connected to a piece of equipment, and when you LOAD or STORE there, you are talking to the equipment:
+In Chapter 9 we asked you to stay out of data bank 0. Here is why. The first thirty-two cells of data memory are not memory. Each is connected to a piece of equipment, and when you LOAD or STORE there, you are talking to the equipment:
 
 ```asm | A cell that does not remember
         LI   T0, 65       ; the letter A
         STORE T0, R0, R0  ; store it in cell 0:0000
         LOAD T1, R0, R0   ; now load it back
-        HALT              ; stop
+        BRK               ; stop
 ```
 @output "A"
 @after T0=65 T1=0
@@ -1193,7 +1246,8 @@ This arrangement is called **memory-mapped input and output**. It means the proc
 | 8 | `0008` | Screen control | 1 turns on, 2 clears the text | 1 if it is on | 15 |
 | 9 | `0009` | Show the screen | anything but 0 shows it | always 0 | 15, 16 |
 | 10 | `000A` | Arithmetic unit | see the supplement | 1 | |
-| 11 to 15 | `000B` to `000F` | Not connected | ignored | always 0 | |
+| 11 | `000B` | Front panel | for the monitor only | 0 while your program runs | |
+| 12 to 15 | `000C` to `000F` | Not connected | ignored | always 0 | |
 | 16 | `0010` | Picture size | sets the size | the size | 16 |
 | 17 | `0011` | Disk block | chooses a block | always 0 | 17 |
 | 18 | `0012` | Disk position | chooses a position | always 0 | 17 |
@@ -1202,7 +1256,7 @@ This arrangement is called **memory-mapped input and output**. It means the proc
 | 21 to 26 | `0015` to `001A` | Interrupts | | | 20 |
 | 27 to 31 | `001B` to `001F` | The mailbox | | | 18 |
 
-Straight after them, from cell 32 to cell 1031, come the thousand cells of the text screen. Those *are* memory. They remember what you put there, and Chapter 15 turns them into a picture. After that, the rest of bank 0 is ordinary.
+Straight after them, from cell 32 to cell 1031, come the thousand cells of the text screen. Those *are* memory. They remember what you put there, and Chapter 15 turns them into a picture. After that, from cell 1032, come the monitor's own belongings. Leave those alone.
 
 You don't need to learn this table. You need to know where it is. It is printed again at the back.
 
@@ -1218,14 +1272,14 @@ You don't need to learn this table. You need to know where it is. It is printed 
         LI   T0, 4        ; the random number cell
         LOAD T1, R0, T0   ; ask for a number
         LOAD T2, R0, T0   ; ask again, in exactly the same way
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after T1 T2
 
 ## magic-exercises | Exercises
 
 1. What happens if you store 65 in cell 3?
-2. What is the first offset in bank 0 that you can safely use for your own data, if you are using the text screen? And if you are not?
+2. Look at cell `D 0:0004` from the monitor, several times. Then look at `D 0:0000`. What do you expect to see, and why?
 3. `STORE T0, R0, R0` prints a character. In Chapter 9, the routine `say` would print whatever it found in memory, until a zero. What would it do if you gave it offset 0 in bank 0? Think about what each LOAD would return.
 
 # 13 | The Terminal
@@ -1243,7 +1297,7 @@ DATA 1:0200 "Hello. I am a Ripple Machine.", 10, 0 ; the text, a new line, and a
         LI   GP, 1        ; our data lives in bank 1
         LI   A0, 0x0200   ; where the text starts
         CALL say          ; print it
-        HALT              ; stop
+        BRK               ; stop
 say:    LOAD T0, GP, A0   ; fetch the next letter
         BEQ  T0, R0, over ; a zero means there are no more
         STORE T0, R0, R0  ; print it
@@ -1254,7 +1308,7 @@ over:   RET               ; that was all of it
 @output "Hello. I am a Ripple Machine.\n"
 @memory 1:0200-020F | The first sixteen cells of the text
 
-Like AT, DATA is not an instruction. It is a note saying what must already be in data memory when the program starts, one cell after another from the address given. A word in quotation marks stands for the numbers of its letters.
+Like AT, DATA is not an instruction. It is a note saying what must already be in data memory when the program starts, one cell after another from the address given. A word in quotation marks stands for the numbers of its letters. The coding sheet shows all of them. To type them in, select `D 1:0200` at the monitor and give each cell a `W` of its own. Then select `I 1:0200` for the program. The two addresses look alike, but as Chapter 10 explained, they are in different memories.
 
 >* A careful program looks at cell 1 before each character and waits until it says 1, in case the terminal is still busy with the last one. The terminal supplied with your machine is always ready, and the programs in this manual take advantage of that.
 
@@ -1269,7 +1323,7 @@ Dividing by 10 gives the last digit as the remainder. Unfortunately, the last di
         LI   SP, 0        ; it starts empty
         LI   A0, 48879    ; the number
         CALL number       ; print it
-        HALT              ; stop
+        BRK               ; stop
 number: STORE RA, SB, SP  ; push the way back
         INC  SP           ; (next free place)
         STORE RAB, SB, SP ; push its bank
@@ -1309,7 +1363,7 @@ digit:  SRL  T0, A0, T1   ; slide the digit to the bottom
         STORE T0, R0, R0  ; print it
         ADDI T1, T1, -4   ; the next digit is four bits further down
         BGE  T1, R0, digit ; until all four are done
-        HALT              ; stop
+        BRK               ; stop
 ```
 @output "BEEF"
 
@@ -1334,12 +1388,14 @@ wait:   LOAD T0, R0, S0   ; is anything waiting?
         SUB  T0, T0, T1   ; capitals are 32 below the small letters
         STORE T0, R0, R0  ; say it back
         BEQ  R0, R0, wait ; and listen for the next one
-done:   HALT              ; stop
+done:   BRK               ; stop
 ```
 @input "is anybody there?\n"
 @output "IS ANYBODY THERE?"
 
 Three lines in the middle deserve a second look. To ask whether a character is between `a` and `z`, you would expect to need two comparisons. Subtract the number of `a` first, and one is enough. Anything below `a` goes below zero and wraps round to an enormous number, so a single unsigned "is it less than 26?" catches both ends.
+
+The monitor listens to the same keyboard, but only when it has the machine. While your program is running, the keys are yours.
 
 The terminal does not print what you type. That is up to your program. If you want to see your typing, store each character back in cell 0 as it arrives. It means a program can ask for a password without showing it, and it also means a program can forget.
 
@@ -1357,7 +1413,7 @@ Reading a number is printing one in reverse. Start with nothing. For every digit
         CALL read         ; read the second number
         ADD  A0, S0, RV0  ; add them up
         CALL number       ; print the answer
-        HALT              ; stop
+        BRK               ; stop
 read:   LI   RV0, 0       ; nothing yet
         LI   T1, 3        ; the "waiting" cell
         LI   T2, 2        ; the "input" cell
@@ -1424,7 +1480,7 @@ throw:  LOAD T0, R0, S0   ; a random number
         STORE T0, R0, R0  ; print that too
         DEC  S1           ; one fewer to throw
         BNE  S1, R0, throw ; until all five are done
-        HALT              ; stop
+        BRK               ; stop
 ```
 @output
 
@@ -1432,7 +1488,7 @@ Purists will point out that 65,536 does not divide evenly by 6, so a few faces a
 
 ## seed | The Same Surprise Twice
 
-Run the dice program again after switching the machine off and on, and you will get the same five dice. The numbers are not really random. Each is worked out from the one before by a fixed rule that does a good job of looking like chance. Where the sequence starts is called the **seed**, and a machine that has just been switched on always starts from the same one.
+Leave the monitor, start the machine afresh, and run the dice program again. You will get the same five dice. The numbers are not really random. Each is worked out from the one before by a fixed rule that does a good job of looking like chance. Where the sequence starts is called the **seed**, and a machine that has just been switched on always starts from the same one.
 
 This is more useful than it sounds. If a game goes wrong, you can play exactly the same game again and watch it go wrong.
 
@@ -1446,7 +1502,7 @@ To start from somewhere else, store any number in cell 5 at the beginning of you
         LOAD S0, R0, T0   ; draw a number
         STORE T2, R0, T1  ; set the same seed again
         LOAD S1, R0, T0   ; draw another
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after S0 S1
 
@@ -1466,7 +1522,7 @@ count:  INC  T1           ; count...
         LOAD T2, R0, T0   ; take the key, so that nobody else trips over it
         LI   T0, 5        ; the seed cell
         STORE T1, R0, T0  ; the count is our seed
-        HALT              ; and now the game can begin
+        BRK               ; and now the game can begin
 ```
 @input " "
 
@@ -1491,7 +1547,7 @@ dart:   LOAD T0, R0, S0   ; a random number...
         DEC  S1           ; one dart fewer
         BNE  S1, R0, dart ; until they are all thrown
         SLLI RV0, S2, 2   ; four times the darts inside, out of a thousand
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after S2 RV0
 @steps
@@ -1545,9 +1601,15 @@ next:   LOAD T0, GP, A0   ; the next letter
 show:   LI   T0, 9        ; the "show" cell
         LI   T1, 1        ; anything but zero will do
         STORE T1, R0, T0  ; show the screen
-        HALT              ; stop
+        LI   T0, 2        ; the terminal's "input" cell
+look:   LOAD T1, R0, T0   ; has a key been pressed?
+        BEQ  T1, R0, look ; not yet: leave it on the screen
+        BRK               ; stop
 ```
+@press
 @screen
+
+The last four lines wait for a key. Without them the BRK would arrive at once, the monitor would want its screen back, and you would see your work for about a thousandth of a second. Every program in this manual that shows you something waits like this.
 
 Nothing appears until the fourth step. You can spend as long as you like arranging the screen, and the person in front of it sees only the finished page. Until you show it again, they go on seeing the old one. That is why well-written programs don't flicker.
 
@@ -1602,8 +1664,12 @@ bar:    STORE T2, R0, T1  ; one cell of it: a colour, and no character
         LI   T0, 9        ; the "show" cell
         LI   T1, 1        ; anything but zero
         STORE T1, R0, T0  ; show the screen
-        HALT              ; stop
+        LI   T0, 2        ; the terminal's "input" cell
+look:   LOAD T1, R0, T0   ; has a key been pressed?
+        BEQ  T1, R0, look ; not yet: leave it on the screen
+        BRK               ; stop
 ```
+@press
 @screen
 
 Colour `0` is there too. You will have to take our word for it.
@@ -1652,7 +1718,9 @@ Unlike the text screen, pixels have no shapes to help you. If you want a letter,
 
 Mode 3 keeps its picture in bank 0, where the text screen was. You choose the size yourself, up to 255 across and 255 down, as long as the whole thing is no more than {{pixels}} pixels. The size goes in cell 16, with the width in the upper half and the height in the lower.
 
->! Set the size *before* you choose the mode. If the machine is asked for a picture with no size, or one that does not fit, it stops.
+>! Set the size *before* you choose the mode. If the machine is asked for a picture with no size, or one that does not fit, it stops and needs a RESET.
+
+While mode 3 is on, the pictures lie over the first part of bank 0 like a sheet over furniture. The text screen and the monitor's belongings are still underneath, and they are uncovered again when your program stops.
 
 There are really two pictures, one after the other. The **front** one starts at offset 32, and is what people are looking at. The **back** one follows it, and is the one you draw on. Storing anything but zero in cell 9 makes them change places:
 
@@ -1683,8 +1751,12 @@ dot:    XOR  T0, S0, S1   ; mix the row with the column
         LI   T0, 9        ; the "show" cell
         LI   T1, 1        ; anything but zero
         STORE T1, R0, T0  ; change the pictures over
-        HALT              ; stop
+        LI   T0, 2        ; the terminal's "input" cell
+look:   LOAD T1, R0, T0   ; has a key been pressed?
+        BEQ  T1, R0, look ; not yet: leave it on the screen
+        BRK               ; stop
 ```
+@press
 @screen
 @steps
 
@@ -1712,8 +1784,12 @@ Changing the pictures over is quick, and the person watching never sees a half-f
         LI   T2, 235      ; back picture, row 4, column 11
         STORE T1, R0, T2  ; add a green dot
         STORE T1, R0, T0  ; show it
-        HALT              ; stop
+        LI   T0, 2        ; the terminal's "input" cell
+look:   LOAD T1, R0, T0   ; has a key been pressed?
+        BEQ  T1, R0, look ; not yet: leave it on the screen
+        BRK               ; stop
 ```
+@press
 @screen
 
 The red dot was drawn on one picture. Then the pictures changed places, and the green dot was drawn on the *other* one, which had never heard of it.
@@ -1768,8 +1844,12 @@ draw:   STORE T0, R0, A0  ; draw the pixel
         BNE  S0, T1, row  ; until the picture is full
         LI   T0, 9        ; the "show" cell
         STORE T0, R0, T0  ; nine is not zero, so it will do
-        HALT              ; stop
+        LI   T0, 2        ; the terminal's "input" cell
+look:   LOAD T1, R0, T0   ; has a key been pressed?
+        BEQ  T1, R0, look ; not yet: leave it on the screen
+        BRK               ; stop
 ```
+@press
 @screen
 @steps
 
@@ -1844,7 +1924,7 @@ back:   LOAD T2, R0, T1   ; read a letter from the disk
         BEQ  T2, R0, done ; the zero marks the end here as well
         STORE T2, R0, R0  ; print it
         BEQ  R0, R0, back ; and the next
-done:   HALT              ; stop
+done:   BRK               ; stop
 ```
 @output "REMEMBER ME"
 @after S0=2 S1=0
@@ -1879,25 +1959,24 @@ save:   LOADC R0, PCB, T2 ; fetch an instruction
         LI   T3, 4        ; commit
         STORE T3, R0, T2  ; now it is really on the disk
         STORE R0, R0, T0  ; rewind
-        LI   T4, 1        ; we will load it into code bank 1
-        LI   T2, 0        ; starting at offset 0
-        LI   T3, 2        ; two instructions
+        LI   T2, 0x1000   ; we will load it at 1:1000
+        LI   T3, 0x1002   ; and it is two instructions long
 load:   LOAD X0, R0, T1   ; read the opcode
         LOAD X1, R0, T1   ; and the first operand
         LOAD X2, R0, T1   ; and the second
         LOAD X3, R0, T1   ; and the third
-        STORC R0, T4, T2  ; write the instruction
+        STORC R0, PCB, T2 ; write the instruction
         INC  T2           ; the next one
         BNE  T2, T3, load ; until they are all loaded
         LI   A0, 21       ; the number to double
-        JAL  RA, 1, 0     ; call the copy that came from the disk
-        HALT              ; stop
+        JAL  RA, 1, 0x1000 ; call the copy that came from the disk
+        BRK               ; stop
 twice:  ADD  RV0, A0, A0  ; the subroutine: twice the argument
         RET               ; go back
 end:                      ; one past the last instruction
 ```
 @after RV0=42
-@code 1:0000-0001
+@code 1:1000-1001
 
 The four LOADs look identical apart from the register, and each brings back something different. That is the moving position at work.
 
@@ -1946,7 +2025,7 @@ DATA 1:0000 1, 4, 0, 0    ; a form: edition 1, four cells, two blanks
         LOAD RV0, R0, T0  ; did it go well?
         LI   T0, 3        ; the last cell of the form
         LOAD RV1, GP, T0  ; how many keys could a keyboard have?
-        HALT              ; stop
+        BRK               ; stop
 ```
 @after RV0=0 RV1=256
 @memory 1:0000-0003 | The form, as it came back
@@ -2005,7 +2084,7 @@ DATA 1:0020 1, 5, 0, 0, 0 ; the wrong length
         LI   A1, 0x0020   ; and the form of the wrong length
         CALL ask          ; post it
         MOVE S3, RV0      ; keep the receipt
-        HALT              ; stop
+        BRK               ; stop
 ask:    LI   T0, 27       ; the first mailbox cell
         STORE GP, R0, T0  ; the form's bank
         INC  T0           ; the next cell
@@ -2046,7 +2125,10 @@ DATA 1:0000 1, 12, 0x3B2A, 0, 0, 32, 1000, 0, 0, 0, 0, 0 ; green stars on dark g
         CALL ask          ; post it
         LI   T0, 9        ; the "show" cell
         STORE T0, R0, T0  ; show the screen
-        HALT              ; stop
+        LI   T0, 2        ; the terminal's "input" cell
+look:   LOAD T1, R0, T0   ; has a key been pressed?
+        BEQ  T1, R0, look ; not yet: leave it on the screen
+        BRK               ; stop
 ask:    LI   T0, 27       ; the first mailbox cell
         STORE GP, R0, T0  ; the form's bank
         INC  T0           ; the next cell
@@ -2057,6 +2139,7 @@ ask:    LI   T0, 27       ; the first mailbox cell
         LOAD RV0, R0, T0  ; the receipt
         RET               ; hand it back
 ```
+@press
 @after RV0=0
 @screen
 @steps
@@ -2107,7 +2190,10 @@ dot:    ADDI T0, S1, -160 ; how far from the middle, across?
         LI   A0, 1        ; command: show a picture
         LI   A1, 0x0000   ; the form above
         CALL ask          ; post it
-        HALT              ; stop
+        LI   T0, 2        ; the terminal's "input" cell
+look:   LOAD T1, R0, T0   ; has a key been pressed?
+        BEQ  T1, R0, look ; not yet: leave it on the screen
+        BRK               ; stop
 ask:    LI   T0, 27       ; the first mailbox cell
         STORE GP, R0, T0  ; the form's bank
         INC  T0           ; the next cell
@@ -2118,6 +2204,7 @@ ask:    LI   T0, 27       ; the first mailbox cell
         LOAD RV0, R0, T0  ; the receipt
         RET               ; hand it back
 ```
+@press
 @after RV0=0
 @screen
 @steps
@@ -2185,7 +2272,7 @@ beat:   LI   A0, 3        ; command: wait for the next beat
         LOAD S1, GP, T0   ; fetch it
         LI   T0, 4        ; the "thousandths" cell
         LOAD S2, GP, T0   ; fetch that
-        HALT              ; stop
+        BRK               ; stop
 ask:    LI   T0, 27       ; the first mailbox cell
         STORE GP, R0, T0  ; the form's bank
         INC  T0           ; the next cell
@@ -2289,7 +2376,7 @@ more:   LI   A0, 5        ; command: what just happened?
         ADDI T1, T1, 61   ; key 4 is A, and A is character 65
         STORE T1, R0, R0  ; print it
         BEQ  R0, R0, more ; see if anything else happened
-done:   HALT              ; stop
+done:   BRK               ; stop
 ask:    LI   T0, 27       ; the first mailbox cell
         STORE GP, R0, T0  ; the form's bank
         INC  T0           ; the next cell
@@ -2356,7 +2443,7 @@ beat:   SLLI T0, S1, 6    ; the pen's row, times 64
         LI   A0, 41       ; the Escape key
         CALL held         ; is it down?
         BEQ  RV0, R0, beat ; if not, carry on drawing
-        HALT              ; finished
+        BRK               ; finished
 held:   SRLI T0, A0, 4    ; which cell of the keys?
         ADDI T0, T0, 0x001C ; they begin at cell 12 of the form at 1:0010
         LOAD T0, GP, T0   ; fetch it
@@ -2422,6 +2509,8 @@ Six of the magic cells from Chapter 12 look after interrupts:
 | 25 | Handler offset | where the handler lives |
 | 26 | Cause | which bell it was: its bit number plus one, or 0 for none |
 
+The monitor has a handler of its own, which answers politely and does nothing. Your program puts its own in place, and the monitor gets its own back when your program stops.
+
 There are sixteen bells. Number 1, whose bit is worth 2, belongs to the timer, and has the next chapter to itself. The others ring only when a program rings them, by storing the bit in cell 21. Number 0, whose bit is worth 1, is the one set aside for that.
 
 Between any two instructions, the processor glances at the panel. If a bell is ringing, and it is enabled, and no handler is already at work, this is what happens:
@@ -2454,7 +2543,7 @@ Here is a program that prints A, rings its own doorbell, and prints B. The handl
         STORE T1, R0, T0  ; ring the bell
         INC  T2           ; the letter B
         STORE T2, R0, R0  ; print it
-        HALT              ; stop
+        BRK               ; stop
 visit:  STORE T0, SB, SP  ; we need T0, so save it first
         INC  SP           ; (next free place)
         STORE T1, SB, SP  ; and T1
@@ -2496,14 +2585,14 @@ Compare this with a subroutine. A subroutine may scribble on the `T` registers, 
         LI   T0, 21       ; the "pending" cell
         STORE T1, R0, T0  ; ring it, once
         INC  S1           ; we would like to carry on now
-        HALT              ; stop
+        BRK               ; stop
 visit:  INC  S0           ; count the visits
         IRET              ; leave, without acknowledging
 ```
 @stuck
 @trace 12-18 S0 S1 | Rung once, answered for ever
 
-The program never gets as far as `INC S1`. Acknowledging does not end the interrupt, by the way. It only says that you have noticed. You can do it at any time before the IRET.
+The program never gets as far as `INC S1`. STOP still works. It doesn't go through the doorbell. Acknowledging does not end the interrupt, by the way. It only says that you have noticed. You can do it at any time before the IRET.
 
 **Using RET in place of IRET.** RET goes to the address in `RA`, which has nothing to do with the interrupt. Wherever that leads, Busy is still set, so no interrupt will ever be answered again.
 
@@ -2590,7 +2679,7 @@ This program does nothing but count, until it has been interrupted five times:
         STORE T1, R0, T0  ; answer it
 work:   INC  T2           ; this is our work
         BNE  S0, S3, work ; until we have been visited often enough
-        HALT              ; stop
+        BRK               ; stop
 visit:  INC  S0           ; count the visit
         STORE S2, R0, S1  ; acknowledge it
         IRET              ; and leave
@@ -2680,7 +2769,7 @@ swap:   SLLI S2, S0, 3    ; each notebook has eight cells
         LI   S3, 1        ; what to store there
         STORE S3, R0, S2  ; acknowledge the timer
         IRET              ; go back... to the other one
-stop:   HALT              ; enough
+stop:   BRK               ; enough
 ```
 @output
 @memory 1:0100-0103 1:0108-010B | The two notebooks at the end
@@ -2758,9 +2847,9 @@ Before the first user program can run, the supervisor has some preparations to m
 2. A map of data memory, and a map of code memory.
 3. The address of the door.
 4. Switching the map on.
-5. ENTERU, "enter user mode", which names the place where the stranger is to begin.
+5. ENTERU, "enter user mode", which names the place where the stranger is to begin. Ours will begin at `1:0800`.
 
-The maps are the subject of the next chapter. For now, take the four DATA lines on trust. Between them they say: "you may use data bank 2, and you may run code bank 1".
+The maps are the subject of the next chapter. For now, take the four DATA lines on trust. Between them they say: "you may use data bank 2, and you may run code bank 1". The host lives in code bank 1 as well, but that does the guest no good. Being a supervisor is a matter of which mode the processor is in, not of whose instructions it is reading.
 
 ```asm | A guest, and a host
 DATA 1:1000 1, 0x1200     ; data map: see the table at 1:1200
@@ -2781,15 +2870,16 @@ DATA 1:1604 1, 0, 25, 0   ; code bank 1 is yours to run
         LI   T1, door     ; and this is where
         CSRW T1, 21       ; now there is a door
         CSRW T0, 13       ; 1 switches the map on
-        ENTERU R0, T0, R0 ; let the stranger in, at 1:0000
+        LI   T1, 0x0800   ; where the guest begins
+        ENTERU R0, T0, T1 ; let the stranger in, at 1:0800
 door:   CSRR T0, 22       ; somebody at the door: why?
         LI   T1, 1        ; 1 means they are asking for something
         BNE  T0, T1, out  ; it was trouble: that is the end of the visit
         BEQ  A0, R0, out  ; request 0: they have finished
         STORE A1, R0, R0  ; any other request: print the character in A1
         IRET              ; back to the guest
-out:    HALT              ; the visit is over
-AT 1:0000                 ; from here on, the guest
+out:    BRK               ; the visit is over
+AT 1:0800                 ; from here on, the guest
         LI   A0, 1        ; request 1: please print something
         LI   A1, 72       ; the letter H
         SYSCALL           ; ask
@@ -2799,9 +2889,9 @@ AT 1:0000                 ; from here on, the guest
         SYSCALL           ; goodbye
 ```
 @output "HI"
-@trace 15-26 MODE A1 | The first request, there and back
+@trace 16-27 MODE A1 | The first request, there and back
 
-Follow the *Mode* column. The guest runs in bank 1 as a user. At the SYSCALL, the supervisor takes over in bank 0, prints the letter on the guest's behalf, and goes back.
+Follow the *Mode* column. The guest runs from `1:0800` as a user. At the SYSCALL, the supervisor takes over at `1:0210`, prints the letter on the guest's behalf, and goes back.
 
 What the numbers in `A0` mean is entirely up to you. Here, 1 means "print" and 0 means "finished". A list of such requests is the nearest thing a supervisor has to a personality. We follow the manners of Chapter 8, and treat SYSCALL like a CALL: the door may scribble on the `T` registers.
 
@@ -2830,7 +2920,8 @@ DATA 1:1604 1, 0, 25, 0   ; code bank 1 is yours to run
         LI   T1, door     ; and this is where
         CSRW T1, 21       ; now there is a door
         CSRW T0, 13       ; 1 switches the map on
-        ENTERU R0, T0, R0 ; let the stranger in, at 1:0000
+        LI   T1, 0x0800   ; where the guest begins
+        ENTERU R0, T0, T1 ; let the stranger in, at 1:0800
 door:   CSRR T0, 22       ; what is it this time?
         ADDI T1, T0, 48   ; the reason, as a digit
         STORE T1, R0, R0  ; print it
@@ -2840,8 +2931,8 @@ door:   CSRR T0, 22       ; what is it this time?
         INC  T1           ; the one after that
         CSRW T1, 0        ; carry on from there instead
         IRET              ; try to behave
-out:    HALT              ; the visit is over
-AT 1:0000                 ; the guest
+out:    BRK               ; the visit is over
+AT 1:0800                 ; the guest
         LI   T2, 65       ; the letter A
         STORE T2, R0, R0  ; print it without asking
         LI   T3, 9        ; a bank that belongs to somebody else
@@ -2883,7 +2974,7 @@ In the last chapter, the map was a list of what a guest may touch. It can do mor
 
 A user program says "bank 5". The machine looks up 5 in the map, finds, say, 2, and goes to bank 2. The program never knows. The number it used is called a **virtual** address, and the place it ends up is the **physical** one. Finding the second from the first is the job of the **memory management unit**, or MMU, which works on every instruction, for both data and code.
 
-It means that two programs can both believe they live at `5:0000`, and both be right:
+It means that two programs can both believe they have the cell `5:0200` to themselves, and both be right:
 
 ```asm | Two guests in the same room
 DATA 1:1000 1, 0x1200     ; the first guest's data map
@@ -2908,21 +2999,24 @@ DATA 1:1604 1, 0, 25, 0   ; code bank 1
         CSRW T0, 13       ; switch the map on
         LI   S0, 0        ; nobody has been yet
         LI   A0, 111      ; a number for the first guest
-        ENTERU R0, T0, R0 ; let it in, at 1:0000
+        LI   T1, 0x0800   ; where the guest begins
+        ENTERU R0, T0, T1 ; let it in, at 1:0800
 door:   BNE  S0, R0, out  ; has the second guest been already?
         INC  S0           ; no: it is next
         LI   T1, 0x1800   ; the second guest's map...
         CSRW T1, 15       ; ...takes the place of the first
         LI   A0, 222      ; a number for the second guest
-        CSRW R0, 0        ; it begins at the beginning
+        LI   T1, 0x0800   ; it begins where the first one did
+        CSRW T1, 0        ; write that in the private note
         IRET              ; let it in
-out:    HALT              ; they have both been
-AT 1:0000                 ; the guests: both run this same program
+out:    BRK               ; they have both been
+AT 1:0800                 ; the guests: both run this same program
         LI   T0, 5        ; bank 5
-        STORE A0, T0, R0  ; keep our number at 5:0000
+        LI   T1, 0x0200   ; offset 0200
+        STORE A0, T0, T1  ; keep our number at 5:0200
         SYSCALL           ; finished
 ```
-@memory 2:0000=111 3:0000=222 | Where the numbers really went
+@memory 2:0200=111 3:0200=222 | Where the numbers really went
 
 The same program ran twice, and stored a number at the same address twice. The second number did not replace the first. Each went into a different bank, and neither guest can see the other's, because neither has an entry in its map that leads there. There isn't even a way to ask.
 
@@ -2983,10 +3077,12 @@ Suppose two guests start out with the same data, a large amount of it. You could
 
 As long as they only read, nobody can tell. When one of them tries to write, the machine stops it and calls the supervisor. The supervisor makes a copy of that one page, changes the guest's map to lead to the copy, allows writing, and uses IRET to let the guest try again. The instruction that failed now succeeds. The guest notices nothing at all.
 
+The monitor needs the beginning of data bank 3 for itself, so we put the copy in the second page of that bank, at `3:0200`, which is always free for visitors. A page may go anywhere, as long as its offset is a multiple of 512.
+
 This is called **copy on write**:
 
 ```asm | The copy that waits
-DATA 1:0000 1, 12, 2, 0, 3, 0, 512, 0, 0, 0, 0, 0 ; a form: copy a page from 2:0000 to 3:0000
+DATA 1:0000 1, 12, 2, 0, 3, 0x0200, 512, 0, 0, 0, 0, 0 ; a form: copy a page from 2:0000 to 3:0200
 DATA 1:1000 1, 0x1200     ; the data map
 DATA 1:1214 1, 0x1800, 55, 0 ; bank 5 is in pages: see the page table
 DATA 1:1800 2, 0, 83, 0   ; page 0 is really 2:0000, for reading only, and marked
@@ -3007,7 +3103,8 @@ DATA 2:0000 10, 20, 30, 40 ; the original, which other guests are using too
         LI   T1, door     ; and this is where
         CSRW T1, 21       ; now there is a door
         CSRW T0, 13       ; switch the map on
-        ENTERU R0, T0, R0 ; let the guest in, at 1:0000
+        LI   T1, 0x0800   ; where the guest begins
+        ENTERU R0, T0, T1 ; let the guest in, at 1:0800
 door:   STORE T0, SB, SP  ; the guest did not call us: save its T0
         INC  SP           ; (next free place)
         STORE T1, SB, SP  ; and its T1
@@ -3015,7 +3112,7 @@ door:   STORE T0, SB, SP  ; the guest did not call us: save its T0
         CSRR T0, 22       ; why are we here?
         LI   T1, 3        ; 3 is an attempt to write
         BEQ  T0, T1, copy ; that is what we are waiting for
-        HALT              ; anything else: the visit is over
+        BRK               ; anything else: the visit is over
 copy:   LI   T0, 27       ; the first mailbox cell
         STORE SB, R0, T0  ; the form is in bank 1, and so is our stack
         INC  T0           ; the next mailbox cell
@@ -3026,7 +3123,10 @@ copy:   LI   T0, 27       ; the first mailbox cell
         LI   T0, 0x1800   ; the page table entry
         LI   T1, 3        ; the page is now in bank 3
         STORE T1, SB, T0  ; write that down
-        ADDI T0, T0, 2    ; what is allowed
+        INC  T0           ; the next cell of the entry
+        LI   T1, 0x0200   ; and it begins at offset 0200
+        STORE T1, SB, T0  ; write that down
+        INC  T0           ; the next cell: what is allowed
         LI   T1, 23       ; in use, read, write, user
         STORE T1, SB, T0  ; write that down too
         LI   T0, 1        ; tell the machine...
@@ -3036,7 +3136,7 @@ copy:   LI   T0, 27       ; the first mailbox cell
         DEC  SP           ; (last used place)
         LOAD T0, SB, SP   ; and its T0
         IRET              ; and let it try again
-AT 1:0000                 ; the guest
+AT 1:0800                 ; the guest
         LI   T0, 5        ; bank 5
         LI   T1, 2        ; the third cell of the page
         LOAD S0, T0, T1   ; read it: no trouble
@@ -3046,9 +3146,9 @@ AT 1:0000                 ; the guest
         SYSCALL           ; finished
 ```
 @after S0=31 S1=31
-@memory 2:0000-0003=10,20,30,40 3:0000-0003=10,20,31,40 | The original, and the copy
-@trace 18-24 MODE T0 T1 S0 | Trouble
-@trace 43-48 MODE T0 T1 S0 | And the same STORE again, as if nothing had happened
+@memory 2:0000-0003=10,20,30,40 3:0200-0203=10,20,31,40 | The original, and the copy
+@trace 19-25 MODE T0 T1 S0 | Trouble
+@trace 47-52 MODE T0 T1 S0 | And the same STORE again, as if nothing had happened
 
 The guest read 30, added one, wrote 31, and read 31 back. As far as it knows, it did three ordinary things to an ordinary cell. But the original still says 30, and whoever else is using it has not been disturbed.
 
@@ -3181,9 +3281,9 @@ If d is `R0`, JAL and JALR remember nothing, and leave `RAB` alone.
 
 | Code | Instruction | What it does | Notes |
 | --- | --- | --- | --- |
-| `00` | `HALT` | stop | supervisor only |
+| `00` | `HALT` | stop the whole machine; only RESET wakes it | supervisor only |
 | `42` | `NOP` | nothing | |
-| `19` | `BRK` | pause for inspection | supervisor only |
+| `19` | `BRK` | stop the program and go to the monitor, keeping the registers | supervisor only |
 | `22` | `IRET` | return from a handler or a door | supervisor only |
 | `23` | `CSRR d, n` | d = control register n | user programs may read 12, 26 and 28 |
 | `24` | `CSRW a, n` | control register n = a | supervisor only |
@@ -3204,7 +3304,7 @@ These are not instructions. They are quicker ways of writing some that are.
 
 ## card-stops | What Stops the Machine
 
-HALT is the polite way. These are the others:
+BRK stops your program, and STOP on the front panel stops any program. Neither hurts the machine. HALT stops the machine itself, and so do these. After any of them, press RESET. Your program will still be in memory:
 
 - an opcode that does not exist
 - a LOAD or a STORE in a bank you have not got
@@ -3242,24 +3342,38 @@ The last column is a custom and not a law, except for the first five rows.
 
 ## map-data | Data Memory
 
-Each bank has {{bank}} cells, at offsets `0000` to `{{lasthex}}`.
+There are four banks of {{bank}} cells each, at offsets `0000` to `{{lasthex}}`. At the monitor, use `D`.
 
 | Where | What is there |
 | --- | --- |
 | `0:0000` to `0:001F` | the thirty-two magic cells (Appendix D) |
 | `0:0020` to `0:0407` | the text screen, in mode 2: 25 rows of 40 |
-| `0:0408` to the end of bank 0 | ordinary memory |
-| bank 1 | by custom, a program's data (`GP`) |
-| bank 2 | by custom, its stack (`SB`), growing upwards |
-| the rest | yours |
+| `0:0408` to the end of bank 0 | the monitor's |
+| bank 1 | yours. By custom, a program's data (`GP`) |
+| bank 2 | yours. By custom, its stack (`SB`), growing upwards |
+| `3:0000` to `3:01FF` | the monitor's |
+| `3:0100` to `3:011F` | your registers, `R0` to `GP`, while your program is stopped |
+| `3:0120`, `3:0121` | where it stopped: offset and bank |
+| `3:0200` to `3:03FF` | yours: one whole page |
+| the rest of bank 3 | not promised to anybody |
 
-In mode 3, the front picture starts at `0:0020`, and the back picture follows it. Together they take up twice the width times the height, and they cover the text screen and as much of the ordinary memory as they need.
+In mode 3, the front picture starts at `0:0020`, and the back picture follows it. Together they take up twice the width times the height, and they cover the text screen and as much of bank 0 as they need. What was there comes back when your program stops.
 
 On the text screen, the cell for a row and a column is 32 + 40 × row + column. In a picture, it is the start of the picture + width × row + column.
 
 ## map-code | Code Memory
 
-Each bank has room for {{bank}} instructions, of four cells each. Nothing in code memory is reserved by the processor. Writing to a bank for the first time fills the rest of it with NOPs.
+There are two banks, each with room for {{bank}} instructions of four cells. At the monitor, use `I`. Places that nobody has written to hold NOPs.
+
+| Where | What is there |
+| --- | --- |
+| `0:0000` to `0:F9FD` | the monitor's |
+| `0:{{nearhex}}`, `0:{{lasthex}}` | yours: the last two places |
+| `1:0000` | the addition that comes with the machine |
+| `1:0200` | where the programs in this manual begin |
+| `1:{{lasthex}}` | a RET, in case a program runs off the end of everything |
+
+The rest of bank 1 is yours.
 
 ## map-disk | The Disk
 
@@ -3282,7 +3396,8 @@ Each bank has room for {{bank}} instructions, of four cells each. Nothing in cod
 | 8 | `0008` | Screen control | 1 on, 2 clear the text, 3 both | 1 if on |
 | 9 | `0009` | Show | anything but 0: show it | 0 |
 | 10 | `000A` | Arithmetic unit | see the supplement | 1 |
-| 11 to 15 | `000B` to `000F` | Not connected | | 0 |
+| 11 | `000B` | Front panel | for the monitor only | 0 running, 1 STOP, 2 BRK, 3 stepped |
+| 12 to 15 | `000C` to `000F` | Not connected | | 0 |
 | 16 | `0010` | Picture size | width in the upper half, height in the lower | the size |
 | 17 | `0011` | Disk block | choose a block | 0 |
 | 18 | `0012` | Disk position | choose a cell in the block | 0 |
@@ -3477,7 +3592,7 @@ DATA 1:0100 "DISK"        ; the four cells
         LI   A0, 14       ; command: print a piece of text
         LI   A1, 0x0010   ; the second form
         CALL ask          ; post it
-        HALT              ; stop
+        BRK               ; stop
 ask:    LI   T0, 27       ; the first mailbox cell
         STORE GP, R0, T0  ; the form's bank
         INC  T0           ; the next cell
