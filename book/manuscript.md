@@ -123,75 +123,84 @@ Switch on the machine. This is what you will see:
 ```session | A Ripple Machine, freshly switched on
 ```
 @boot
-@expect 21 + 21 is loaded
+@expect RIPPLE I  /  RESIDENT MONITOR
+@expect NOP
 
 > If your Ripple Machine lives inside another computer, as most of them do nowadays, you switch it on by starting the program `rvm/examples/riplix16/run.command`. Add `--visual` when you get to the pictures in Chapter 16.
 
-That is the monitor. Riplix16 is its own name for itself, and we have learned not to argue. The last line is its **prompt**. It is waiting for you to type something and press Return.
+That is the monitor. Ripple I is the full name of your machine. The "I" was added by somebody who hoped that there would be a II. The last line is the **prompt**. It is waiting for you to type something and press Return.
 
 The prompt says where you are. `I` means that you are looking at instructions, and `1:0000` is the place: bank 1, offset 0000. Wherever you go, the prompt goes with you, so when you are lost, read it.
 
+The two lines above the prompt show what is in that place, and the answer is NOP. NOP means "do nothing". Code memory is full of it when you switch on. Nobody has left a program in the machine for you to try, so the first one will have to be yours.
+
 ## first-sum | The First Sum
 
-Somebody has been kind enough to leave a program in the machine. It adds 21 and 21. To run it, type `G`, for "go":
+We are going to add 21 and 21. The place set aside for your programs begins at `I 1:0200`, so go there, and type these numbers exactly as they are. `W` means write, and `G` means go. Don't worry about what the numbers mean. By Chapter 5 you will be able to read them:
 
 ```session | The first sum
-G
-D 2:0
+I 1:0200
+W E F 15
+W 1 10 F F
+W 12 10 0 0
+W 14 0 4 3
+G 1:0200
 ```
-@expect 002A *
+@expect *
 @expect Returned to monitor.
 
 The machine printed a star.
 
 This may not be what you were hoping for, so let us explain. The program added 21 and 21, got 42, and sent 42 to the terminal. The terminal doesn't print numbers, it prints characters, and the character whose number is 42 happens to be the star. Chapter 13 has more to say about this.
 
-The second command asks to see the answer itself. `D` means data, and `2:0` is the place where the program left it. The answer is `002A`, which is how 42 looks in hexadecimal. The monitor puts the star next to it, in case you were thinking of it as a character.
-
 You could have done this sum in your head, and faster. That is true of every first sum on every computer, and nobody has ever minded.
+
+Two things about the typing. After each `W`, the monitor moves on to the next place by itself, and shows you what is there, so you can type one line after another without saying where each of them goes. And you can leave out zeros at the front of a number, and zeros at the end of a line. The monitor fills in the rest.
+
+>* If you got something other than a star, or nothing at all, look at what you typed. The next section shows you how.
 
 ## looking | Looking Around
 
-Where is this program? It is at `I 1:0000`. Go there, and then press Return by itself a few times. Each time, the monitor moves on to the next place:
+Your program is still there. Go back to its beginning, and then press Return by itself a few times. Each time, the monitor moves on to the next place:
 
 ```session | Walking through a program
-I 1:0
-
-
+I 1:0200
 
 
 
 ```
-@expect JALR R0 RAB RA
+@continue
+@expect LI T0 0015
 @expect STORE
+@expect JALR R0 RAB RA
 
-Every instruction is shown twice: first as the four numbers that the machine really holds, and then as words, for your benefit. `LI T0 0015` puts a number in a register called `T0`. The number is `0015`, which is 21. `ADD T1 T0 T0` adds it to itself. The two STOREs put the answer away and print it. The last one, with the forbidding name, is the way back to the monitor. You will get to know it as RET.
+Every instruction is shown twice: first as the four numbers that the machine really holds, and then as words, for your benefit. `LI T0 0015` puts a number in a register called `T0`. The number is `0015`, which is 21. `ADD T1 T0 T0` adds it to itself, and leaves the answer in `T1`. The STORE prints it. The last one, with the forbidding name, is the way back to the monitor. You will get to know it as RET.
 
-You have just read a program. The other sixty-odd in this manual are no different, only longer.
+You have just read a program. The other seventy-odd in this manual are no different, only longer.
 
 ## changing | Changing Something
 
-Now for the part that can't be done with a book. Let us change the program so that it adds a different number. `W` means write:
+Now for the part that can't be done with a book. Let us change the program so that it adds a different number:
 
 ```session | Adding a different number
-I 1:0
+I 1:0200
 W E F 21
-G 0
-D 2:0
+G 1:0200
 ```
-@expect 0042 B
+@continue
+@expect B
 
-`W E F 21` wrote a new instruction over the old one. `E` is the number for LI, `F` is register `T0`, and `21` is the number to load. But this is hexadecimal, where `21` means two sixteens and a one, which is 33. So the program added 33 and 33, and got 66. In hexadecimal that is `0042`, and as a character it is B.
+`W E F 21` wrote a new instruction over the old one. `E` is the number for LI, `F` is register `T0`, and `21` is the number to load. We only wrote one line, and the other three stayed as they were.
 
-We hope you will agree that getting `0042` at last, by adding the wrong numbers, is exactly the sort of thing that happens with computers.
+But why B? Because these are hexadecimal numbers, where `21` means two sixteens and a one, which is 33. So the program added 33 and 33, and got 66, and the character whose number is 66 is B.
 
-Notice that you can leave out zeros at the front, and anything at the end that is zero. The monitor filled in the rest. After a `W`, it moves on to the next place by itself, so you can type one line after another without saying where each of them goes.
+In hexadecimal, 66 is written `42`. We hope you will agree that getting 42 at last, by adding the wrong numbers, is exactly the sort of thing that happens with computers.
 
-## own | Your Own Program
+## own | Seeing the Answer
 
-The place set aside for your programs begins at `I 1:0200`. Here is one to put there. Don't worry about what the numbers mean. By Chapter 5 you will be able to read them:
+Stars and letters are all very well, but it would be nice to see the number. Here is the same sum again. This time it prints nothing, and stops instead:
 
-```session | The same sum, all your own work
+```session | The same sum, with the answer showing
 I 1:0200
 W E 7 15
 W 1 5 7 7
@@ -204,11 +213,9 @@ C
 @expect RV0=002A
 @expect Returned to monitor.
 
-After each `W`, the monitor shows you the next place, and it says NOP every time. That is what empty code memory looks like. NOP means "do nothing", and there is a great deal of it.
+The third instruction is BRK, "break", which stops the program and calls the monitor. While it is stopped you can look at anything you like.
 
-This program doesn't print anything. Instead, its third instruction is BRK, "break", which stops the program and calls the monitor. While it is stopped you can look at anything you like.
-
-`REGS` shows the thirty-two registers. Find the one called `RV0`. It says `002A`: your program worked out 42 and left it there. The other registers hold whatever the last user left in them, and the last user was the monitor. They are not interesting, and you needn't worry about them.
+`REGS` shows the thirty-two registers. Find the one called `RV0`. It says `002A`, which is how 42 looks in hexadecimal: your program worked it out and left it there. The other registers hold whatever the last user left in them, and the last user was the monitor. They are not interesting, and you needn't worry about them.
 
 `C`, for "continue", lets the program carry on. Its last instruction sends it back to the monitor, and that is the end.
 
@@ -311,7 +318,7 @@ Numbers are always in hexadecimal. Where you see *place*, you can give a bank an
 
 ## on-exercises | Exercises
 
-1. Make the built-in program print your initial. You will need its number, from Appendix F, and it has to be an even one. Why?
+1. Make the first sum print your initial. You will need its number, from Appendix F, and it has to be an even one. Why?
 2. What is in `D 0:4`? Look several times.
 3. Find out what `S` does to the endless program in this chapter. Where does the prompt go?
 4. Write `BEEF` in a data cell and look at it. Nothing depends on this.
@@ -1325,7 +1332,7 @@ AT 0:{{nearhex}}                 ; begin two instructions before the end of bank
 @after T0=3
 @trace all PCB T0 | Walking into bank 1
 
-Start this one with `G 0:{{nearhex}}`. Two of its instructions sit at the very beginning of bank 1, on top of the addition that came with your machine. If you miss it, leave the monitor with `Q` and start again.
+Start this one with `G 0:{{nearhex}}`. Its last two instructions are at the very beginning of bank 1, well below the place where your programs usually go.
 
 The trace shows `PCB` as it was left *after* each step, so it changes on the instruction before the edge.
 
@@ -4014,7 +4021,6 @@ There are two banks, each with room for {{bank}} instructions of four cells. At 
 | --- | --- |
 | `0:0000` to `0:F9FD` | the monitor's |
 | `0:{{nearhex}}`, `0:{{lasthex}}` | yours: the last two places |
-| `1:0000` | the addition that comes with the machine |
 | `1:0200` | where the programs in this manual begin |
 | `1:{{lasthex}}` | a RET, in case a program runs off the end of everything |
 
@@ -4388,3 +4394,9 @@ Fill in the right-hand side first. Photocopy as many as you need, and then a few
 All of them were run on a Ripple Machine while the book was being made. If one doesn't work on yours, look for the comma you left out. If you didn't leave out a comma, we would very much like to hear from you.
 
 @programs
+
+# Colophon
+
+The device on the title page is older than the Institute. It is a complete program. If it finds nothing, it does nothing. If it finds something, it adds one, takes it away again, and continues.
+
+The Institute was founded some time later, when it was realised that somebody ought to take responsibility for it.

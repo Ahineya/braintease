@@ -97,7 +97,7 @@ Sound, networking and cryptography are kept for later "expansion card" supplemen
 
 ## Conventions
 
-- When the front panel of `docs/sketches/ripple-i-panel.md` is built and frozen: a new chapter 2 about it, today's chapter 2 after it, and everything renumbered. Today's chapter 2 must then have the reader enter 21 + 21, which the machine will no longer bring along. The sentence about the name Riplix16 goes.
+- When the front panel of `docs/sketches/ripple-i-panel.md` is built and frozen: a new chapter 2 about it, today's chapter 2 after it, and everything renumbered. Lamp pictures come from `ripple-i --press` (JSON), described in `rvm/examples/riplix16/README.md`. The machine no longer brings an addition along, and chapter 2 already has the reader type it in.
 - `session` fences are conversations with a freshly started monitor. They are typed and recorded during the build, so nothing in them is written by hand.
 - The family history in chapter 1 is true. Its sources are the commit log, `docs/historical-archive.md` and the author's article on r/brainfuck of August 2025. The entries quoted from the "laboratory notebook" are commit messages. The language is never named.
 - A program begins at `I 1:0200`, uses data banks 1 and 2, and ends in BRK. RET is for routines, and HALT for stopping the machine.

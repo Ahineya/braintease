@@ -43,6 +43,6 @@ A line `DATA 1:0200 "Hello", 10, 0 ; comment` fills data memory before the progr
 
 `@characters` prints the character table, `@blanksheet 24` an empty coding sheet, and `@programs` the index of listings. A heading `# A | Title` starts an appendix. Opcodes and register numbers in any reference table are checked against `src/ripple-asm/src/types.rs`.
 
-A `session` fence is a conversation with a freshly started monitor, one typed line per line. `^STOP` or `^RESET` at the end of a line presses that button a moment later. ` ^POWER` on a line of its own switches the machine off and on, keeping its disk. `^TYPE caption` enters the whole coding sheet of that listing, and shows only that it did. `@boot` also shows the opening screen, and `@expect text` must appear somewhere in it.
+A `session` fence is a conversation with a freshly started monitor, one typed line per line. `^STOP` or `^RESET` at the end of a line presses that button a moment later. ` ^POWER` on a line of its own switches the machine off and on, keeping its disk. `^TYPE caption` enters the whole coding sheet of that listing, and shows only that it did. `@continue` carries on from where the previous session ended. `@boot` also shows the opening screen, and `@expect text` must appear somewhere in it.
 
 A `fragment` fence is laid out like a listing but not run. A `text` fence is printed as it is. `>`, `>*` and `>!` start a note, a tip and a warning.

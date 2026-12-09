@@ -15,7 +15,7 @@ const monitor = join(repo, "rvm/examples/riplix16/book_monitor.py");
 // The monitor driver is built from this checkout into a root of its own, because other sessions
 // build newer versions into the shared target folder while the book is being checked.
 const tools = join(repo, "target/book-root");
-// The Riplix16 machine, and where a visitor's program normally lives in it.
+// The Ripple I, and where a visitor's program normally lives in it.
 const ORIGIN: Address = { bank: 1, at: 0x200 };
 const BANK_SIZE = 64000, MEMORY = 4 * BANK_SIZE, STEP_LIMIT = 5_000_000;
 
@@ -30,7 +30,7 @@ type Run = {
   memory: number[][]; code: number[][][];
 };
 type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; returns: boolean; memory: number[][]; show: number[][]; keep: number };
-type Session = { where: string; caption: string; lines: { text: string; button: string; type?: string }[]; boot: boolean; expect: string[]; pieces?: string[] };
+type Session = { where: string; caption: string; lines: { text: string; button: string; type?: string }[]; boot: boolean; expect: string[]; before: Session["lines"]; pieces?: string[] };
 type Block = { html: string } | { listing: Listing } | { programs: true } | { session: Session };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -108,14 +108,14 @@ for (let i = 0; i < lines.length; i++) {
     if (lang === "session") {
       // A conversation with a fresh monitor, one line typed per line. ^STOP and ^RESET press the buttons, ^POWER switches
       // the machine off and on, and ^TYPE enters the whole coding sheet of a listing without showing it.
-      const session: Session = { where: `${section} / ${caption}`, caption, boot: false, expect: [], lines: source.map(l => {
+      const session: Session = { where: `${section} / ${caption}`, caption, boot: false, before: [], expect: [], lines: source.map(l => {
         const type = /^\^TYPE (.+)$/.exec(l)?.[1];
         const m = /^(.*?)\s*(?:\^(STOP|RESET|POWER))?$/.exec(l)!;
         return type ? { text: "", button: "", type } : { text: m[1]!, button: m[2] ?? "" };
       }) };
       for (; lines[i + 1]?.startsWith("@"); i++) {
         const [kind, ...rest] = lines[i + 1]!.slice(1).split(" ");
-        if (kind === "boot") session.boot = true; else if (kind === "expect") session.expect.push(rest.join(" ")); else throw Error(`${session.where}: unknown directive @${kind}`);
+        if (kind === "boot") session.boot = true; else if (kind === "continue") { const previous = sessions.at(-1)!; session.before = [...previous.before, ...previous.lines]; } else if (kind === "expect") session.expect.push(rest.join(" ")); else throw Error(`${session.where}: unknown directive @${kind}`);
       }
       blocks.push({ session });
       sessions.push(session);
@@ -325,14 +325,16 @@ try {
     await tool("the monitor", [rasm, "assemble", image + ".asm", ...bank, "--memory-offset", "1032", "-o", image + ".pobj"]);
     await tool("the monitor", [rasm.replace(/rasm$/, "rlink"), image + ".pobj", ...bank, "--map", image + ".json", "-f", "binary", "-o", image + ".bin"]);
     const readKey = (await Bun.file(image + ".json").json()).code.read_key;
-    await Bun.write(join(work, "sessions.json"), JSON.stringify({ image: image + ".bin", readKey, disk: join(work, "disk.img"), sessions: sessions.map(s => s.lines.flatMap(l => l.type ? keystrokes(s, l.type).map(k => [k, ""]) : [[l.text, l.button]])) }));
+    await Bun.write(join(work, "sessions.json"), JSON.stringify({ image: image + ".bin", readKey, disk: join(work, "disk.img"), sessions: sessions.map(s => [...s.before, ...s.lines].flatMap(l => l.type ? keystrokes(s, l.type).map(k => [k, ""]) : [[l.text, l.button]])) }));
     await tool("a session", [runner, "--sessions", join(work, "sessions.json"), join(work, "transcripts.json")]);
     const transcripts: string[][] = await Bun.file(join(work, "transcripts.json")).json();
     sessions.forEach((s, n) => {
       const said = transcripts[n]!.map(t => t.replaceAll("\r", ""));
       const last = (t: string) => /\[\w \w+:\w{4}\] $/.exec(t)![0];
-      s.pieces = [said.shift()!, ...s.lines.map(l => l.type ? `\u0001typing in: ${l.type}\n${last(said.splice(0, keystrokes(s, l.type).length).at(-1)!)}` : said.shift()!)];
-      const all = s.pieces.join("");
+      s.pieces = [said.shift()!, ...[...s.before, ...s.lines].map(l => l.type ? `\u0001typing in: ${l.type}\n${last(said.splice(0, keystrokes(s, l.type).length).at(-1)!)}` : said.shift()!)];
+      // What an earlier session said is not shown again, so only its last prompt is kept, and it can't satisfy an @expect.
+      s.pieces = s.pieces.slice(s.before.length);
+      const all = (s.boot ? s.pieces[0]! : "") + s.pieces.slice(1).join("");
       for (const text of s.expect) if (!all.includes(text)) throw Error(`${s.where}: the monitor never said ${text}\n${all}`);
     });
   }
@@ -496,5 +498,5 @@ const body = blocks.map(b => "html" in b ? b.html : "programs" in b ? programs()
 const contents = toc.map(t => `<li class="l${t.level}"><a href="#${t.id}">${inline(t.title)}</a></li>`).join("");
 const css = await Bun.file(join(here, "reading.css")).text();
 await mkdir(join(here, "dist"), { recursive: true });
-await Bun.write(join(here, "dist/The-Ripple-Machine-draft.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The Ripple Machine (draft)</title><style>${css}</style></head><body><header><small>Royal Institute of Unnecessary Computing</small><strong>The Ripple Machine</strong><em>Working draft</em></header><nav><ul>${contents}</ul></nav><main>${body}</main></body></html>`);
+await Bun.write(join(here, "dist/The-Ripple-Machine-draft.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The Ripple Machine (draft)</title><style>${css}</style></head><body><header><code class="device">&lt;[+-]&gt;</code><small>Royal Institute of Unnecessary Computing</small><strong>The Ripple Machine</strong><em>Working draft</em></header><nav><ul>${contents}</ul></nav><main>${body}</main></body></html>`);
 console.log(`${listings.length} listings ran on RVM and matched the text; ${monitored} of them were also typed into the monitor, and ${sessions.length} sessions were recorded there. Wrote book/dist/The-Ripple-Machine-draft.html`);
