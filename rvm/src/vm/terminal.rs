@@ -258,6 +258,21 @@ impl VM {
         let _ = io::stderr().flush();
     }
 
+    /// Keep a halted standalone program's last text page in its live terminal.
+    pub fn wait_for_text40_key(&self) -> io::Result<()> {
+        use std::io::IsTerminal;
+        if self.display_mode == DISP_TEXT40 && self.terminal_raw_mode && io::stdin().is_terminal() {
+            loop {
+                if let Event::Key(key) = event::read()? {
+                    if key.kind == KeyEventKind::Press {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Exit TEXT40 terminal mode
     pub(super) fn exit_text40_mode(&mut self) {
         if !self.terminal_raw_mode {

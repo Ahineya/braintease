@@ -237,6 +237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let report_path = cli.report.clone();
         let capture_requested = options.screenshot.is_some() || options.raw_frame.is_some();
         let guest_window_close = cli.guest_window_close;
+        let hold_display = cli.hold_display;
         let vm_thread = thread::spawn(move || {
             let result = runner::run(&mut vm, &options);
             report.finish(&vm, &result);
@@ -247,15 +248,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 report.write(&path)?;
             }
             result?;
-            Ok::<i32, String>(if matches!(vm.state, vm::VMState::Halted) {
+            let halted = matches!(vm.state, vm::VMState::Halted);
+            let status = if halted {
                 (vm.registers[ripple_asm::Register::Rv0 as usize] & 0xff) as i32
             } else {
                 0
-            })
+            };
+            // Dropping the display signals the window to close. Transfer its ownership
+            // to the join result so a completed picture survives its guest.
+            let frame = if hold_display
+                && halted
+                && vm.presented_frames > 0
+                && worker_state.lock().unwrap().initialized
+            {
+                vm.rgb565_display.take()
+            } else {
+                None
+            };
+            Ok::<_, String>((status, frame))
         });
         let window_result = display_rgb565::run_rgb565_display_with_close_policy(display_state.clone(), guest_window_close);
         display_state.lock().unwrap().request_shutdown();
-        let status = vm_thread.join().map_err(|_| "VM worker panicked")??;
+        let (status, _frame) = vm_thread.join().map_err(|_| "VM worker panicked")??;
         window_result?;
         if propagate_exit_code && status != 0 {
             guest_exit = Some(status);
@@ -346,6 +360,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             report.write(path)?;
         }
         result?;
+        if cli.hold_display && matches!(vm.state, vm::VMState::Halted) {
+            vm.wait_for_text40_key()?;
+        }
         if propagate_exit_code && matches!(vm.state, vm::VMState::Halted) {
             let status = (vm.registers[ripple_asm::Register::Rv0 as usize] as i32) & 0xff;
             if status != 0 {

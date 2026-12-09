@@ -17,6 +17,38 @@ cargo build --release --locked -p rvm --bin rvm
 cargo build --release --locked --manifest-path src/ripple-asm/Cargo.toml --bins
 ```
 
+## Running a book program on the same machine
+
+Use `--program FILE` to cold-boot a standalone RLINK image with two instruction
+banks and four data banks of 64,000 addresses each. Most book listings start at
+`I 0:0000`, which is also the resident monitor's entry point. Cold boot gives
+those listings their original addresses, reset registers and interrupt vectors.
+The monitor's `G` command is for code loaded alongside the monitor that can
+return to it. Running the launcher with no arguments starts a fresh monitor.
+
+From the repository root, for example:
+
+```sh
+./rvm/examples/riplix16/run.command --program /path/to/40-an-adding-machine.bin
+./rvm/examples/riplix16/run.command --text40 --window --program /path/to/46-the-paint-chart.bin
+./rvm/examples/riplix16/run.command --visual --program /path/to/55-ripples.bin
+./rvm/examples/riplix16/run.command --disk visitor.disk --program /path/to/50-remember-me.bin
+```
+
+- **Display and input.** Serial I/O uses the terminal. For a TEXT40 listing,
+  `--text40 --window` sizes a Ghostty terminal for the 40×25 page. The guest
+  selects its display mode. Press a key after HALT to dismiss the last TEXT40
+  page. Use `--visual` for RGB565 graphics and for listings that read physical
+  keys or pointer events. Give the graphics window keyboard focus. A halted
+  standalone guest's last RGB picture stays visible until you close its window.
+- **Sound.** A guest that submits audio can use the host speakers. Pass
+  `--mute` to keep the guest's audio device running silently.
+- **Disk.** By default each launch gets a fresh scratch disk. Reuse the same
+  `--disk FILE` across launches to keep the sectors written by the guest.
+  Choose a dedicated RVM disk image that the guest is allowed to write.
+- **Network.** `--network` attaches shared Ethernet on supported hosts. The
+  default is offline.
+
 ## First experiment
 
 Press Return after each command. All operands are hexadecimal. The monitor

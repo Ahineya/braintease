@@ -55,6 +55,10 @@ pub struct Cli {
     #[arg(long)]
     pub visual: bool,
 
+    /// At HALT, keep a visual RGB frame until its window closes, or TEXT40 until a keypress
+    #[arg(long, conflicts_with_all = ["headless", "guest_window_close", "screenshot", "raw_frame", "debug", "tui", "control_stdin"])]
+    pub hold_display: bool,
+
     /// Run without a window or live terminal/keyboard input
     #[arg(long, conflicts_with_all = ["visual", "debug", "tui"])]
     pub headless: bool,
