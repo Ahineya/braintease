@@ -48,3 +48,5 @@ A `panel` fence lists what is pressed on the front panel: bits, `⏎`, the butto
 A `session` fence is a conversation with a freshly started monitor, one typed line per line. `^STOP` or `^RESET` at the end of a line presses that button a moment later. ` ^POWER` on a line of its own switches the machine off and on, keeping its disk. `^TYPE caption` enters the whole coding sheet of that listing, and shows only that it did. `@continue` carries on from where the previous session ended. `@boot` also shows the opening screen, and `@expect text` must appear somewhere in it.
 
 A `fragment` fence is laid out like a listing but not run. A `text` fence is printed as it is. `>`, `>*` and `>!` start a note, a tip and a warning.
+
+The covers are `cover-front.svg` and `cover-back.svg`, in the colours and lettering of the front panel. Edit them directly.
