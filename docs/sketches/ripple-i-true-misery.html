@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ripple I, True Misery front panel (sketch)</title>
+<!-- The behaviour is specified in ripple-i-panel.md. A design sketch, not RVM: a small simulation of some instructions, with 2 code banks, 4 data banks
+     and 64,000 addresses in each. It assumes the monitor's register-save area at data 3:0100. -->
+<style>
+:root { color-scheme: light dark; --page: #fbfaf6; --text-primary: #22252a; --text-secondary: #666b73; --line: #d9d6cc; --font-sans: "Avenir Next", system-ui, sans-serif; --font-mono: Menlo, "DejaVu Sans Mono", monospace; }
+@media (prefers-color-scheme: dark) { :root { --page: #17191c; --text-primary: #e4e2dc; --text-secondary: #9a9ea6; --line: #373a40; } }
+body { max-width: 680px; margin: 2rem auto; padding: 0 16px; background: var(--page); color: var(--text-primary); font: 16px/1.5 var(--font-sans); }
+button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: none; color: inherit; padding: 6px 12px; cursor: pointer; touch-action: manipulation; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+table { border-collapse: collapse; width: 100%; margin-top: 1rem; font-size: 14px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+code { font-family: var(--font-mono); }
+</style>
+</head>
+<body>
+<h2 class="sr-only">A pressable True Misery front panel for the Ripple I: 46 lamps, the buttons zero, one and Enter, and the hardware buttons stop, step and reset.</h2>
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:14px;color:var(--text-secondary)}
+.panel{background:#2C2C2A;border:1px solid #5F5E5A;border-radius:12px;padding:18px 20px 20px;color:#F1EFE8;margin:12px 0}
+.keys{display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:12px;margin-top:14px}
+.keys button{height:76px;font-size:28px;font-weight:500;background:#F1EFE8;color:#2C2C2A;border:0;border-bottom:5px solid #B4B2A9}
+.keys button:hover{background:#D3D1C7}
+.hw{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+.hw button{height:42px;background:#444441;color:#F1EFE8;border:1px solid #888780}
+.hw button:hover{background:#5F5E5A}
+.hw #reset{background:#791F1F;border-color:#E24B4A}
+#say{font-size:14px;margin:0;min-height:48px;color:var(--text-secondary)}
+</style>
+<div class="bar"><button id="auto">Enter 21 + 21 for me</button><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sub" checked> Subtitles</label><span style="flex:1"></span><span>Presses: <b id="count" style="font-weight:500;color:var(--text-primary)">0</b></span></div>
+<div class="panel">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><span style="font-size:22px;font-weight:500;font-family:var(--font-mono)">Ripple I</span><span style="font-size:12px;color:#D3D1C7;text-align:right">Royal Institute of Unnecessary Computing</span></div>
+<svg id="disp" viewBox="0 0 640 214" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Panel lamps"></svg>
+<div class="keys"><button id="k0">0</button><button id="k1">1</button><button id="ke">Enter</button></div>
+<div class="hw"><button id="stop">Stop</button><button id="step">Step</button><button id="reset">Reset</button></div>
+</div>
+<p id="say" aria-live="polite"></p>
+<table>
+<thead><tr><th>You press, then Enter</th><th>It means</th></tr></thead>
+<tbody>
+<tr><td><code>0</code> + number</td><td>write it here, then move on</td></tr>
+<tr><td><code>10</code> + number</td><td>go to that offset</td></tr>
+<tr><td><code>1100</code> + number</td><td>code, in that bank</td></tr>
+<tr><td><code>1101</code> + number</td><td>data, in that bank</td></tr>
+<tr><td><code>1110</code></td><td>run from here</td></tr>
+<tr><td><code>1111</code></td><td>continue a stopped program</td></tr>
+<tr><td>nothing</td><td>move on</td></tr>
+</tbody>
+</table>
+<p>Leading zeros may be left out. There is no Backspace: to abandon a line, keep pressing 1 until the number can't fit, then press Enter. After a <code>BRK</code>, the registers are at data <code>3:0100</code> onwards.</p>
+<script>
+const $=i=>document.getElementById(i),F=['opcode','1st operand','2nd operand','3rd operand'],H=n=>n.toString(16).toUpperCase().padStart(4,'0');
+const SIZE=64000,BANKS={C:2,D:4},NOP=[66,0,0,0];
+let sp,bk,at,f,en='',code={[65536+63999]:[20,0,4,3]},mem={},r=[],run=0,auto=0,n=0,stopped=false,halted=false,what=false,test=false,msg='';
+const K=(b,o)=>b*65536+o,cell=()=>sp=='C'?(code[K(bk,at)]||NOP)[f]:mem[K(bk,at)]||0;
+const X=i=>168+i*28+Math.floor(i/4)*8;
+const lamp=(x,y,on,s)=>`<circle cx="${x}" cy="${y}" r="${s}" fill="${on||test?'#E24B4A':'#501313'}" stroke="#888780"/>`;
+const txt=(x,y,t,a='middle')=>`<text x="${x}" y="${y}" text-anchor="${a}" style="font:12px var(--font-sans);fill:#D3D1C7">${t}</text>`;
+const lamps=()=>({bank:bk,offset:at,cell:sp=='C'?f:null,contents:en?parseInt(en.slice(-16),2):cell(),code:sp=='C',data:sp=='D',entry:!!en,run:!!run,stopped,what});
+const CMD=/^(0|10|1100|1101|1110|1111)([01]*)$/;
+function split(e){const m=CMD.exec(e);if(!m)return null;const d=m[2].replace(/^0+/,'');return{c:m[1],raw:m[2],v:d.length>16?99999:d?parseInt(d,2):0}}
+function draw(){
+ const v=en?parseInt(en.slice(-16),2):cell();let o=txt(22,14,'Bank','start')+txt(155,14,'Offset','start')+txt(22,84,'Cell','start')+txt(155,84,en?'What you are entering':'Contents','start');
+ for(let i=0;i<4;i++){o+=lamp(34+i*28,32,bk>>(3-i)&1,7)+lamp(34+i*28,106,sp=='C'&&f==i,7)+txt(34+i*28,132,['op','1','2','3'][i])}
+ for(let i=0;i<16;i++)o+=lamp(X(i),32,at>>(15-i)&1,7)+lamp(X(i),106,v>>(15-i)&1,11);
+ [['Code',sp=='C'],['Data',sp=='D'],['Entry',!!en],['Run',!!run],['Stopped',stopped],['What?',what]].forEach(([t,on],i)=>{o+=lamp(60+i*104,172,on,8)+txt(60+i*104,200,t)});
+ $('disp').innerHTML=o;$('count').textContent=n.toLocaleString('en');
+ let s=msg;
+ if(en){const p=split(en);s=!p?en+' … keep going':p.v>65535?'That number no longer fits. Enter will get you a What?, and nothing else.':({'0':'Write ','10':'Go to offset ','1100':'Code, bank ','1101':'Data, bank ','1110':'Run from here','1111':'Continue'})[p.c]+(p.c.length==4&&p.c>'1101'?(p.raw?' … but with something extra, so this will be a What?':''):p.v+(p.v>9?' ('+H(p.v)+')':''))}
+ else if(!s)s=(sp=='C'?'Code ':'Data ')+bk+':'+H(at)+(sp=='C'?', '+F[f]+',':'')+' holds '+cell()+'.';
+ $('say').textContent=$('sub').checked?s:'';
+}
+function no(m){what=true;msg=m;return false}
+function next(wrote){if(sp=='C'&&f<3){f++;return true}if(at+1>=SIZE)return wrote||no('What? That was the last place in this bank.');f=0;at++;return true}
+function enter(){const e=en;en='';if(!e)return next();const p=split(e);
+ if(!p)return no('What? That was not a whole command. Nothing happened.');
+ if(p.c>'1101'&&p.c.length==4){if(p.raw)return no('What? That command takes no number. Nothing happened.');
+  if(p.c=='1110'){if(sp!='C')return no('What? You are looking at data. Only code can run.');r=Array(32).fill(0);r[3]=r[4]=65535;r[1]=at;r[2]=bk;home=[bk,at];stopped=false;return go()}
+  if(!stopped)return no('What? Nothing is stopped, so there is nothing to continue.');load();stopped=false;return go()}
+ if(p.v>65535)return no('What? That does not fit in a cell. Nothing happened.');
+ if(p.c=='0'){if(sp=='C'&&!f&&p.v>255)return no('What? No opcode is that large. Nothing happened.');if(sp=='C')(code[K(bk,at)]=code[K(bk,at)]||[...NOP])[f]=p.v;else mem[K(bk,at)]=p.v;return next(true)}
+ if(p.c=='10'){if(p.v>=SIZE)return no('What? A bank ends at F9FF.');at=p.v;f=0;return true}
+ const s=p.c=='1100'?'C':'D';if(p.v>=BANKS[s])return no('What? There is no such bank in this machine.');sp=s;bk=p.v;f=0}
+function press(k){if(run||test)return;n++;what=false;msg='';if(halted){what=true;msg='The machine has halted. Only Reset will help.'}else if(k=='e')enter();else en=(en+k).slice(0,64);draw()}
+const save=()=>r.forEach((v,i)=>mem[K(3,256+i)]=v),load=()=>{for(let i=0;i<32;i++)r[i]=mem[K(3,256+i)]||0;r[0]=0};
+function one(){const i=code[K(r[2],r[1])]||NOP,[o,a,b,c]=i,g=x=>x?r[x]:0,w=(x,v)=>{if(x)r[x]=v&65535},s=x=>x>32767?x-65536:x;let pc=r[1],pb=r[2],j=pc+1,jb=pb;
+ if(o==1)w(a,g(b)+g(c));else if(o==2)w(a,g(b)-g(c));else if(o==10)w(a,g(b)+c);else if(o==14)w(a,b);else if(o==26)w(a,Math.imul(g(b),g(c)));
+ else if(o==17)w(a,mem[K(g(b),g(c))]||0);else if(o==18)mem[K(g(b),g(c))]=g(a);
+ else if(o==19){if(a){w(a,j);r[4]=pb}jb=b;j=c}
+ else if(o==20){const tb=g(b),tj=g(c);if(a){w(a,j);r[4]=pb}jb=tb;j=tj}
+ else if(o==21&&g(a)==g(b)||o==22&&g(a)!=g(b)||o==23&&s(g(a))<s(g(b))||o==24&&s(g(a))>=s(g(b)))j=(pc+c)&65535;
+ else if(o==0){halted=true;return'Halted at '+pb+':'+H(pc)+'. Only Reset will help.'}
+ else if(o==25){site=[pb,pc];r[1]=j;stopped=true;return'Stopped at a BRK at '+pb+':'+H(pc)+'. The registers are waiting in data 3:0100.'}
+ else if(![66,21,22,23,24].includes(o)){what=true;stopped=true;return'What? Opcode '+H(o)+' is beyond this sketch.'}
+ if(jb==65535&&j==65535){back=true;return'Returned. The program has finished.'}
+ if(j>=SIZE){j=0;jb++}r[1]=j;r[2]=jb;return''}
+let site=null,back=false,home=null;
+function show(b,o){sp='C';bk=b;at=o;f=0}
+function end(m){clearInterval(run);run=0;msg=m;if(stopped){save();show(...(site||[r[2],r[1]]))}else if(back&&home)show(...home);site=null;back=false;draw()}
+function go(){run=setInterval(()=>{const m=one();if(m)end(m);else{show(r[2],r[1]);draw()}},300);msg='Running.';return true}
+$('k0').onclick=()=>press('0');$('k1').onclick=()=>press('1');$('ke').onclick=()=>press('e');
+$('stop').onclick=()=>{if(run){stopped=true;end('Stopped by hand. The registers are waiting in data 3:0100.')}};
+$('step').onclick=()=>{if(run||test)return;what=false;msg='';en='';if(!stopped){no('What? Step needs a stopped program.');return draw()}load();stopped=false;const m=one();if(halted||back)return end(m);stopped=true;save();site=null;show(r[2],r[1]);msg=m||'One instruction done. This one is next.';draw()};
+function reset(cold){clearInterval(run);clearInterval(auto);run=auto=0;en='';stopped=halted=what=false;show(1,0);if(cold)n=0;test=true;msg='Every lamp is lit, to prove that it can.';draw();setTimeout(()=>{test=false;msg='Ready. Code 1:0000, opcode. Your program, if any, is still there.';draw()},700)}
+$('reset').onclick=()=>reset();$('sub').onchange=draw;
+const b=v=>v?v.toString(2):'',L=[[14,7,21,0],[1,5,7,7],[25,0,0,0]];
+const SCRIPT='10'+b(512)+'e'+L.flat().map(v=>v?'0'+b(v)+'e':'e').join('')+'10'+b(512)+'e1110e';
+$('auto').onclick=()=>{reset(true);const q=[...SCRIPT],q2=[...('1101'+b(3)+'e10'+b(261)+'e')];
+ auto=setInterval(()=>{if(test||run)return;if(q.length)press(q.shift());else if(stopped&&q2.length)press(q2.shift());else{clearInterval(auto);auto=0;msg='Data 3:0105 is where RV0 was saved. It holds 42.';draw()}},90)};
+document.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key=='0'||e.key=='1')press(e.key);else if(e.key=='Enter'&&!/BUTTON|INPUT/.test(e.target.tagName)){e.preventDefault();press('e')}});
+reset(true);
+</script>
+</body>
+</html>
