@@ -90,16 +90,5 @@ row_free:
     ADDI S3, S3, 40
     JAL R0, 0, clear_row
 
-demo_start:
-    LI T0, 21
-    ADD T1, T0, T0
-    LI T2, 2
-    STORE T1, T2, R0
-    ORI T1, T1, 0x0B00
-    LI T2, 0x0080
-    STORE T1, R0, T2
-    RET
-demo_end:
-
 .data
 output_label:   .asciiz "Program output:"

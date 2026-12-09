@@ -489,6 +489,16 @@ impl VM {
     /// Write one instruction from X0..X3 and drop any translated block that
     /// covers it. Harvard data stores do not come through here.
     pub(crate) fn guest_storc(&mut self, bank: u16, addr: u16) -> Result<(), String> {
+        let x0 = self.registers[Register::X0 as usize];
+        let x1 = self.registers[Register::X1 as usize];
+        let x2 = self.registers[Register::X2 as usize];
+        let x3 = self.registers[Register::X3 as usize];
+        let opcode = (x0 & 0xFF) as u8;
+        self.write_instruction(bank, addr, Instr { opcode, word0: opcode, word1: x1, word2: x2, word3: x3 })
+    }
+
+    /// Deposit into physical code memory and invalidate the same JIT entries as STORC.
+    pub fn write_instruction(&mut self, bank: u16, addr: u16, instruction: Instr) -> Result<(), String> {
         let idx = (bank as usize * self.bank_size as usize) + addr as usize;
         let capacity = self.code_memory_capacity();
         if idx >= capacity {
@@ -511,18 +521,7 @@ impl VM {
                 .map_err(|_| "STORC: cannot allocate instruction memory")?;
             self.instructions.resize(new_len, nop);
         }
-        let x0 = self.registers[Register::X0 as usize];
-        let x1 = self.registers[Register::X1 as usize];
-        let x2 = self.registers[Register::X2 as usize];
-        let x3 = self.registers[Register::X3 as usize];
-        let opcode = (x0 & 0xFF) as u8;
-        self.instructions[idx] = Instr {
-            opcode,
-            word0: opcode,
-            word1: x1,
-            word2: x2,
-            word3: x3,
-        };
+        self.instructions[idx] = instruction;
         self.jit_invalidate_index(idx);
         Ok(())
     }

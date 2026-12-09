@@ -64,7 +64,7 @@ impl VM {
             || size < 4
             || self.memory[offset..offset + 4] != [82, 49, 54, 1]
         {
-            return Err("Riplix16 front panel needs an ABI 1 monitor, two instruction banks and four data banks".into());
+            return Err("Ripple I front panel needs an ABI 1 monitor, two instruction banks and four data banks".into());
         }
         self.panel = Some(Box::new(Panel {
             code: self.instructions.clone(),
@@ -76,6 +76,10 @@ impl VM {
             faulted: false,
         }));
         Ok(())
+    }
+
+    pub fn visiting_program(&self) -> bool {
+        self.panel.as_ref().is_some_and(|panel| panel.visiting)
     }
 
     pub fn request_panel_stop(&mut self) {
@@ -146,7 +150,7 @@ impl VM {
     pub(crate) fn hold_panel_fault(&mut self, error: &str) -> bool {
         if let Some(p) = self.panel.as_mut() {
             if self.host_input_enabled && !p.quit && std::io::stdin().is_terminal() {
-                eprintln!("\r\nRiplix16 stopped ({error}). F6 resets the machine; Ctrl+C exits.");
+                eprintln!("\r\nRipple I stopped ({error}). F6 resets the machine; Ctrl+C exits.");
                 p.faulted = true;
                 return true;
             }

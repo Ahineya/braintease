@@ -1,5 +1,6 @@
 [package]
 name = "rvm"
+default-run = "rvm"
 version = "0.1.0"
 edition = "2021"
 

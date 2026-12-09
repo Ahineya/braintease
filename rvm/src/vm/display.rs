@@ -7,6 +7,8 @@ use crate::display_text40::Text40Snapshot;
 use std::io;
 
 impl VM {
+    pub fn display_mode(&self) -> u16 { self.display_mode }
+
     /// Calculate the data section offset based on display mode and resolution
     pub(super) fn get_data_section_offset(&self) -> usize {
         match self.display_mode {

@@ -1,4 +1,4 @@
-# Riplix16 resident monitor
+# Ripple I resident monitor
 
 Run `./rvm/examples/riplix16/run.command` in a terminal. The guest writes
 ordinary characters to data bank 0, cell 0. On a Mac with Ghostty, add
@@ -56,41 +56,52 @@ From the repository root, for example:
 
 ## First experiment
 
-Press Return after each command. All operands are hexadecimal. The monitor
-starts at `[I 1:0000]`, the first instruction of the addition. The prompt
-always shows where the next write will go. `I` selects instruction memory
-and `D` selects data memory.
+Cold boot selects code bank 1, offset 0000. Its opcode is an empty NOP
+(`0042` hex, decimal 66). The only preinstalled instruction in the visitor
+bank is the return sentinel at `I 1:F9FF`.
 
-| Type | What to look for |
-| --- | --- |
-| `G` | Runs from the address in the prompt. The addition prints an asterisk, beside **Program output** in TEXT40. |
-| `D 2:0` | `002A`, the sum in RAM, followed by its printable character. |
-| `I 1:0` | Four instruction fields and the decoded `LI T0 0015`. |
-| `W E F 21` | Writes `LI T0 0021` (decimal 33), shows the following `ADD`, and prompts at `[I 1:0001]`. |
-| `G 0` | Runs from offset zero in the current bank. The patched addition prints `B`. |
-| `D 2:0` | The result is now `0042`, decimal 66. |
+At the terminal, enter these lines to load 21 into A0, add it to itself
+in RV0, and break. The last command reads the saved RV0 in decimal 42
+(`002A` hex).
 
-Try two consecutive data writes in spare RAM. At `D 2:10`, enter `W 2A`
-then `W 42`. The prompts advance to `[D 2:0011]` and `[D 2:0012]`.
-Enter `D 2:10` to see the asterisk, then press Return to see the `B`.
-
-The default program is six instructions. Ripple data cells hold 16 bits.
-The serial device takes the low eight bits, so decimal 42 prints as `*`.
-Enter `I 1:4` to see the output instruction, or `I 1:0` and press Return
-to walk through the whole program.
-
-```asm
-LI    T0, 21
-ADD   T1, T0, T0
-LI    T2, 2
-STORE T1, T2, R0
-STORE T1, R0, R0
-RET
+```text
+I 1:0200
+W E 7 15
+W 1 5 7 7
+W 19
+G 0200
+D 3:0105
 ```
 
-In TEXT40 the example instead combines the sum with a green attribute and
-writes the result to video cell `0:0080`. The monitor flushes the screen
-when the program returns.
+## Headless front panel
+
+Build with `cargo build --locked --release -p rvm --bin ripple-i`. The
+same executable drives the Envy screen and the book's loop-free JSON checks.
+Each invocation cold-boots. The panel starts selected. Specify `--disk FILE`
+for a persistent writable disk (otherwise each run gets a scratch disk) and `--text40` to use the TEXT40 terminal
+firmware. The default terminal firmware is serial.
+
+```sh
+target/release/ripple-i --press '10 1000000000 Enter'
+target/release/ripple-i --press '0 101'
+python3 rvm/examples/riplix16/check_panel.py target/release/ripple-i
+```
+
+`--press` takes whitespace-separated groups of bits, `Enter` (or `⏎`),
+`STOP`, `STEP`, `RESET`, `PANEL`, and `TERMINAL`. The output is one JSON
+object with bank, offset, cell (null for data), contents, code, data,
+entry, run, stopped and what. In TERMINAL all lamps are dark. Power-on and
+warm RESET have a 700 ms lamp test on the touchscreen. Headless reads return
+the settled state. Use `--stop-after N` to interrupt the first call after
+exactly N visitor instructions. See the [panel specification with the complete
+21 + 21 coding sheet](../../../docs/sketches/ripple-i-panel.md).
+
+For a persistent session, `ripple-i --serve` accepts one JSON object per
+line and returns one object per line. `{"press":"01 Enter"}` operates the
+panel. `{"advance":1000}` gives the guest up to 1,000 instructions.
+`{"tty":"I 1:0200\r"}` types at the terminal. `{}` reads the lamps without
+granting visitor time. The reply carries `lamps`, terminal routing, serial
+output and any updated CRT picture. The Envy uses this same interface.
 
 ## Monitor keys
 
@@ -153,38 +164,31 @@ continuation PC of 0201. Type `C` to execute the return.
 **F6** restores the resident monitor even if its instructions were overwritten.
 It discards the stopped context, resets the CPU and devices, and returns to
 `[I 1:0000]`. Visitor instruction and data banks keep their contents, including
-edits to the addition demo. The typed command `RESET` does the same thing at
+hand-entered programs. The typed command `RESET` does the same thing at
 a working prompt. On a Mac keyboard with media keys, use **Fn+F5** or **Fn+F6**.
 
 ## Single-step the addition
 
-To catch the addition at its first instruction every time, put a breakpoint
-and a jump in spare instruction memory. The addition at 1:0000 stays intact.
+Enter the following routine at the terminal. The first BRK stops before the
+load. The second STEP executes the ADD.
 
 ```text
 I 1:0200
 W 19
-W 13 0 1 0
+W E 7 15
+W 1 5 7 7
+W 14 0 4 3
 G 0200
+STEP
+REGS
+STEP
+REGS
+C
 ```
 
-The monitor stops at the planted `BRK`. Type `S` once to execute the jump.
-You should see `[I 1:0000]` and `LI T0 0015`. Each row below starts where
-the previous row left off.
-
-| Type | What you should see |
-| --- | --- |
-| `S` | The prompt moves to `[I 1:0001]` and shows the upcoming `ADD T1 T0 T0`. |
-| `REGS` | `T0=0015*`. The load put decimal 21 in T0. |
-| `STEP` then `REGS` | The prompt moves to `[I 1:0002]`. `T1=002A*` is decimal 42. |
-| `C` | The rest of the program runs and prints the asterisk. |
-
-`S` works after a physical STOP as well. Browsing with `I` or `D` changes
-the selection. `S` and `C` both resume from the saved registers. A jump or
-return selects its destination, so stepping a jump to itself shows the same
-address again. With an IRQ pending, normal hardware dispatch applies and the
-first handler instruction can be the one executed. Stepping across `BRK`
-selects its successor. `HALT` halts the machine as usual and F6 warm-resets it.
+The first register dump shows A0=0015. The second shows RV0=002A. Continuing
+executes RET and returns to the call address. F5 (or Ctrl+]) stops an endless
+program. F7 single-steps a stopped program in the exhibit, and F6 warm-resets.
 
 ## Machine map
 
@@ -202,7 +206,7 @@ kernel link rules in `ports/fuzix/Makefile` and the RVM launch defaults in
 or 256 banks. The resident monitor needs four.
 
 Instruction bank 0 holds the resident
-monitor. Instruction bank 1 holds the editable sample and space for new code.
+monitor. Instruction bank 1 holds visitor code.
 Data bank 0 contains MMIO, TEXT40 video RAM at 0020–0407, and the monitor’s
 strings and working buffers starting at 0408. Data banks 1 and 2 are available for experiments.
 The monitor uses D 3:0000–0003 to save its selection and screen position across
@@ -220,8 +224,8 @@ serial and TEXT40 monitors honor them.
 
 | Address (hex, inclusive) | Use |
 | --- | --- |
-| `I 1:0200` | Conventional origin for a book listing. `I 1:1000` is also available for a relocated copy. Cold boot seeds the addition at `I 1:0000` and a return at `I 1:F9FF`. |
-| `I 0:F9FE–F9FF` | The last two slots belong to the visitor. Code can fall through into `I 1:0000`. Installing the rest of a boundary lesson there replaces the seeded addition. Relaunch to seed it again. |
+| `I 1:0200` | Conventional origin for a book listing. `I 1:1000` is also available for a relocated copy. Cold boot leaves the bank empty except for a return at `I 1:F9FF`. |
+| `I 0:F9FE–F9FF` | The last two slots belong to the visitor. Code can fall through into `I 1:0000`. |
 | `D 1` and `D 2` | Visitor data, including stacks, device descriptors and a full-bank framebuffer. |
 | `D 3:0200–03FF` | One aligned, 512-word physical page for visitor data and MMU lessons. The monitor preserves it through calls, interrupts using its own handler, STOP, BRK, STEP, continue and warm RESET. |
 

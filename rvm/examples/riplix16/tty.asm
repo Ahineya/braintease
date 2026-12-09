@@ -66,14 +66,5 @@ serial_write:
 serial_done:
     RET
 
-demo_start:
-    LI T0, 21
-    ADD T1, T0, T0
-    LI T2, 2
-    STORE T1, T2, R0
-    STORE T1, R0, R0
-    RET
-demo_end:
-
 .data
 reply_buffer: .space 40

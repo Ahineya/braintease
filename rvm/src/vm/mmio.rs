@@ -167,6 +167,9 @@ impl VM {
                 // Output low byte to stdout
                 let byte = (value & 0xFF) as u8;
 
+                self.output_buffer.push_back(byte);
+                self.output_ready = false;
+                if !self.mirror_stdout { return true; }
                 use std::io::{self, Write};
 
                 // Host raw mode disables ONLCR, so LF alone stair-steps.
@@ -186,8 +189,6 @@ impl VM {
                     self.stdout_dirty = true;
                 }
 
-                self.output_buffer.push_back(byte);
-                self.output_ready = false;
                 true
             }
             HDR_TTY_STATUS => true,    // Read-only, ignore write

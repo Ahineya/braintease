@@ -13,17 +13,9 @@ cold_start:
     LI S2, 0
     LI S3, 192
 
-    ; Copy real instructions into the work bank. A RET at its last address
-    ; lets a visitor run through unused NOPs and still get the prompt back.
-    LI T0, demo_start
-    LI T1, demo_end
-    LI T2, 0
-seed_demo:
+    ; Fill the work bank with NOPs by placing its single return sentinel.
+    LI T0, return_sentinel
     LOADC R0, R0, T0
-    STORC R0, S1, T2
-    ADDI T0, T0, 1
-    ADDI T2, T2, 1
-    BNE T0, T1, seed_demo
     LI T2, 0xF9FF
     STORC R0, S1, T2
 
@@ -40,10 +32,6 @@ start_console:
     JAL R0, 0, display_init
 display_init_done:
     BNE T7, R0, warm_message
-    LI A0, %data_offset(welcome)
-    CALL history_text
-    LI A0, %data_offset(try_run)
-    CALL history_text
     JAL R0, 0, show_cell
 
 warm_message:
@@ -79,6 +67,10 @@ default_irq:
     LOAD T0, SB, SP
     IRET
 
+terminal_selected:
+    CALL display_return
+    LI A0, %data_offset(title)
+    CALL history_text
 prompt:
     LI T6, %data_offset(command_buffer)
     STORE R0, R0, T6
@@ -190,17 +182,14 @@ help:
     CALL history_text
     LI A0, %data_offset(help_panel)
     CALL history_text
-    LI A0, %data_offset(help_patch)
-    CALL history_text
-    LI A0, %data_offset(help_value)
-    JAL R0, 0, message
+    JAL R0, 0, prompt
 next_command:
     CALL end_line
 advance:
     LI T0, 0xF9FF
     BEQ S2, T0, bad_address
     ADDI S2, S2, 1
-    JAL R0, 0, show_cell
+    JAL R0, 0, preview_next
 select_bank:
     CALL hex_number
     MOVE T4, RV0
@@ -247,6 +236,7 @@ select_valid:
     MOVE S1, T4
     MOVE S2, T5
     BEQ A3, R0, show_cell
+call_selected:
     ; Preserve the monitor's selection even if guest code uses S0..S3.
     LI T0, 3
     LI T1, 0
@@ -260,10 +250,13 @@ select_valid:
     LI T0, 11
     LI T1, 1
     STORE T1, R0, T0
+enter_visitor:
     JALR RA, S1, S2
+visitor_return:
     LI T0, 11
     LI T1, 2
     STORE T1, R0, T0
+return_disarmed:
     LI T0, 3
     LI T1, 0
     LOAD S0, T0, T1
@@ -321,6 +314,7 @@ continue_command:
 resume_command:
     CALL end_line
     CALL require_snapshot
+resume_selected:
     LI T0, 3
     BEQ A3, T0, resume_visitor
     LI T1, 0x100
@@ -483,6 +477,7 @@ deposited:
     LI T0, 0xF9FF
     BEQ S2, T0, end_of_bank
     INC S2
+preview_next:
     ; Preview ordinary memory. Only an explicit examine should read a
     ; device register such as D 0:0002, which consumes a keyboard byte.
     LI T0, 68
@@ -724,13 +719,13 @@ history_text:
     CALL puts
     CALL finish_line
     JALR R0, R0, T3
+return_sentinel:
+    RET
 .data
 panel_abi:      .byte 82, 49, 54, 1
-title:          .asciiz "RIPLIX16  /  RESIDENT MONITOR"
+title:          .asciiz "RIPPLE I  /  RESIDENT MONITOR"
 command_buffer: .space 38
 footer:         .asciiz "? Help   Ctrl+] Stop   F6 Reset   Q Quit"
-welcome:        .asciiz "21 + 21 is loaded at I 1:0000."
-try_run:        .asciiz "G runs it. D 2:0 shows the sum."
 bad_input:      .asciiz "Syntax? Type ? for commands."
 range_error:    .asciiz "I banks 0-1, D 0-3. Offset 0000-F9FF."
 last_cell:      .asciiz "Written. Last cell in this bank."
@@ -741,8 +736,6 @@ help_bank:      .asciiz "B bank          Set bank, keep offset"
 help_w:         .asciiz "W word / W op [fields]   Write + next"
 help_g:         .asciiz "G [addr]        Call code (RET returns)"
 help_addr:      .asciiz "addr = offset or bank:offset, in hex."
-help_patch:     .asciiz "Try I 1:0 then W E F 21"
-help_value:     .asciiz "G 0 runs the patch and prints B."
 stop_text:      .asciiz "STOP. S steps, REGS inspects, C resumes."
 break_text:     .asciiz "BRK. S or C resumes after this opcode."
 reset_text:     .asciiz "Warm RESET. Workbench memory retained."

@@ -45,7 +45,7 @@ if [ -n "$program" ]; then
     header=$(od -An -tx1 -N7 < "$program" | tr -d ' \n')
     case "$header" in
         524c494e4b00fa|524c494e4b0000) ;;
-        *) echo "Riplix16 needs an RLINK image with 64,000-address banks." >&2; exit 1 ;;
+        *) echo "Ripple I needs an RLINK image with 64,000-address banks." >&2; exit 1 ;;
     esac
     if [ -n "$disk" ] && [ "$program" -ef "$disk" ]; then
         echo "Choose a disk file separate from the program image." >&2
@@ -69,7 +69,7 @@ if [ "$window" = yes ]; then
     [ "$network" = off ] || set -- "$@" --network
     [ -z "$disk" ] || set -- "$@" --disk "$disk"
     [ -z "$program" ] || set -- "$@" --program "$program"
-    exec open -na /Applications/Ghostty.app --args --title="Riplix16 / $mode" \
+    exec open -na /Applications/Ghostty.app --args --title="Ripple I / $mode" \
         --window-save-state=never --background=111713 --background-opacity=1 --font-size=16 "$@"
 fi
 root=${RIPPLE_ROOT:-$(CDPATH='' cd -- "$here/../../.." && pwd)}

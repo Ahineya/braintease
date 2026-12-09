@@ -58,7 +58,21 @@ fn inspect_patch_and_run_the_workbench() {
     // Check the actual edit row independently of old addresses in history.
     let prompt = |screen: &str| screen.lines().nth(22).unwrap().trim_end().to_owned();
     let first = type_line("");
-    assert!(first.contains("LI T0 0015"));
+    assert!(first.contains("NOP"));
+    for line in [
+        "W E F 15",
+        "W 1 10 F F",
+        "W E 11 2",
+        "W 12 10 11 0",
+        "W E 11 B00",
+        "W 1 10 10 11",
+        "W E 11 80",
+        "W 12 10 0 11",
+        "W 14 0 4 3",
+        "I 1:0",
+    ] {
+        type_line(&format!("{line}\r"));
+    }
     assert_eq!(prompt(&first), "[I 1:0000]");
     assert!(type_line("g\r").contains("Program output: *"));
     assert_eq!(prompt(&type_line("d 0:0\r")), "[D 0:0000]");
@@ -97,7 +111,7 @@ fn inspect_patch_and_run_the_workbench() {
     let help = type_line("?\r");
     assert!(help.contains("Call code (RET returns)"));
     assert!(help.contains("B bank"));
-    assert!(help.contains("RIPLIX16  /  RESIDENT MONITOR"));
+    assert!(help.contains("RIPPLE I  /  RESIDENT MONITOR"));
 
     vm.push_input_string("q\r");
     for _ in 0..20_000 {
@@ -126,12 +140,13 @@ fn run_serial(commands: &str) -> (VM, String) {
 #[test]
 fn serial_monitor_uses_cell_zero_without_touching_video_ram() {
     let (vm, console) = run_serial(concat!(
+        "i 1:0\rw e f 15\rw 1 10 f f\rw e 11 2\rw 12 10 11 0\rw 12 10 0 0\rw 14 0 4 3\ri 1:0\r",
         "g 1:0\rd 2:0\ri 1:4\ri 1:0\rw e f 21\rg 1:0\rd 2:9\x080\r",
         "i 1:10\rw 000e 000f 0015 0000\rw 1 10 f f\rw 42\rw 0\r",
         "i 1:10\r\r\r\r",
         "d 1:f9ff\rw 2a\rd\rd 0:1\rw 0\rd 2:0\r?\rq\r"
     ));
-    assert!(console.starts_with("RIPLIX16  /  RESIDENT MONITOR\n"));
+    assert!(console.starts_with("RIPPLE I  /  RESIDENT MONITOR\n"));
     assert!(console.contains("[I 1:0000] G 1:0\n*\nReturned to monitor."));
     assert!(console.contains("D 2:0000  002A *\n"));
     assert!(console.contains("STORE T1 R0 R0\n"));
@@ -156,7 +171,8 @@ fn serial_monitor_uses_cell_zero_without_touching_video_ram() {
 #[test]
 fn addresses_follow_the_prompt_across_memory_spaces() {
     let (_, console) = run_serial(concat!(
-        // Install a routine that prints K so the GO target is observable.
+        // Give the two explicit entry points distinct output.
+        "i 1:0\rw e f 2a\rw 12 f 0 0\rw 14 0 4 3\r",
         "d 0:0\rb 1\ri 0200\rw e f 4b\rw 12 f 0 0\rw 14 0 4 3\r",
         "d 0200\rg\rg 0\rd 0:600\ri\rd 1:002\rb 0\rb 3\r",
         "g\ri 10\rb 4\rb 1:0\rb\rg 1:0200\rb 2\rq\r"
@@ -264,8 +280,8 @@ fn high_addresses_are_distinct_and_break_can_cross_the_bank_boundary() {
     assert!(console.contains("D 3:F9FF  CAFE"));
     assert!(console.contains("I 0:F9FF  0019"));
     assert!(console.contains("PCB=0001") && console.contains("PC=0000"));
-    assert!(console.contains("I 1:0001  0001") && console.contains("T0=0015*"));
-    assert!(console.contains("*\nReturned to monitor."));
+    assert!(console.contains("I 1:0001  0042") && console.contains("PC=0001*"));
+    assert!(console.contains("Returned to monitor."));
 }
 
 #[test]
@@ -275,13 +291,16 @@ fn both_monitors_leave_the_books_boundary_slots_and_map_page_to_the_visitor() {
         include_str!("../examples/riplix16/text40.asm"),
     ] {
         let (mut vm, waiting) = boot(console);
-        assert!(vm.instructions.len() <= BANK - 2, "monitor overlaps I0:F9FE");
+        assert!(
+            vm.instructions.len() <= BANK - 2,
+            "monitor overlaps I0:F9FE"
+        );
         let page = 3 * BANK + 0x0200..3 * BANK + 0x0400;
         let pattern: Vec<u16> = (0..512).map(|n| 0xA500 ^ n).collect();
         vm.memory[page.clone()].copy_from_slice(&pattern);
         until(&mut vm, 0, waiting as u16);
 
-        // Cross the boundary into the demo, then stop a visitor loop after
+        // Cross the boundary into the work bank, then stop a visitor loop after
         // it raises the monitor's default software interrupt.
         vm.push_input_string(concat!(
             "I 0:F9FE\rW 42\rW 19\rG F9FE\rREGS\rS\rC\r",
@@ -307,7 +326,9 @@ fn both_monitors_leave_the_books_boundary_slots_and_map_page_to_the_visitor() {
 fn warm_reset_repairs_resident_code_and_data_and_keeps_workbench() {
     use rvm::constants::DATA_SECTION_OFFSET;
     let (mut vm, waiting) = boot(include_str!("../examples/riplix16/tty.asm"));
-    vm.push_input_string("W E F 21\rD 1:F9FF\rW CAFE\rI 1:0200\rW 13 0 1 0200\rG 0200\r");
+    vm.push_input_string(
+        "W E F 42\rW 12 F 0 0\rW 14 0 4 3\rD 1:F9FF\rW CAFE\rI 1:0200\rW 13 0 1 0200\rG 0200\r",
+    );
     until(&mut vm, 1, 0x200);
     vm.instructions[2] = vm.instructions[BANK + 0x200];
     vm.memory[DATA_SECTION_OFFSET] = 0xdead;

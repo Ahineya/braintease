@@ -83,6 +83,8 @@ pub struct VM {
 
     // Output buffer for I/O
     pub output_buffer: VecDeque<u8>,
+    /// Embedded consoles drain output_buffer themselves.
+    pub mirror_stdout: bool,
     output_ready: bool,
     stdout_dirty: bool,
 
@@ -197,6 +199,7 @@ impl VM {
             jit_fault: None,
             skip_pc_increment: false,
             output_buffer: VecDeque::new(),
+            mirror_stdout: true,
             output_ready: true,
             stdout_dirty: false,
             input_buffer: VecDeque::new(),
@@ -236,6 +239,8 @@ impl VM {
         self.code_memory_limit = instructions;
         Ok(())
     }
+
+    pub fn disk_connected(&self) -> bool { self.storage.is_some() }
 
     pub fn code_memory_capacity(&self) -> usize {
         self.code_memory_limit.min(usize::from(self.bank_size) * 65536)
