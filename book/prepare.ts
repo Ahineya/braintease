@@ -29,8 +29,8 @@ type Run = {
   steps: { bank: number; at: number; cells: number[] | null; user: boolean; registers: number[] }[];
   memory: number[][]; code: number[][][];
 };
-type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; memory: number[][]; show: number[][]; keep: number };
-type Session = { where: string; caption: string; lines: [string, string][]; boot: boolean; from: number; expect: string[]; pieces?: string[] };
+type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; returns: boolean; memory: number[][]; show: number[][]; keep: number };
+type Session = { where: string; caption: string; lines: { text: string; button: string; type?: string }[]; boot: boolean; expect: string[]; pieces?: string[] };
 type Block = { html: string } | { listing: Listing } | { programs: true } | { session: Session };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -106,11 +106,16 @@ for (let i = 0; i < lines.length; i++) {
     const source = lines.slice(start, i);
     if (lang === "text") { blocks.push({ html: `<figure><pre class="text">${esc(source.join("\n"))}</pre>${caption && `<figcaption>${inline(caption)}</figcaption>`}</figure>` }); continue; }
     if (lang === "session") {
-      // A conversation with a fresh monitor, one line typed per line. ^STOP and ^RESET press the buttons.
-      const session: Session = { where: `${section} / ${caption}`, caption, boot: false, from: 1, expect: [], lines: source.map(l => { const m = /^(.*?)\s*(?:\^(STOP|RESET))?$/.exec(l)!; return [m[1]!, m[2] ?? ""]; }) };
+      // A conversation with a fresh monitor, one line typed per line. ^STOP and ^RESET press the buttons, ^POWER switches
+      // the machine off and on, and ^TYPE enters the whole coding sheet of a listing without showing it.
+      const session: Session = { where: `${section} / ${caption}`, caption, boot: false, expect: [], lines: source.map(l => {
+        const type = /^\^TYPE (.+)$/.exec(l)?.[1];
+        const m = /^(.*?)\s*(?:\^(STOP|RESET|POWER))?$/.exec(l)!;
+        return type ? { text: "", button: "", type } : { text: m[1]!, button: m[2] ?? "" };
+      }) };
       for (; lines[i + 1]?.startsWith("@"); i++) {
         const [kind, ...rest] = lines[i + 1]!.slice(1).split(" ");
-        if (kind === "boot") session.boot = true; else if (kind === "from") session.from = Number(rest[0]); else if (kind === "expect") session.expect.push(rest.join(" ")); else throw Error(`${session.where}: unknown directive @${kind}`);
+        if (kind === "boot") session.boot = true; else if (kind === "expect") session.expect.push(rest.join(" ")); else throw Error(`${session.where}: unknown directive @${kind}`);
       }
       blocks.push({ session });
       sessions.push(session);
@@ -234,6 +239,21 @@ function resolve(l: Listing): string[] {
     throw Error(`${l.where}: ${x.text} cannot reach ${place(to)}`);
   });
 }
+/** Everything a reader types to enter a listing, taken from its coding sheet. */
+function keystrokes(s: Session, caption: string): string[] {
+  const l = listings.find(l => l.caption === caption);
+  if (!l) throw Error(`${s.where}: no listing called ${caption}`);
+  const keys: string[] = [];
+  const enter = (space: string, at: Address, rows: number[][]) => { keys.push(`${space} ${place(at)}`); for (const row of rows) keys.push("W " + row.map(n => n.toString(16).toUpperCase()).join(" ")); };
+  for (const [bank, at, values] of data(l)) enter("D", { bank, at }, values.map(v => [v]));
+  let next = "";
+  for (const x of coded(l)) {
+    if (place(x.address!) !== next) keys.push(`I ${place(x.address!)}`);
+    keys.push("W " + x.cells!.map(n => n.toString(16).toUpperCase()).join(" "));
+    next = place({ bank: x.address!.bank, at: x.address!.at + 1 });
+  }
+  return keys;
+}
 /** Type the listing at the monitor's keyboard, press G, and read what a visitor would see. */
 let monitored = 0;
 async function throughMonitor(l: Listing, job: Job, base: string) {
@@ -244,7 +264,7 @@ async function throughMonitor(l: Listing, job: Job, base: string) {
   const page = run.screen && "cells" in run.screen ? run.screen : undefined;
   // A program that never ends is stopped where its printed trace ends, and must be in the same state.
   const stop = run.halted ? undefined : job.keep;
-  const command = ["python3", monitor, base + ".json", "--then", "REGS", ...cells.flatMap(([at]) => ["--then", "D " + at])];
+  const command = ["python3", monitor, base + ".json", ...(job.returns ? [] : ["--then", "REGS"]), ...cells.flatMap(([at]) => ["--then", "D " + at])];
   if (l.shows.some(s => s.kind === "returns")) command.push("--then", "C");
   if (picture) command.push("--last-frame", base + ".rgb565");
   if (page) command.push("--text40", base + ".page.json");
@@ -256,7 +276,7 @@ async function throughMonitor(l: Listing, job: Job, base: string) {
   const text = out.replaceAll("\r\n", "\n");
   const go = text.slice(text.lastIndexOf(`] G ${place(ORIGIN)}\n`) < 0 ? text.search(/\] G \w+:\w{4}\n/) : text.lastIndexOf(`] G ${place(ORIGIN)}\n`));
   const guest = go.slice(go.indexOf("\n") + 1);
-  const printed = guest.slice(0, guest.indexOf(stop ? "\nSTOP." : "\nBRK."));
+  const printed = guest.slice(0, guest.indexOf(stop ? "\nSTOP." : job.returns ? "\nReturned to monitor." : "\nBRK."));
   if (printed !== run.output) fail(`it printed ${JSON.stringify(printed)}`);
   const registers = new Map([...guest.matchAll(/\b([A-Z]+\d?)=([0-9A-F]{4})/g)].map(m => [m[1]!, parseInt(m[2]!, 16)]));
   for (const name of l.shows.filter(s => s.kind === "after").flatMap(s => s.arg.split(/\s+/)).map(s => s.split("=")[0]!))
@@ -293,7 +313,7 @@ try {
     const ranges = (kind: string) => l.shows.filter(s => s.kind === kind).flatMap(s => s.arg.split(" | ")[0]!.split(/\s+/)).map(s => range(s, l.where)).map(r => [r.bank, r.from, r.count]);
     const setting = (kind: string) => { const s = l.shows.find(s => s.kind === kind); return s && JSON.parse(s.arg); };
     const keep = Math.max(0, ...l.shows.filter(s => s.kind === "trace").map(s => /^all\b/.test(s.arg) ? 5000 : Number(/-(\d+)/.exec(s.arg)![1])));
-    programs.push({ where: l.where, code: program.map(x => [x.address!.bank, x.address!.at, ...x.cells!]), memory: ranges("memory"), show: ranges("code"), data: data(l), input: setting("input") ?? (l.shows.some(s => s.kind === "press") ? " " : ""), keys: setting("keys") && JSON.stringify(setting("keys")), keep });
+    programs.push({ where: l.where, code: program.map(x => [x.address!.bank, x.address!.at, ...x.cells!]), memory: ranges("memory"), show: ranges("code"), data: data(l), returns: l.shows.some(s => s.kind === "ret"), input: setting("input") ?? (l.shows.some(s => s.kind === "press") ? " " : ""), keys: setting("keys") && JSON.stringify(setting("keys")), keep });
   }
   await Bun.write(join(work, "jobs.json"), JSON.stringify({ bankSize: BANK_SIZE, memory: MEMORY, limit: STEP_LIMIT, disk: join(work, "disk.img"), programs }));
   await tool("runner", [runner, join(work, "jobs.json"), join(work, "runs.json")]);
@@ -305,11 +325,13 @@ try {
     await tool("the monitor", [rasm, "assemble", image + ".asm", ...bank, "--memory-offset", "1032", "-o", image + ".pobj"]);
     await tool("the monitor", [rasm.replace(/rasm$/, "rlink"), image + ".pobj", ...bank, "--map", image + ".json", "-f", "binary", "-o", image + ".bin"]);
     const readKey = (await Bun.file(image + ".json").json()).code.read_key;
-    await Bun.write(join(work, "sessions.json"), JSON.stringify({ image: image + ".bin", readKey, disk: join(work, "disk.img"), sessions: sessions.map(s => s.lines) }));
+    await Bun.write(join(work, "sessions.json"), JSON.stringify({ image: image + ".bin", readKey, disk: join(work, "disk.img"), sessions: sessions.map(s => s.lines.flatMap(l => l.type ? keystrokes(s, l.type).map(k => [k, ""]) : [[l.text, l.button]])) }));
     await tool("a session", [runner, "--sessions", join(work, "sessions.json"), join(work, "transcripts.json")]);
     const transcripts: string[][] = await Bun.file(join(work, "transcripts.json")).json();
     sessions.forEach((s, n) => {
-      s.pieces = transcripts[n]!.map(t => t.replaceAll("\r", ""));
+      const said = transcripts[n]!.map(t => t.replaceAll("\r", ""));
+      const last = (t: string) => /\[\w \w+:\w{4}\] $/.exec(t)![0];
+      s.pieces = [said.shift()!, ...s.lines.map(l => l.type ? `\u0001typing in: ${l.type}\n${last(said.splice(0, keystrokes(s, l.type).length).at(-1)!)}` : said.shift()!)];
       const all = s.pieces.join("");
       for (const text of s.expect) if (!all.includes(text)) throw Error(`${s.where}: the monitor never said ${text}\n${all}`);
     });
@@ -407,7 +429,7 @@ function render(l: Listing): string {
     let memories = 0, codes = 0;
     for (const { kind, arg } of l.shows) {
       const [spec, caption] = arg.split(" | ");
-      if (["sheet", "stuck", "keys", "press", "returns"].includes(kind)) continue;
+      if (["sheet", "stuck", "keys", "press", "returns", "ret"].includes(kind)) continue;
       if (kind === "screen") {
         if (!run.screen) throw Error(`${l.where}: nothing was ever shown on the screen`);
         panel(arg || "The screen", draw(run.screen));
@@ -457,11 +479,12 @@ function render(l: Listing): string {
 
 /** What the terminal showed. The reader's own typing follows the prompt, and is set in bold. */
 function renderSession(s: Session): string {
-  // @from 5 leaves out the first four lines of typing, but not the prompt they led to.
-  const prompt = /\[\w \w+:\w{4}\] $/.exec(s.pieces![s.from - 1]!)![0];
-  const text = (s.boot ? s.pieces![0]! : prompt) + s.pieces!.slice(s.from).join("");
+  const prompt = /\[\w \w+:\w{4}\] $/.exec(s.pieces![0]!)![0];
+  const text = (s.boot ? s.pieces![0]! : prompt) + s.pieces!.slice(1).join("");
   const body = text.split("\n").map(line => {
     if (line.startsWith("\u0001")) return `<span class="button">${line.slice(1)}</span>`;
+    const typed = /^(\[.*\]) \u0001(.*)$/.exec(line);
+    if (typed) return `<span class="prompt">${typed[1]}</span> <span class="typing">${esc(typed[2]!)}</span>`;
     const m = /^(\[\w \w+:\w{4}\]) ?(.*)$/.exec(line);
     return m ? `<span class="prompt">${m[1]}</span> <b>${esc(m[2]!)}</b>` : esc(line);
   }).join("\n");

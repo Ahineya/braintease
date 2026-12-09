@@ -58,6 +58,12 @@ fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, lim
             *register = 0x5A00 + n as u16;
         }
     }
+    // A program that ends in RET goes back to its caller, which here is an address no program has.
+    let returns = job["returns"].as_bool().unwrap_or(false);
+    if returns {
+        (vm.registers[3], vm.registers[4]) = (0xFFFF, 0xFFFF);
+    }
+    let mut returned = false;
     vm.registers[1] = code[0][1];
     vm.registers[2] = code[0][0];
     vm.state = VMState::Running;
@@ -83,6 +89,10 @@ fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, lim
         }
         output.extend(vm.get_output());
         count += 1;
+        if returns && vm.registers[1] == 0xFFFF && vm.registers[2] == 0xFFFF {
+            returned = true;
+            break;
+        }
         // An interrupt is taken before the instruction, so this step belonged to the handler.
         // Cell 26 stays zero for SYSCALL and faults, which happen during the instruction.
         if busy == 0 && vm.memory[23] != 0 && vm.memory[26] != 0 {
@@ -119,7 +129,7 @@ fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, lim
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(json!({
-        "halted": matches!(vm.state, VMState::Halted),
+        "halted": returned || matches!(vm.state, VMState::Halted),
         "error": error,
         "output": String::from_utf8_lossy(&output),
         "steps": steps,
@@ -144,17 +154,30 @@ fn until_prompt(vm: &mut VM, read_key: u16) -> Result<()> {
 }
 
 /// One conversation with a freshly started monitor. Each entry is [line, button]; the button,
-/// STOP or RESET, is pressed a moment after the line has been typed.
+/// STOP, RESET or POWER, is pressed a moment after the line has been typed.
 fn converse(lines: &[(String, String)], image: &[u8], read_key: u16, disk: &str) -> Result<Vec<String>> {
-    let mut vm = VM::with_options(64_000, 256_000, Some(disk.into()));
-    vm.host_input_enabled = false;
-    vm.set_code_memory_limit(128_000)?;
-    vm.load_panel_image(image)?;
-    until_prompt(&mut vm, read_key)?;
+    let switch_on = || -> Result<VM> {
+        let mut vm = VM::with_options(64_000, 256_000, Some(disk.into()));
+        vm.host_input_enabled = false;
+        vm.set_code_memory_limit(128_000)?;
+        vm.load_panel_image(image)?;
+        until_prompt(&mut vm, read_key)?;
+        Ok(vm)
+    };
+    let mut vm = switch_on()?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
     let mut pieces = vec![text(vm.get_output())];
     for (line, button) in lines {
         let mut transcript = Vec::new();
+        if button == "POWER" {
+            // Memory is gone; the disk is written back when the old machine is dropped.
+            drop(vm);
+            vm = switch_on()?;
+            transcript.extend("\u{1}OFF, AND ON AGAIN\n".bytes());
+            transcript.extend(vm.get_output());
+            pieces.push(text(transcript));
+            continue;
+        }
         if !line.is_empty() || button.is_empty() {
             vm.push_input_string(&format!("{line}\r"));
         }

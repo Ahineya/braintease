@@ -102,6 +102,8 @@ None of this slows your machine down. It has kept the habits of a creature that 
 
 **Part V** is the deep end. It is there when you want it.
 
+**Part VI** is about working at the machine: finding mistakes, repairing programs, and keeping them overnight. You can read it any time after Part III, and the sooner the better.
+
 Programs are printed as a table. The left-hand columns are what you type, and the right-hand columns are what it means. `LI T0, 6` in this kind of lettering is something the machine would recognise, or something you would type.
 
 > A note like this one is an extra thought. You can skip it and nothing will break.
@@ -229,7 +231,6 @@ S
 REGS
 C
 ```
-@from 6
 @expect A0=0015*
 @expect RV0=002A*
 
@@ -3519,6 +3520,333 @@ It has been done before, several times, and it is usually begun by somebody who 
 3. Two guests share the original page in "The copy that waits", and both of them write to it. How many copies are really needed? What would the supervisor have to keep count of?
 4. Make a page that is not in use at all. When the guest touches it, fill a fresh page with zeros and let it try again. Now the guest can have a whole bank, and you need only find memory for the parts it uses.
 5. Put it all together: the switcher of Chapter 21, with two guests in user mode, each with a map of its own. Draw a picture of the notebook first.
+
+# Part VI | Working at the Machine
+
+You know what every instruction does. You know what the monitor can do. This part is about the time in between, which is most of it: the program is typed in, you have pressed Return after the `G`, and what came out is not what you wanted.
+
+Nobody is born knowing how to deal with this, and manuals tend not to mention it, as if it only happened to other people. It happens to everybody, every day. The three chapters here are about finding out what went wrong, putting it right without typing everything in again, and still having it tomorrow.
+
+# 24 | Finding the Mistake
+
+@epigraph It was working yesterday. -- every entry in the Institute's fault log
+
+## wrong | A Wrong Answer
+
+Here is a program that works out the average of four numbers. It adds them up and divides by four. We have also left a number lying about in the next cell, from some earlier piece of work:
+
+```asm | The average of four numbers
+DATA 1:0100 10, 20, 30, 40 ; the four numbers
+DATA 1:0104 100           ; left over from something else
+        LI   GP, 1        ; our data lives in bank 1
+        LI   T0, 0x0100   ; where the numbers start
+        LI   T1, 4        ; how many there are
+        LI   T2, 0        ; nothing added up yet
+next:   LOAD T3, GP, T0   ; fetch a number
+        ADD  T2, T2, T3   ; add it
+        INC  T0           ; the next number
+        DEC  T1           ; one fewer to go
+        NOP               ; (keeping a place free)
+        BGE  T1, R0, next ; until they have all gone
+        DIVI RV0, T2, 4   ; divide by four
+        BRK               ; stop
+```
+@after RV0=50
+
+The average of 10, 20, 30 and 40 is 25. The program says 50.
+
+Before reading on, look for the mistake. It's in plain sight, and you may well have found it. If you did, remember the feeling, because next time it will be your own program, and you won't see it at all. You will see what you meant to write.
+
+That is the first thing to know about finding mistakes. Reading the program again, harder, rarely helps. You need to find out what it *does*.
+
+## ask | Ask a Question
+
+The machine will answer any question, provided it is small enough. "Why is it wrong?" is too large. "How many numbers did it add up?" is just right.
+
+To find out, stop the program on every trip round the loop. There is a NOP in there, doing nothing, at `1:0208`. We can write a BRK over it and nobody will miss it:
+
+```session | Stopping on every trip round
+^TYPE The average of four numbers
+I 1:0208
+W 19
+G 1:0200
+D 3:0110
+
+
+C
+C
+C
+C
+D 3:0110
+
+
+```
+@expect D 3:0110  FFFF
+@expect D 3:0112  0064
+
+Instead of all thirty-two registers, we have looked at three. While a program is stopped, its registers are in data bank 3, beginning at `3:0100`, in order. `T1` is register 16, which is `10` in hexadecimal, so it is at `3:0110`. `T2` and `T3` come straight after it. `REGS` would show them too, but when you know what you are looking for, this is quieter.
+
+At the first stop, `T1` is 3, because one of the four has been done. `T2` is `000A`, the total so far, which is 10. `T3` is the number that was just added. All well.
+
+Then we typed `C` four times. That makes five stops. But there are only four numbers.
+
+And there it is. At the fifth stop, `T1` has gone below zero, and the number just added, in `T3`, is `0064`. That is 100. The program has walked off the end of its own table and picked up something that didn't belong to it.
+
+So the question had an answer, and the answer points at one instruction. BGE goes round again while `T1` is greater than *or equal to* zero. When it reached zero, we were finished, and it went round once more.
+
+## fix | Putting It Right
+
+BNE is what we wanted: go round until it *is* zero. Only the opcode is different, `16` in place of `18`. The distance stays as it was:
+
+```session | One instruction changed
+^TYPE The average of four numbers
+I 1:0209
+W 16 10 0 FFFB
+G 1:0200
+D 3:0105
+```
+@expect D 3:0105  0019
+
+`RV0` is register 5, and it holds `0019`, which is 25.
+
+## yesterday | It Was Working Yesterday
+
+Suppose we had not left that 100 lying about. The cell after the table would have held zero. The program would have added five numbers, the fifth would have made no difference, and the answer would have been right. You would have been pleased with it, used it for a week, and told people about it. Then one day you would have put something else in memory, and it would have "stopped working".
+
+It never did work. It was wrong from the beginning, and lucky.
+
+Many mistakes are like this, which is why a program should be tried with something other than the first thing that comes to mind. Try it with nothing in the table, with one number, and with the largest numbers there are. And try it with rubbish in the cells on either side. If you want to be sure that your program doesn't depend on zeros it never asked for, don't give it any.
+
+## habits-debug | Habits
+
+These have saved us more time than anything else in this manual:
+
+- **Leave a NOP in every loop,** just before the branch. It costs nothing, and you will always have somewhere to put a BRK.
+- **Believe the machine.** When it says something impossible, the impossible thing is in what you believe, not in what it says.
+- **Ask questions with two answers.** Is the total right halfway through? If it is, the mistake is in the second half. If not, it is in the first. Five such questions will find one bad instruction in thirty.
+- **Change one thing at a time.** If you change two and it works, you don't know why. If it doesn't, you know even less.
+- **Compare the cells before you doubt the idea.** Walk through your program with Return, next to the coding sheet. About half of all mistakes are a single digit.
+- **Explain it to somebody.** It doesn't matter whether they understand. They need only sit there while you say, "and then it goes back to the... oh."
+
+## finding-exercises | Exercises
+
+1. In the corrected program, what happens if the table has no numbers in it, and `T1` starts at 0? How would you find out without waiting for it to finish?
+2. The program divides by 4, whatever `T1` was to begin with. Put that right.
+3. Put a BRK in "Euclid's algorithm" from Chapter 7, and watch `A0` and `A1` on each trip. There is no NOP in it. What will you do?
+4. Ask somebody to change one digit in one of your programs while you are out of the room. Find it. Then swap.
+
+# 25 | Repairs
+
+@epigraph Do not switch off the machine to see whether it helps. It will not, and now you have two problems. -- from the fault-finding guide
+
+## bench | A Test Bench
+
+Some programs need to be tried many times, with different numbers. You don't need to write the numbers into the program each time. Put a BRK at the top, one at the bottom, and a jump to go back:
+
+```asm | A bench for trying things on
+again:  BRK               ; put the numbers in A0 and A1, then type C
+        CALL gcd          ; the subroutine we are trying out
+        BRK               ; look at the answer, then type C
+        JAL  R0, 1, again ; and round again
+gcd:    MOD  T0, A0, A1   ; Euclid, from Chapter 7
+        MOVE A0, A1       ; the second becomes the first
+        MOVE A1, T0       ; the remainder becomes the second
+        BNE  A1, R0, gcd  ; until there is no remainder
+        RET               ; the answer is in A0
+```
+
+At the first BRK, the registers are waiting in data bank 3. What you may not have thought of is that you can *write* there too. When you type `C`, the program gets its registers back from those cells, including whatever you have changed:
+
+```session | Two tries without typing anything in again
+^TYPE A bench for trying things on
+G 1:0200
+D 3:0107
+W 42F
+W 1CE
+C
+D 3:0107
+C
+D 3:0107
+W 64
+W 4B
+C
+D 3:0107
+```
+@expect D 3:0107  0015
+@expect D 3:0107  0019
+
+`A0` is register 7, at `3:0107`, and `A1` is next to it. First we tried 1071 and 462, and got `0015`, which is 21. Then we tried 100 and 75, and got `0019`, which is 25.
+
+Any subroutine can go on this bench. Change the CALL, and you can try it with whatever numbers you are worried about.
+
+## detour | The Detour
+
+The countdown in Chapter 7 prints `543210`. Suppose that you would like a space after each digit. That takes two more instructions, right in the middle, and there is no room. The obvious way is to type in the rest of the program again, two places further along, and work out all the distances afresh.
+
+Or you can build a detour. Take out one instruction, and put a jump in its place. The jump goes to some empty piece of memory, where you do what that instruction did, and then whatever you like. At the end, jump back to the one after:
+
+```session | Adding spaces to the countdown
+^TYPE A countdown
+I 1:0202
+W 13 0 1 300
+I 1:0300
+W 12 10 0 0
+W E 10 20
+W 12 10 0 0
+W 13 0 1 203
+G 1:0200
+```
+@expect 5 4 3 2 1 0
+
+The instruction at `1:0202` was the STORE that prints the digit. Now it is a jump to `1:0300`. There we have the same STORE, then a LI and another STORE to print a space, and then the jump back to `1:0203`. The rest of the program has no idea.
+
+This is called a **patch**, after the pieces of paper that used to be glued over holes in punched tape. One patch is clever. Three make a program that nobody can follow, including you. When you have finished for the day, write it out properly on a clean coding sheet and type it in again.
+
+## replace | When There Is No NOP
+
+Sometimes you need to stop at an instruction that is doing a job. You can write a BRK over it, as long as you remember what was there. But then you have a small problem. `C` carries on with the instruction *after* the BRK, and the one you covered up never gets its turn.
+
+The way out is at `3:0101`, where the monitor keeps the `PC` of a stopped program. Put the real instruction back, set the `PC` to point at it, and step:
+
+```session | A BRK on a working instruction
+^TYPE The average of four numbers
+I 1:0205
+W 19
+G 1:0200
+I 1:0205
+W 1 11 11 12
+D 3:0101
+W 205
+S
+D 3:0111
+```
+@expect D 3:0111  000A
+
+We covered up the ADD at `1:0205`, and the program stopped there. Then we put the ADD back, and wrote `0205` in the cell for `PC`. `S` carried out the ADD, and `T2` now holds 10, as it should. From here, `C` would run the program as if nothing had happened.
+
+It is fiddly, and once you have done it twice you will start leaving NOPs in your loops.
+
+You can use the same cell to start a stopped program anywhere you like. That lets you skip an instruction that is causing trouble, or go back and do something again. The machine will not ask you why.
+
+## repairs-exercises | Exercises
+
+1. Put the signed division from Chapter 6 on the test bench. Try it with every combination of signs.
+2. Build a detour that makes the countdown ring a bell, number 7, before it stops. Which instruction will you replace?
+3. Stop "Two programs at once" from Chapter 21 with the STOP button. Which of the two were you in? How can you tell?
+4. Could a detour replace a *branch*? What is the difficulty, and what would you write in its place?
+
+# 26 | Keeping Your Work
+
+@epigraph There are two kinds of operator: those who have lost an evening's work, and those who have not owned the machine long. -- from the owner's questionnaire
+
+## evening | The End of the Evening
+
+When you switch off the machine, memory forgets everything. The disk does not. Chapter 17 showed how to put instructions on the disk and get them back, so now we will use that to make two tools. One saves your program, and the other loads it.
+
+> If your Ripple Machine lives inside another computer, its disk is a file there, and you have to say which one when you start it: add `--disk` and a name. Without that you get a fresh disk every time, which rather defeats the purpose.
+
+A tool like this ought to ask how long your program is. Ours doesn't. It always saves 256 instructions, from `1:0200` to `1:02FF`. The longest program in this manual is about sixty. Doing a little too much is simpler than doing exactly enough, and simple is worth a great deal, as you will see in a moment. If your program has a piece somewhere else in memory, like a detour at `1:0300`, that piece will be left behind.
+
+Both tools live at `1:F000`, well out of the way of what they are saving.
+
+## saver | The Saver
+
+```asm | The saver
+AT 1:F000                 ; far away from your program
+        LI   T0, 17       ; the "block" cell
+        LI   T1, 6        ; we will use block 6
+        STORE T1, R0, T0  ; choose it
+        LI   T0, 18       ; the "position" cell
+        STORE R0, R0, T0  ; start at the beginning
+        LI   T0, 19       ; the "data" cell
+        LI   T1, 0x0200   ; the first instruction to save
+        LI   T2, 0x0300   ; stop when we get here
+next:   LOADC R0, PCB, T1 ; fetch an instruction
+        STORE X0, R0, T0  ; write its four cells
+        STORE X1, R0, T0  ; (the position moves on by itself)
+        STORE X2, R0, T0  ; (and again)
+        STORE X3, R0, T0  ; (and again)
+        INC  T1           ; the next instruction
+        BNE  T1, T2, next ; until all 256 are done
+        LI   T0, 20       ; the "control" cell
+        LI   T1, 4        ; commit
+        STORE T1, R0, T0  ; now it is really on the disk
+        RET               ; back to the monitor
+```
+@ret
+@steps
+
+It ends in RET and not in BRK, because it calls nothing, so it still knows the way back, and there is nothing to look at.
+
+## loader | The Loader
+
+The loader is the same thing the other way round:
+
+```asm | The loader
+AT 1:F000                 ; the same place: you never need both at once
+        LI   T0, 17       ; the "block" cell
+        LI   T1, 6        ; block 6, as before
+        STORE T1, R0, T0  ; choose it
+        LI   T0, 18       ; the "position" cell
+        STORE R0, R0, T0  ; start at the beginning
+        LI   T0, 19       ; the "data" cell
+        LI   T1, 0x0200   ; where the first instruction goes
+        LI   T2, 0x0300   ; stop when we get here
+next:   LOAD X0, R0, T0   ; read four cells
+        LOAD X1, R0, T0   ; (the position moves on by itself)
+        LOAD X2, R0, T0   ; (and again)
+        LOAD X3, R0, T0   ; (and again)
+        STORC R0, PCB, T1 ; write the instruction
+        INC  T1           ; the next place
+        BNE  T1, T2, next ; until all 256 are done
+        RET               ; back to the monitor
+```
+@ret
+
+## overnight | Overnight
+
+Let us see whether it works. We type in the countdown, save it, and switch the machine off. In the morning we look for the countdown, and it is gone. Then we type in the loader:
+
+```session | Off in the evening, on in the morning
+^TYPE A countdown
+^TYPE The saver
+G 1:F000
+ ^POWER
+I 1:0200
+^TYPE The loader
+G 1:F000
+G 1:0200
+```
+@expect 543210
+@expect NOP
+
+The countdown came back. It had spent the night on the disk, and then four cells at a time it was read into memory by a program which, as far as it was concerned, was only moving numbers about.
+
+>! If you load from a block where nothing was ever saved, you get zeros, and zero is HALT. You will have 256 of them. Press RESET, and check the block number.
+
+You will have noticed the catch. To load your program, you need the loader, and the loader isn't there in the morning either. You have to type it in. That is sixteen instructions, every time you switch on, before you can do anything else.
+
+Every computer has this problem. Something must be there first. People used to enter the first loader with switches on the front of the machine, as you could, and it was known as pulling yourself up by your bootstraps, which is why we still say that a computer **boots**. They kept it as short as they possibly could. Now you know why ours doesn't ask any questions.
+
+>* You can shorten your mornings. Use the loader to load something better: a longer program from another block, which knows about names, or lengths, or tables. Sixteen instructions by hand, and the rest from the disk. That is exactly how the large machines do it.
+
+## dayone | Where to Go from Here
+
+That is the end of the manual. The rest is tables.
+
+You have a machine, and you know all of it. There is no part that has been left out because it was too difficult, and nothing is going on inside that you haven't been told about. There are not many machines of which that can be said, and fewer every year.
+
+What you do with it is your own affair. You could write a game, or a better monitor. You could teach it to understand a simpler language, so that other people needn't learn this one. You could do 21 and 21 again, for old times' sake. It will still be 42, and it will still have been quicker in your head.
+
+It was never about the answer.
+
+## keeping-exercises | Exercises
+
+1. Write a saver and a loader for data: 1,024 cells from `D 1:0000`.
+2. Give the saver a block number in `A0`, and use the trick with `3:0107` from Chapter 25 to set it. What has to change at the start?
+3. Put the saver itself on the disk, in another block, so that you need to type in only the loader.
+4. Can you make the loader shorter than sixteen instructions? We got it down to eleven, by keeping the program in a different block. A little thought will show which one, and why.
+5. Write a program that you would miss if it were gone. Save it twice.
 
 # Part VII | At the Back
 
