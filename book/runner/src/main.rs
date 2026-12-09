@@ -30,7 +30,7 @@ fn picture(vm: &VM) -> Option<Value> {
     Some(json!({ "width": state.width, "height": state.height, "pixels": *state.front_buffer }))
 }
 
-fn run(job: &Value, disk: &str, bank_size: usize, memory: usize, limit: usize) -> Result<Value> {
+fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, limit: usize) -> Result<Value> {
     let mut vm = VM::with_options(u16::try_from(bank_size)?, memory, Some(disk.into()));
     vm.host_input_enabled = false;
     vm.push_input_string(job["input"].as_str().unwrap_or(""));
@@ -49,6 +49,11 @@ fn run(job: &Value, disk: &str, bank_size: usize, memory: usize, limit: usize) -
     for &[bank, offset, opcode, a, b, c] in &code {
         let opcode = u8::try_from(opcode)?;
         vm.instructions[index(bank, offset)] = Instr::new(opcode, opcode, a, b, c);
+    }
+    if junk {
+        for (n, register) in vm.registers.iter_mut().enumerate().skip(3) {
+            *register = 0x5A00 + n as u16;
+        }
     }
     vm.registers[1] = code[0][1];
     vm.registers[2] = code[0][0];
@@ -134,9 +139,12 @@ fn main() -> Result<()> {
     let disk = jobs["disk"].as_str().ok_or("missing disk")?;
     let mut results = Vec::new();
     for (n, job) in jobs["programs"].as_array().ok_or("missing programs")?.iter().enumerate() {
-        // Every listing starts with a blank disk of its own.
-        let result = run(job, &format!("{disk}.{n}"), bank_size, memory, limit);
-        results.push(result.map_err(|e| format!("{}: {e}", job["where"]))?);
+        // Every listing starts with a blank disk of its own, and runs twice: once from a machine
+        // just switched on, and once with whatever an earlier program might have left in the registers.
+        for junk in [false, true] {
+            let result = run(job, junk, &format!("{disk}.{n}.{junk}"), bank_size, memory, limit);
+            results.push(result.map_err(|e| format!("{}: {e}", job["where"]))?);
+        }
     }
     std::fs::write(out, serde_json::to_vec(&results)?)?;
     Ok(())

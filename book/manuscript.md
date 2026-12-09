@@ -1000,8 +1000,9 @@ There is one address where a CALL misbehaves, and in years of use you may never 
 It is the last address in a bank:
 
 ```asm | A CALL in the last place
-AT 0:{{lasthex}}                 ; the very last instruction of bank 0
-        CALL idle         ; call a subroutine that does nothing
+AT 0:{{nearhex}}                 ; two instructions before the end of bank 0
+        LI   T0, 0        ; nothing counted yet
+        CALL idle         ; the very last place: call a subroutine that does nothing
         INC  T0           ; count to one: this is at 1:0000
         HALT              ; stop
 idle:   RET               ; come straight back
@@ -2482,6 +2483,8 @@ Compare this with a subroutine. A subroutine may scribble on the `T` registers, 
 **Forgetting to acknowledge.** If the handler returns without storing 1 in cell 23, the machine concludes that the visitor has not been seen to, and rings the bell again:
 
 ```asm | The visitor who will not leave
+        LI   S0, 0        ; no visits yet
+        LI   S1, 0        ; and no progress yet
         LI   T0, 24       ; the "handler bank" cell
         STORE PCB, R0, T0 ; our own bank
         INC  T0           ; the "handler offset" cell
@@ -2498,7 +2501,7 @@ visit:  INC  S0           ; count the visits
         IRET              ; leave, without acknowledging
 ```
 @stuck
-@trace 10-16 S0 S1 | Rung once, answered for ever
+@trace 12-18 S0 S1 | Rung once, answered for ever
 
 The program never gets as far as `INC S1`. Acknowledging does not end the interrupt, by the way. It only says that you have noticed. You can do it at any time before the IRET.
 
@@ -2570,6 +2573,8 @@ Bell number 1 is connected to a timer, and the timer counts instructions. You sa
 This program does nothing but count, until it has been interrupted five times:
 
 ```asm | Five visits
+        LI   S0, 0        ; no visits yet
+        LI   T2, 0        ; and no work done yet
         LI   T0, 24       ; the "handler bank" cell
         STORE PCB, R0, T0 ; our own bank
         INC  T0           ; the "handler offset" cell
@@ -2901,6 +2906,7 @@ DATA 1:1604 1, 0, 25, 0   ; code bank 1
         LI   T1, door     ; and this is where
         CSRW T1, 21       ; now there is a door
         CSRW T0, 13       ; switch the map on
+        LI   S0, 0        ; nobody has been yet
         LI   A0, 111      ; a number for the first guest
         ENTERU R0, T0, R0 ; let it in, at 1:0000
 door:   BNE  S0, R0, out  ; has the second guest been already?

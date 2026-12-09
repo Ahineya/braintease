@@ -16,7 +16,7 @@ This writes `book/dist/The-Ripple-Machine-draft.html`. Rebuild the runner after 
 
 ## Listings
 
-Every `asm` fence is assembled and run on RVM. The build stops if a program does not assemble, does not halt, has a line without a `;` comment, or does not leave the values the text promises. Labels are written `name:` and must not be instruction names.
+Every `asm` fence is assembled and run on RVM, twice: from a machine just switched on, and with junk in the registers. Whatever the book shows afterwards must be the same both times. The build stops if a program does not assemble, does not halt, has a line without a `;` comment, or does not leave the values the text promises. Labels are written `name:` and must not be instruction names.
 
 | Line after the fence | Effect |
 | --- | --- |

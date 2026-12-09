@@ -233,7 +233,15 @@ try {
   await Bun.write(join(work, "jobs.json"), JSON.stringify({ bankSize: BANK_SIZE, memory: MEMORY, limit: STEP_LIMIT, disk: join(work, "disk.img"), programs }));
   await tool("runner", [runner, join(work, "jobs.json"), join(work, "runs.json")]);
   const runs: Run[] = await Bun.file(join(work, "runs.json")).json();
-  listings.forEach((l, n) => { l.run = runs[n]; });
+  listings.forEach((l, n) => {
+    const [clean, junk] = [runs[n * 2]!, runs[n * 2 + 1]!];
+    // What the book shows after a run must not depend on what was in the registers before it.
+    const shown = l.shows.filter(s => s.kind === "after").flatMap(s => s.arg.split(/\s+/)).map(s => s.split("=")[0]!);
+    const result = (r: Run) => ({ halted: r.halted, error: r.error, output: r.output, memory: r.memory, screen: r.screen, registers: shown.map(name => [name, r.last[register(name, l.where)]]) });
+    for (const key of Object.keys(result(clean)) as (keyof ReturnType<typeof result>)[])
+      if (JSON.stringify(result(clean)[key]) !== JSON.stringify(result(junk)[key])) throw Error(`${l.where}: its ${key} depend on registers the program never set`);
+    l.run = clean;
+  });
 } finally { await rm(work, { recursive: true, force: true }); }
 
 const opcodes = "HALT ADD SUB AND OR XOR SLL SRL SLT SLTU ADDI ANDI ORI XORI LI SLLI SRLI LOAD STORE JAL JALR BEQ BNE BLT BGE BRK MUL DIV MOD MULI DIVI MODI LOADC STORC IRET CSRR CSRW SYSCALL ENTERU".split(" ");
