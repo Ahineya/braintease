@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ripple I · Front panel design study</title>
+<!-- Faceplate study for ripple-i-panel.md. The local model supports the panel examples; the real exhibit will use RVM. -->
+<style>
+html { min-height:100%; background:#192120 }
+body { min-height:100svh; margin:0; display:grid; align-items:center; justify-items:center; padding:clamp(5px,1.6vw,24px); box-sizing:border-box }
+@media (orientation:landscape) and (max-height:780px) { body > #ripple-i-face { max-width:min(1400px,160svh) } }
+</style></head><body>
+<section id="ripple-i-face" aria-label="Ripple I front panel design">
+  <div class="ri-chassis">
+    <div class="ri-ear left" aria-hidden="true"><i></i><i></i></div>
+    <div class="ri-ear right" aria-hidden="true"><i></i><i></i></div>
+    <header class="ri-plate">
+      <div class="ri-brand" role="img" aria-label="Ripple I">
+        <svg viewBox="0 0 348 48" fill="currentColor" aria-hidden="true" focusable="false">
+          <g transform="translate(7 2) skewX(-8)" fill-rule="evenodd">
+            <path d="M0 44V0H37L47 10V23L38 31L50 44H34L22 31H12V44ZM12 10V21H32L35 18V13L32 10Z"/>
+            <path d="M56 0H68V44H56Z"/>
+            <path d="M78 44V0H116L125 9V23L116 32H90V44ZM90 10V22H110L113 19V13L110 10Z"/>
+            <path d="M134 44V0H172L181 9V23L172 32H146V44ZM146 10V22H166L169 19V13L166 10Z"/>
+            <path d="M190 0H202V34H232V44H190Z"/>
+            <path d="M241 0H285V10H253V17H281V26H253V34H285V44H241Z"/>
+            <path d="M311 0H332V7H327V37H332V44H311V37H316V7H311Z"/>
+          </g>
+        </svg>
+      </div>
+      <div class="ri-stripes" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="ri-maker"><span class="ri-sigil" aria-label="less than, open bracket, plus, minus, close bracket, greater than">&lt;[+-]&gt;</span><span>Royal Institute of<br>Unnecessary Computing</span></div>
+    </header>
+    <div class="ri-fascia">
+      <div class="ri-selector" role="group" aria-label="Monitor input">
+        <button type="button" data-route="panel" aria-pressed="true">Panel</button>
+        <span class="ri-throw" aria-hidden="true"><i></i></span>
+        <button type="button" data-route="terminal" aria-pressed="false">Terminal</button>
+      </div>
+      <div class="ri-registers" aria-label="Register lamps">
+        <div class="ri-register ri-bank"><h3>Bank</h3><div class="ri-bus" data-lamps="bank"></div></div>
+        <div class="ri-register ri-offset"><h3>Offset</h3><div class="ri-bus" data-lamps="offset"></div></div>
+        <div class="ri-register ri-cell"><h3>Cell</h3><div class="ri-bus" data-lamps="cell"></div></div>
+        <div class="ri-register ri-contents"><h3>Contents</h3><div class="ri-bus" data-lamps="contents"></div></div>
+      </div>
+      <div class="ri-status" aria-label="Machine status" data-lamps="status"></div>
+    </div>
+    <div class="ri-keydeck">
+      <div class="ri-mainkeys" role="group" aria-label="Bit entry">
+        <button type="button" class="ri-key" data-key="0" aria-label="0"><span>0</span></button>
+        <button type="button" class="ri-key" data-key="1" aria-label="1"><span>1</span></button>
+        <button type="button" class="ri-key enter" data-key="Enter"><span>Enter</span></button>
+      </div>
+      <div class="ri-hardware" role="group" aria-label="Hardware buttons">
+        <button type="button" data-key="STOP"><span>Stop</span></button>
+        <button type="button" data-key="STEP"><span>Step</span></button>
+        <button type="button" class="reset" data-key="RESET"><span>Reset</span></button>
+      </div>
+    </div>
+  </div>
+  <output class="ri-reader" aria-live="polite" aria-atomic="true"></output>
+</section>
+<style>
+#ripple-i-face {
+  --ri-metal:#cdc6b3; --ri-print:#e8e3cf; --ri-dark:#1a3535; --ri-ember:#ce572f;
+  color-scheme:dark; container-type:inline-size; width:100%; max-width:1400px; margin:auto;
+  font-family:"Helvetica Neue",Arial,sans-serif; line-height:1.1;
+}
+#ripple-i-face *,#ripple-i-face *::before,#ripple-i-face *::after{box-sizing:border-box}
+#ripple-i-face .ri-chassis{
+  position:relative;isolation:isolate;overflow:hidden;
+  padding:clamp(6px,1cqw,14px) clamp(13px,2.65cqw,38px);
+  background:linear-gradient(90deg,#121817,#56574c .5%,#303731 1%,#303731 99%,#202622 99.5%,#111715);
+  border:1px solid #555749;border-radius:3px;
+  box-shadow:inset 0 1px #96978b,inset 0 -3px #131815;
+}
+#ripple-i-face .ri-ear{position:absolute;top:0;bottom:0;width:2.65%;min-width:12px;display:flex;align-items:center;justify-content:space-between;flex-direction:column;padding:clamp(12px,2.2cqw,33px) 0;background:linear-gradient(90deg,#272e2a,#50534b 32%,#41463e 76%,#1b201e);border-right:1px solid #131816}
+#ripple-i-face .ri-ear.left{left:0} #ripple-i-face .ri-ear.right{right:0;transform:rotate(180deg)}
+#ripple-i-face .ri-ear i{width:clamp(7px,1.18cqw,16px);aspect-ratio:1;border-radius:50%;background:linear-gradient(130deg,#a8a89a,#575a50 52%,#828679);box-shadow:0 0 0 1px #151c18,0 1px 2px 1px #1d221b;display:grid;place-items:center}
+#ripple-i-face .ri-ear i::after{content:"";width:67%;height:2px;background:#2e322a;box-shadow:0 1px #838778;transform:rotate(-32deg)}
+#ripple-i-face .ri-ear i:last-child::after{transform:rotate(29deg)}
+#ripple-i-face .ri-plate,#ripple-i-face .ri-keydeck{background-color:var(--ri-metal);background-image:repeating-linear-gradient(0deg,transparent 0 2px,#fff2 2px 3px,transparent 3px 5px,#342c1f0b 5px 6px),linear-gradient(116deg,#e1dbc9,#cdc7b7 46%,#bfb8a7 74%,#d9d4c3)}
+#ripple-i-face .ri-plate{isolation:isolate;overflow:hidden;position:relative;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:clamp(16px,2.45cqw,36px) clamp(12px,3.7cqw,53px);color:#1d322f;border:1px solid #171c17;box-shadow:inset 0 1px #f3efdf,inset 0 -2px #9f9b88}
+#ripple-i-face .ri-brand{width:45%;max-width:465px;position:relative;z-index:1}
+#ripple-i-face .ri-brand svg{display:block;width:100%;height:auto}
+#ripple-i-face .ri-stripes{position:absolute;z-index:-1;top:-10%;bottom:-10%;right:29%;width:13%;display:flex;justify-content:center;gap:7%;transform:skewX(-33deg)}
+#ripple-i-face .ri-stripes i{width:27%;background:#315856}#ripple-i-face .ri-stripes i:nth-child(2){background:#b9502f}#ripple-i-face .ri-stripes i:last-child{background:#d79744}
+#ripple-i-face .ri-maker{display:flex;align-items:center;gap:clamp(6px,1.05cqw,15px);font-size:clamp(10px,1.13cqw,16px);font-weight:700;line-height:1.18;letter-spacing:.008em}
+#ripple-i-face .ri-sigil{font:700 clamp(15px,2.4cqw,33px)/1 Menlo,Consolas,monospace;letter-spacing:-.065em;padding-right:.065em}
+#ripple-i-face .ri-fascia{padding:clamp(14px,1.95cqw,30px) clamp(12px,3.65cqw,52px) clamp(12px,1.7cqw,26px);color:var(--ri-print);background:repeating-linear-gradient(96deg,#ffffff02 0 1px,transparent 1px 4px),linear-gradient(110deg,#244443 0%,var(--ri-dark) 58%,#172e30);border:1px solid #142323;box-shadow:inset 0 2px 4px #101d1f}
+#ripple-i-face h3,#ripple-i-face button,#ripple-i-face .ri-status,#ripple-i-face .ri-cell small{font-family:"Helvetica Neue",Arial,sans-serif;text-transform:uppercase}
+#ripple-i-face button{appearance:none;-webkit-appearance:none;touch-action:manipulation;margin:0;letter-spacing:.08em;font-weight:700;color:inherit}
+#ripple-i-face button:focus-visible{outline:3px solid #ffc55d;outline-offset:3px;z-index:1}
+#ripple-i-face .ri-selector{display:inline-grid;grid-template-columns:auto clamp(37px,5.6cqw,72px) auto;align-items:center;position:relative;min-height:44px;gap:clamp(6px,1cqw,14px);margin-bottom:clamp(4px,.85cqw,12px)}
+#ripple-i-face .ri-selector button{min-width:44px;min-height:44px;font-size:clamp(11px,1.25cqw,17px);background:transparent;border:0;padding:0 2px;color:#c8cec0}
+#ripple-i-face .ri-selector button[aria-pressed=true]{color:#fff1cf}
+#ripple-i-face .ri-throw{display:flex;align-items:center;position:relative;height:clamp(17px,2.35cqw,32px);background:#0c1616;border:1px solid #07100f;box-shadow:inset 1px 2px 3px #000,0 1px #657773;pointer-events:none}
+#ripple-i-face .ri-throw i{position:absolute;left:2px;width:48%;height:calc(100% - 3px);background:repeating-linear-gradient(90deg,#414b46 0 2px,#687169 2px 3px,#343e37 3px 5px);border:1px solid #8a9080;border-bottom-color:#131b17;box-shadow:1px 2px 2px #000}
+#ripple-i-face .ri-selector.terminal .ri-throw i{left:calc(52% - 2px)}
+#ripple-i-face .ri-registers{display:grid;grid-template-columns:1fr 4.15fr;column-gap:clamp(14px,4.5cqw,66px);row-gap:clamp(12px,2.35cqw,34px)}
+#ripple-i-face .ri-register h3{display:flex;align-items:center;gap:10px;margin:0 0 clamp(6px,.9cqw,13px);font-weight:700;font-size:clamp(11px,1.43cqw,20px);letter-spacing:.14em;line-height:1.1;color:var(--ri-print)}
+#ripple-i-face .ri-register h3::after{content:"";flex:1;height:1px;align-self:center;background:#94a39a}
+#ripple-i-face .ri-bus{display:flex;align-items:start;gap:clamp(3px,.95cqw,14px)}
+#ripple-i-face .ri-nibble{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;position:relative}
+#ripple-i-face .ri-offset .ri-nibble:after,#ripple-i-face .ri-contents .ri-nibble:after{content:"";position:absolute;bottom:-4px;left:6%;right:6%;height:4px;border:1px solid #768c83;border-top:0}
+#ripple-i-face .ri-loc{display:flex;flex-direction:column;align-items:center;justify-content:start;min-width:0;gap:6px}
+#ripple-i-face .ri-lens{display:block;position:relative;width:clamp(8px,1.64cqw,24px);aspect-ratio:1;border-radius:50%;background:radial-gradient(ellipse at 36% 28%,#c1927e 0%,#754c40 8%,#492c24 22%,#331c19 61%,#1d1815 82%);border:1px solid #171714;box-shadow:0 0 0 1px #07100e,0 1px 0 2px #637069,inset 0 1px 1px #9d716160}
+#ripple-i-face .ri-contents .ri-lens{width:clamp(11px,2.58cqw,37px)}
+#ripple-i-face .ri-lens.on{background:radial-gradient(ellipse at 38% 32%,#fff6ba 0%,#ffd077 15%,#ff8644 36%,#fe4f26 63%,#af321a 83%,#752918);box-shadow:0 0 0 1px #33251a,0 1px 0 2px #67726a,0 0 7px 1px #ff6b293e,inset 0 0 1px #ffd786}
+#ripple-i-face .ri-cell small{font-size:clamp(10px,1.13cqw,15px);font-weight:650;letter-spacing:.045em;line-height:1}
+#ripple-i-face .ri-status{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid #788981;margin-top:clamp(13px,1.9cqw,26px);padding-top:clamp(12px,1.35cqw,20px);font-size:clamp(10px,1.15cqw,16px);font-weight:650;letter-spacing:.09em}
+#ripple-i-face .ri-status .ri-loc{flex-direction:row;align-items:center;justify-content:center;gap:clamp(5px,.85cqw,13px);min-height:24px;border-right:1px solid #687d73}
+#ripple-i-face .ri-status .ri-loc:last-child{border:0}
+#ripple-i-face .ri-status .ri-lens{width:clamp(9px,1.36cqw,20px)}
+#ripple-i-face .ri-keydeck{border:1px solid #33382e;border-top:2px solid #141e1b;padding:clamp(14px,2.1cqw,30px) clamp(12px,3.65cqw,52px);box-shadow:inset 0 1px #f0eddf,inset 0 -2px #a19e8b}
+#ripple-i-face .ri-mainkeys,#ripple-i-face .ri-hardware{display:grid;gap:clamp(8px,1.55cqw,23px)}
+#ripple-i-face .ri-mainkeys{grid-template-columns:1fr 1fr 1.6fr}
+#ripple-i-face .ri-hardware{grid-template-columns:repeat(3,1fr);margin-top:clamp(10px,1.5cqw,22px)}
+#ripple-i-face .ri-keydeck button{position:relative;display:grid;min-width:0;padding:clamp(4px,.62cqw,9px);height:clamp(54px,7.4cqw,102px);background:#202823;border:1px solid #161d18;border-radius:2px;box-shadow:0 1px #f5f0dc,inset 1px 2px 3px #101410;cursor:inherit}
+#ripple-i-face .ri-keydeck button span{display:grid;place-items:center;min-width:0;position:relative;border-style:solid;border-width:clamp(2px,.28cqw,4px) clamp(3px,.49cqw,7px) clamp(5px,.85cqw,12px);border-color:#fff7e4 #a5a18c #888572 #b8b49c;border-radius:2px;background:linear-gradient(#d8d4be,#eee8d4 82%,#dedac6);color:#263530;box-shadow:0 1px 2px #111;font:700 clamp(23px,3.42cqw,46px)/1 Menlo,Consolas,monospace;letter-spacing:-.055em}
+#ripple-i-face .ri-keydeck .enter span{background:linear-gradient(#c25b36,#e07a45 82%,#cd653c);border-color:#f4a26c #9b4829 #793e28 #bc5830;color:#251f18;font:bold clamp(18px,2.6cqw,35px)/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:.11em}
+#ripple-i-face .ri-hardware button{height:clamp(44px,4.8cqw,68px);padding:clamp(3px,.42cqw,6px)}
+#ripple-i-face .ri-hardware button span{background:linear-gradient(#39433c,#4d574b);border-color:#687261 #2f382f #252d26 #475044;color:#f4eed9;font:700 clamp(12px,1.53cqw,21px)/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:.12em;border-bottom-width:clamp(3px,.5cqw,7px)}
+#ripple-i-face .ri-hardware .reset span{background:linear-gradient(#673f32,#7d503c);border-color:#9d6b52 #543829 #462d22 #724c3a}
+#ripple-i-face .ri-keydeck button:active span,#ripple-i-face .ri-keydeck button.down span{transform:translateY(2px);border-bottom-width:2px;filter:brightness(.94)}
+#ripple-i-face .ri-reader{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@container (max-width:610px){
+ #ripple-i-face .ri-maker>span:last-child{display:none} #ripple-i-face .ri-brand{width:54%}
+ #ripple-i-face .ri-stripes{right:17%} #ripple-i-face .ri-sigil{font-size:clamp(15px,3.8cqw,25px)}
+ #ripple-i-face .ri-status .ri-loc{flex-direction:column;justify-content:start;gap:7px}
+}
+@container (max-width:450px){
+ #ripple-i-face .ri-registers{grid-template-columns:1fr 3.95fr;column-gap:11px}
+ #ripple-i-face .ri-bus{gap:3px} #ripple-i-face .ri-nibble{min-width:0}
+ #ripple-i-face .ri-cell small{font-size:9px} #ripple-i-face .ri-status{letter-spacing:0}
+ #ripple-i-face .ri-register h3{gap:3px}
+}
+</style>
+<script>
+(() => {
+  "use strict";
+  const face = document.getElementById("ripple-i-face");
+  const find = selector => face.querySelector(selector);
+  const statusNames = ["Code", "Data", "Entry", "Run", "Stopped", "What?"];
+  const lamps = {};
+  const bits = (n, count) => Array.from({length: count}, (_, i) => Boolean(n & (1 << (count - i - 1))));
+  function installLamps(name, count) {
+    const bus = find('[data-lamps="' + name + '"]');
+    const status = name === "status";
+    let group = bus;
+    lamps[name] = [];
+    for (let i = 0; i < count; i++) {
+      if (!status && i % 4 === 0) {
+        group = document.createElement("div");
+        group.className = "ri-nibble";
+        bus.append(group);
+      }
+      const loc = document.createElement("div");
+      loc.className = "ri-loc";
+      const lens = document.createElement("i");
+      lens.className = "ri-lens";
+      lens.setAttribute("aria-hidden", "true");
+      loc.append(lens);
+      if (name === "cell" || status) {
+        const legend = document.createElement(status ? "span" : "small");
+        legend.textContent = status ? statusNames[i] : ["op","1","2","3"][i];
+        loc.append(legend);
+      }
+      group.append(loc);
+      lamps[name].push(lens);
+    }
+  }
+  for (const [name, count] of Object.entries({bank:4, offset:16, cell:4, contents:16, status:6}))
+    installLamps(name, count);
+
+  // Standalone design model. The instruction subset follows the original sketch.
+  const size = 64000;
+  const nop = [0x42, 0, 0, 0];
+  const code = new Map([[2 * size - 1, [0x14,0,4,3]]]);
+  const data = new Map();
+  const registers = new Uint16Array(32);
+  let bank = 1, offset = 0, cell = 0, isCode = true, contents = 0x42;
+  let terminal = false, what = false, halted = false, stopped = false, running = false;
+  let interval, testTimer, testing = false, home, line = "";
+  let entryBits = 0, entryValue = 0, oversized = false;
+  const address = () => bank * size + offset;
+  const instruction = at => code.get(at) || nop;
+  const signed = value => value < 32768 ? value : value - 65536;
+  const selector = find(".ri-selector");
+  const output = find(".ri-reader");
+
+  function clearLine() {
+    line = "";
+    entryBits = entryValue = 0;
+    oversized = false;
+  }
+  function paint(announce = false) {
+    const display = {
+      bank:bits(bank,4), offset:bits(offset,16),
+      cell:[0,1,2,3].map(i => isCode && cell === i),
+      contents:bits(line ? entryBits : contents,16),
+      status:[isCode, !isCode, Boolean(line), running, stopped, what]
+    };
+    for (const name of Object.keys(lamps)) {
+      lamps[name].forEach((lamp, i) => lamp.classList.toggle("on", !terminal && (testing || display[name][i])));
+    }
+    selector.classList.toggle("terminal", terminal);
+    for (const button of selector.querySelectorAll("button"))
+      button.setAttribute("aria-pressed", String((button.dataset.route === "terminal") === terminal));
+    if (announce) {
+      output.textContent = terminal ? "Terminal selected. Lamps dark." : testing ? "Testing all lamps." :
+        display.status.map((lit,i) => lit ? statusNames[i] : "").filter(Boolean).join(", ") +
+        ". Bank " + display.bank.map(Number).join("") + ". Offset " + display.offset.map(Number).join("") +
+        (isCode ? ". Cell " + ["op","1","2","3"][cell] : "") +
+        ". Contents " + display.contents.map(Number).join("") + ".";
+    }
+  }
+  function read(explicit = true) {
+    // The faceplate model has plain RAM. Keep automatically selected I/O dark.
+    contents = isCode ? instruction(address())[cell] :
+      (!explicit && !bank && offset < 32 ? 0 : data.get(address()) || 0);
+  }
+  function select(b, o) { bank = b; offset = o; cell = 0; isCode = true; read(); }
+  function next(written) {
+    if (isCode && cell < 3) cell++;
+    else if (offset < size - 1) { offset++; cell = 0; }
+    else { what = !written; if (written) read(); return; }
+    read(false);
+  }
+  function reset() {
+    clearInterval(interval);
+    clearTimeout(testTimer);
+    clearLine();
+    stopped = running = halted = what = false;
+    select(1, 0);
+    testing = true;
+    paint(true);
+    testTimer = setTimeout(() => { testing = false; paint(true); }, 700);
+  }
+  function save(stopBank, stopOffset) {
+    clearInterval(interval); running = false; stopped = true;
+    registers.forEach((value,i) => data.set(3*size+0x100+i,value));
+    data.set(3*size+0x120,stopOffset); data.set(3*size+0x121,stopBank);
+    select(stopBank,stopOffset);
+  }
+  function restore() {
+    for (let i = 1; i < registers.length; i++) registers[i] = data.get(3*size+0x100+i) || 0;
+    stopped = false;
+  }
+  function execute() {
+    const pc = registers[1], pb = registers[2];
+    const [op,a,b,c] = instruction(pb * size + pc);
+    let nb = pb, no = pc + 1;
+    if (no === size) { no = 0; nb++; }
+    const reg = i => registers[i] || 0;
+    switch (op) {
+      case 0: clearInterval(interval); running = false; halted = true; select(pb,pc); return;
+      case 1: registers[a] = reg(b) + reg(c); break;
+      case 2: registers[a] = reg(b) - reg(c); break;
+      case 10: registers[a] = reg(b) + c; break;
+      case 14: registers[a] = b; break;
+      case 17: registers[a] = data.get(reg(b)*size+reg(c)) || 0; break;
+      case 18: data.set(reg(b)*size+reg(c),reg(a)); break;
+      case 19: case 20: {
+        const destBank = op === 19 ? b : reg(b), dest = op === 19 ? c : reg(c);
+        if (a) { registers[a] = no; if (a === 3) registers[4] = nb; }
+        nb = destBank; no = dest; break;
+      }
+      case 21: case 22: case 23: case 24: {
+        const take = op === 21 ? reg(a) === reg(b) : op === 22 ? reg(a) !== reg(b) :
+          op === 23 ? signed(reg(a)) < signed(reg(b)) : signed(reg(a)) >= signed(reg(b));
+        if (take) { nb = pb; no = (pc + signed(c)) & 65535; }
+        break;
+      }
+      case 25: registers[1] = no; registers[2] = nb; save(pb,pc); return;
+      case 26: registers[a] = reg(b)*reg(c); break;
+      case 66: break;
+      default: save(pb,pc); what = true; return;
+    }
+    registers[0] = 0;
+    if (nb === 65535 && no === 65535) {
+      clearInterval(interval); running = false; stopped = false; select(home[0],home[1]); return;
+    }
+    if (nb > 1 || no >= size) { save(pb,pc); what = true; return; }
+    registers[1] = no; registers[2] = nb; select(nb,no);
+  }
+  function run() {
+    running = true;
+    interval = setInterval(() => { for (let i=0; i<32 && running; i++) execute(); paint(!running); }, 70);
+  }
+  const prefixes = ["0","10","1100","1101","1110","1111"];
+  let command = "", hasNumber = false;
+  function bit(digit) {
+    if (!line) { command = ""; hasNumber = false; }
+    entryBits = ((entryBits << 1) | Number(digit)) & 65535;
+    if (!command) {
+      line += digit;
+      if (prefixes.includes(line)) command = line;
+    } else {
+      hasNumber = true;
+      entryValue = entryValue * 2 + Number(digit);
+      if (entryValue > 65535) { oversized = true; entryValue = 0; }
+    }
+  }
+  function submit() {
+    if (!line) { next(false); return; }
+    const cmd = command, value = entryValue;
+    const invalid = !cmd || oversized || ((cmd === "1110" || cmd === "1111") && hasNumber);
+    clearLine();
+    if (invalid) { what = true; return; }
+    if (cmd === "0") {
+      if (isCode) {
+        if (cell === 0 && value > 255) { what = true; return; }
+        const changed = instruction(address()).slice();
+        changed[cell] = value; code.set(address(),changed);
+      } else data.set(address(),value);
+      next(true);
+    } else if (cmd === "10") {
+      if (value >= size) { what = true; return; }
+      offset = value; cell = 0; read();
+    } else if (cmd === "1100" || cmd === "1101") {
+      if (value >= (cmd === "1100" ? 2 : 4)) { what = true; return; }
+      isCode = cmd === "1100"; bank = value; cell = 0; read();
+    } else if (cmd === "1110" && isCode) {
+      registers.fill(0); registers[1] = offset; registers[2] = bank; registers[3] = registers[4] = 65535;
+      home = [bank,offset]; stopped = false; run();
+    } else if (cmd === "1111" && stopped) { restore(); run(); }
+    else what = true;
+  }
+  function press(key) {
+    if (key === "RESET") { reset(); return; }
+    if (testing) return;
+    const hardware = key === "STOP" || key === "STEP";
+    if (!hardware && (terminal || running)) return;
+    what = false;
+    if (halted) what = true;
+    else if (key === "STOP") { if (running) save(registers[2],registers[1]); }
+    else if (key === "STEP") {
+      if (!stopped) what = true;
+      else { clearLine(); restore(); running = true; execute(); if (running) save(registers[2],registers[1]); }
+    } else if (key === "Enter") submit();
+    else bit(key);
+    paint(true);
+  }
+  function route(toTerminal) {
+    if (terminal === toTerminal) return;
+    terminal = toTerminal; clearLine(); cell = 0; what = false; if (isCode) read();
+    paint(true);
+  }
+  selector.addEventListener("click", event => {
+    const choice = event.target.closest("button");
+    route(choice ? choice.dataset.route === "terminal" : !terminal);
+  });
+  const keys = Array.from(face.querySelectorAll("[data-key]"));
+  for (const key of keys) key.addEventListener("click", () => press(key.dataset.key));
+  const binding = event => event.ctrlKey && event.code === "BracketRight" ? "STOP" :
+    event.ctrlKey || event.metaKey || event.altKey ? null :
+    ({"0":"0","1":"1","Enter":"Enter","F7":"STEP","F6":"RESET"})[event.key];
+  document.addEventListener("keydown", event => {
+    if (!face.contains(event.target) && event.target !== document.body && event.target !== document.documentElement) return;
+    const action = binding(event);
+    if (!action) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    keys.find(key => key.dataset.key === action).classList.add("down");
+    press(action);
+  });
+  function release() { for (const key of keys) key.classList.remove("down"); }
+  document.addEventListener("keyup", release);
+  window.addEventListener("blur", release);
+  reset();
+})();
+</script>
+</body></html>
