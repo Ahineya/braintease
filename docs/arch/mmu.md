@@ -54,7 +54,7 @@ interrupt CSRs 0–11 retain their numbering. All writes below are privileged.
 | 18, 19 | WINDOW_LO, WINDOW_HI | Inclusive virtual-bank range for supervisor data translation; LO > HI gives an empty window |
 | 20, 21 | TRAP_BANK, TRAP_OFF | Physical supervisor synchronous-trap vector |
 | 22 | TRAP_CAUSE | Read-only synchronous cause, zero for a hardware/software IRQ |
-| 23, 24 | FAULT_BANK, FAULT_OFF | Read-only virtual address of the fault; for syscall/privilege/illegal traps, the instruction address |
+| 23, 24 | FAULT_BANK, FAULT_OFF | Read-only virtual address of the fault; for privilege/illegal traps, the instruction address; zero for SYSCALL |
 | 25 | SAVED_MODE | Interrupted mode: 0 supervisor, 1 user; writable only with a live CPU trap frame, user return requires MMU enabled |
 | 26 | MODE | Read-only current mode, 0 supervisor or 1 user |
 | 27 | MMU_FLUSH | Write bit 0 to flush address translations, bit 1 to also discard compiled instruction translations; reads zero; writing zero does nothing; unknown bits rejected |

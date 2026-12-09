@@ -47,11 +47,14 @@ Source of truth: `src/ripple-asm/src/types.rs` (`enum Opcode`) and `rvm/src/vm/e
 | 0F | SLLI rd, rs, imm | rd ← rs << (imm & 15) |
 | 10 | SRLI rd, rs, imm | rd ← rs >> (imm & 15) |
 | 1A | MUL rd, rs, rt | rd ← rs * rt |
-| 1B | DIV rd, rs, rt | signed divide |
-| 1C | MOD rd, rs, rt | signed remainder |
-| 1D | MULI rd, rs, imm | |
-| 1E | DIVI rd, rs, imm | |
-| 1F | MODI rd, rs, imm | |
+| 1B | DIV rd, rs, rt | rd ← rs / rt (unsigned; 0 if rt = 0) |
+| 1C | MOD rd, rs, rt | rd ← rs % rt (unsigned; 0 if rt = 0) |
+| 1D | MULI rd, rs, imm | rd ← rs * imm |
+| 1E | DIVI rd, rs, imm | rd ← rs / imm (unsigned; 0 if imm = 0) |
+| 1F | MODI rd, rs, imm | rd ← rs % imm (unsigned; 0 if imm = 0) |
+
+There is no signed division instruction. `rcc` lowers signed `/` and `%` to an
+unsigned `DIV` or `MOD` on the operands' magnitudes, then restores the sign.
 
 ### Memory
 
