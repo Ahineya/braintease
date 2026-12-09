@@ -17,6 +17,7 @@ The aim is authentic Misery. Anything that looks like a missing convenience is p
 | Cell | 4 lamps marked op, 1, 2, 3: which cell of an instruction is shown. All dark for data |
 | Contents | 16 large lamps in groups of four |
 | Status | Code, Data, Entry, Run, Stopped, What? |
+| Switch PANEL / TERMINAL | where the monitor listens |
 
 That is 46 lamps. Most significant bits are on the left. The sizes suit a touchscreen.
 
@@ -74,18 +75,39 @@ STEP while nothing is stopped also lights What?.
 
 Both light all 46 lamps for about 0.7 seconds, so that the operator can tell a dark lamp from a dead one. Then code `1:0000` is selected, at the op cell.
 
-- **Switching on** gives an empty machine. There is **no program at `1:0000`**. The RET at `1:F9FF` stays.
+- **Switching on** gives an empty machine. There is **no program at `1:0000`**, on the panel or at the terminal. The RET at `1:F9FF` stays.
 - **RESET** keeps the operator's program and data, as the warm reset does today. It abandons a line that has been begun and a program that was stopped.
 
 ## Looking has consequences
 
 Contents are read **once**, when a cell is selected, and not continuously, because reading some device cells changes them. Going to a device cell on purpose reads it. Arriving at one by moving on does not, and the lamps stay dark. This is the rule the terminal monitor has now.
 
-## The panel and the terminal
+## The switch
 
-Both operate the same machine and the same memory. The panel is always there, whether or not anybody is using the terminal, and a program started from one can be stopped, stepped and inspected from either. The terminal monitor keeps its present commands.
+A switch on the panel has two positions, **PANEL** and **TERMINAL**. It decides where the monitor listens, and nothing else. The machine starts in the PANEL position.
 
-Still to be settled: whether the panel and the terminal's prompt share one selected address, or each remember their own.
+| | PANEL | TERMINAL |
+| --- | --- | --- |
+| 0, 1, Enter | operate the machine | do nothing |
+| Lamps | lit as described above | all dark |
+| The monitor's prompt and commands | not available | as they are now |
+| STOP, STEP, RESET | work | work |
+| Programs using the terminal, the screen, the keyboard | work | work |
+
+- There is one monitor and **one current address**. Turning the switch leads to the same place on the other side: with the panel at code `1:0200`, the terminal greets the operator with a fresh `[I 1:0200]` prompt, and the other way round. A stopped program stays stopped, and either side can step or continue it.
+- TERMINAL means whichever console the machine was started with, serial or TEXT40.
+- The switch may be turned while a program is running. It takes effect when the monitor next has the machine.
+- A line that has been begun is abandoned.
+- On the panel, the op cell is selected after turning the switch.
+- RESET does not move the switch.
+
+## The exhibit
+
+In Mikuseum, the Ripple I is one machine with everything connected: this panel, the terminal, the screen for text and pictures, sound and the disk. Two code banks and four data banks, as now. It opens on the panel, full screen, for a touchscreen, with **nothing loaded**: the first 42 belongs to the visitor.
+
+The addition of 21 and 21 that the monitor loads at `1:0000` today is dropped from the machine altogether, together with the lines that announce it. The book has the reader enter it.
+
+Other exhibits may follow with the same architecture: a larger memory, Ripple Basic, rOS, Riplix. They are not part of this work.
 
 ## Examples
 
@@ -150,7 +172,7 @@ Please do not add these, however kind it would be:
 The book will photograph this panel during its build, so it needs a way to run it without a window, alongside the terminal:
 
 1. press a list of keys and buttons, in order, waiting for the machine to settle after each
-2. report the lamps as JSON. The sketch uses `{"bank":1,"offset":512,"cell":0,"contents":66,"code":true,"data":false,"entry":false,"run":false,"stopped":false,"what":false}`, with `cell` null for data
+2. report the lamps as JSON. The sketch uses `{"bank":1,"offset":512,"cell":0,"contents":66,"code":true,"data":false,"entry":false,"run":false,"stopped":false,"what":false}`, with `cell` null for data, and everything dark in the TERMINAL position. Turning the switch should be possible in the list of keys and buttons too
 3. stop a program that never ends, after a given number of instructions
 
 ## Left to the implementer

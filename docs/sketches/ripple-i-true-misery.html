@@ -25,6 +25,7 @@ code { font-family: var(--font-mono); }
 .keys{display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:12px;margin-top:14px}
 .keys button{height:76px;font-size:28px;font-weight:500;background:#F1EFE8;color:#2C2C2A;border:0;border-bottom:5px solid #B4B2A9}
 .keys button:hover{background:#D3D1C7}
+.sw{display:flex;margin-top:10px}.sw button{border-color:#888780;border-radius:0;font-size:12px;color:#D3D1C7;padding:4px 14px}.sw button:first-child{border-radius:6px 0 0 6px}.sw button:last-child{border-radius:0 6px 6px 0;border-left:0}.sw button[aria-pressed=true]{background:#F1EFE8;color:#2C2C2A}
 .hw{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
 .hw button{height:42px;background:#444441;color:#F1EFE8;border:1px solid #888780}
 .hw button:hover{background:#5F5E5A}
@@ -34,6 +35,7 @@ code { font-family: var(--font-mono); }
 <div class="bar"><button id="auto">Enter 21 + 21 for me</button><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sub" checked> Subtitles</label><span style="flex:1"></span><span>Presses: <b id="count" style="font-weight:500;color:var(--text-primary)">0</b></span></div>
 <div class="panel">
 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><span style="font-size:22px;font-weight:500;font-family:var(--font-mono)">Ripple I</span><span style="font-size:12px;color:#D3D1C7;text-align:right">Royal Institute of Unnecessary Computing</span></div>
+<div class="sw" role="group" aria-label="Where the monitor listens"><button id="swp" aria-pressed="true">Panel</button><button id="swt" aria-pressed="false">Terminal</button></div>
 <svg id="disp" viewBox="0 0 640 214" style="width:100%;display:block;margin-top:8px" role="img" aria-label="Panel lamps"></svg>
 <div class="keys"><button id="k0">0</button><button id="k1">1</button><button id="ke">Enter</button></div>
 <div class="hw"><button id="stop">Stop</button><button id="step">Step</button><button id="reset">Reset</button></div>
@@ -58,9 +60,10 @@ const SIZE=64000,BANKS={C:2,D:4},NOP=[66,0,0,0];
 let sp,bk,at,f,en='',code={[65536+63999]:[20,0,4,3]},mem={},r=[],run=0,auto=0,n=0,stopped=false,halted=false,what=false,test=false,msg='';
 const K=(b,o)=>b*65536+o,cell=()=>sp=='C'?(code[K(bk,at)]||NOP)[f]:mem[K(bk,at)]||0;
 const X=i=>168+i*28+Math.floor(i/4)*8;
-const lamp=(x,y,on,s)=>`<circle cx="${x}" cy="${y}" r="${s}" fill="${on||test?'#E24B4A':'#501313'}" stroke="#888780"/>`;
+const lamp=(x,y,on,s)=>`<circle cx="${x}" cy="${y}" r="${s}" fill="${test||on&&!term?'#E24B4A':'#501313'}" stroke="#888780"/>`;
 const txt=(x,y,t,a='middle')=>`<text x="${x}" y="${y}" text-anchor="${a}" style="font:12px var(--font-sans);fill:#D3D1C7">${t}</text>`;
-const lamps=()=>({bank:bk,offset:at,cell:sp=='C'?f:null,contents:en?parseInt(en.slice(-16),2):cell(),code:sp=='C',data:sp=='D',entry:!!en,run:!!run,stopped,what});
+let term=false;
+const lamps=()=>term?{bank:0,offset:0,cell:null,contents:0,code:false,data:false,entry:false,run:false,stopped:false,what:false}:({bank:bk,offset:at,cell:sp=='C'?f:null,contents:en?parseInt(en.slice(-16),2):cell(),code:sp=='C',data:sp=='D',entry:!!en,run:!!run,stopped,what});
 const CMD=/^(0|10|1100|1101|1110|1111)([01]*)$/;
 function split(e){const m=CMD.exec(e);if(!m)return null;const d=m[2].replace(/^0+/,'');return{c:m[1],raw:m[2],v:d.length>16?99999:d?parseInt(d,2):0}}
 function draw(){
@@ -72,7 +75,7 @@ function draw(){
  let s=msg;
  if(en){const p=split(en);s=!p?en+' … keep going':p.v>65535?'That number no longer fits. Enter will get you a What?, and nothing else.':({'0':'Write ','10':'Go to offset ','1100':'Code, bank ','1101':'Data, bank ','1110':'Run from here','1111':'Continue'})[p.c]+(p.c.length==4&&p.c>'1101'?(p.raw?' … but with something extra, so this will be a What?':''):p.v+(p.v>9?' ('+H(p.v)+')':''))}
  else if(!s)s=(sp=='C'?'Code ':'Data ')+bk+':'+H(at)+(sp=='C'?', '+F[f]+',':'')+' holds '+cell()+'.';
- $('say').textContent=$('sub').checked?s:'';
+ $('say').textContent=!$('sub').checked?'':term&&!test?'The monitor is listening at the terminal, which this sketch does not have. Its prompt would say ['+(sp=='C'?'I ':'D ')+bk+':'+H(at)+'].':s;
 }
 function no(m){what=true;msg=m;return false}
 function next(wrote){if(sp=='C'&&f<3){f++;return true}if(at+1>=SIZE)return wrote||no('What? That was the last place in this bank.');f=0;at++;return true}
@@ -85,7 +88,7 @@ function enter(){const e=en;en='';if(!e)return next();const p=split(e);
  if(p.c=='0'){if(sp=='C'&&!f&&p.v>255)return no('What? No opcode is that large. Nothing happened.');if(sp=='C')(code[K(bk,at)]=code[K(bk,at)]||[...NOP])[f]=p.v;else mem[K(bk,at)]=p.v;return next(true)}
  if(p.c=='10'){if(p.v>=SIZE)return no('What? A bank ends at F9FF.');at=p.v;f=0;return true}
  const s=p.c=='1100'?'C':'D';if(p.v>=BANKS[s])return no('What? There is no such bank in this machine.');sp=s;bk=p.v;f=0}
-function press(k){if(run||test)return;n++;what=false;msg='';if(halted){what=true;msg='The machine has halted. Only Reset will help.'}else if(k=='e')enter();else en=(en+k).slice(0,64);draw()}
+function press(k){if(run||test||term)return;n++;what=false;msg='';if(halted){what=true;msg='The machine has halted. Only Reset will help.'}else if(k=='e')enter();else en=(en+k).slice(0,64);draw()}
 const save=()=>r.forEach((v,i)=>mem[K(3,256+i)]=v),load=()=>{for(let i=0;i<32;i++)r[i]=mem[K(3,256+i)]||0;r[0]=0};
 function one(){const i=code[K(r[2],r[1])]||NOP,[o,a,b,c]=i,g=x=>x?r[x]:0,w=(x,v)=>{if(x)r[x]=v&65535},s=x=>x>32767?x-65536:x;let pc=r[1],pb=r[2],j=pc+1,jb=pb;
  if(o==1)w(a,g(b)+g(c));else if(o==2)w(a,g(b)-g(c));else if(o==10)w(a,g(b)+c);else if(o==14)w(a,b);else if(o==26)w(a,Math.imul(g(b),g(c)));
@@ -109,7 +112,9 @@ function reset(cold){clearInterval(run);clearInterval(auto);run=auto=0;en='';sto
 $('reset').onclick=()=>reset();$('sub').onchange=draw;
 const b=v=>v?v.toString(2):'',L=[[14,7,21,0],[1,5,7,7],[25,0,0,0]];
 const SCRIPT='10'+b(512)+'e'+L.flat().map(v=>v?'0'+b(v)+'e':'e').join('')+'10'+b(512)+'e1110e';
-$('auto').onclick=()=>{reset(true);const q=[...SCRIPT],q2=[...('1101'+b(3)+'e10'+b(261)+'e')];
+function turn(t){if(test)return;term=t;en='';f=0;what=false;msg='';$('swp').setAttribute('aria-pressed',!t);$('swt').setAttribute('aria-pressed',t);draw()}
+$('swp').onclick=()=>turn(false);$('swt').onclick=()=>turn(true);
+$('auto').onclick=()=>{if(term)turn(false);reset(true);const q=[...SCRIPT],q2=[...('1101'+b(3)+'e10'+b(261)+'e')];
  auto=setInterval(()=>{if(test||run)return;if(q.length)press(q.shift());else if(stopped&&q2.length)press(q2.shift());else{clearInterval(auto);auto=0;msg='Data 3:0105 is where RV0 was saved. It holds 42.';draw()}},90)};
 document.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key=='0'||e.key=='1')press(e.key);else if(e.key=='Enter'&&!/BUTTON|INPUT/.test(e.target.tagName)){e.preventDefault();press('e')}});
 reset(true);
