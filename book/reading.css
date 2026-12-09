@@ -46,3 +46,7 @@ pre.session .prompt { color: #7fa77f; } pre.session b { color: #f1f7e8; font-wei
 pre.session .button { display: inline-block; padding: 0 .6rem; border: 1px solid #e89a76; border-radius: 4px; color: #e89a76; font: 600 .78rem/1.5 "Avenir Next", system-ui, sans-serif; }
 pre.session .typing { color: #d9c98a; font-style: italic; }
 header .device { font-size: 2rem; font-weight: 700; letter-spacing: -.065em; color: var(--accent); margin-bottom: .6rem; }
+svg.lamps { display: block; width: 100%; height: auto; font-family: "Helvetica Neue", Arial, sans-serif; font-weight: 700; letter-spacing: .06em; }
+.keys td { font-family: Menlo, "DejaVu Sans Mono", monospace; font-size: .82rem; line-height: 1.9; } .keys td + td { font-family: inherit; font-size: .88rem; }
+.keys b { color: var(--accent); } kbd { display: inline-block; padding: 0 .45rem; border-radius: 3px; font: 700 .78rem/1.5 "Avenir Next", system-ui, sans-serif; }
+kbd.enter { background: #ce572f; color: #fff; margin-right: .5rem; } kbd.button { background: #3b463f; color: #f2edda; }

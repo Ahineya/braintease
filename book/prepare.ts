@@ -31,7 +31,10 @@ type Run = {
 };
 type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; returns: boolean; memory: number[][]; show: number[][]; keep: number };
 type Session = { where: string; caption: string; lines: { text: string; button: string; type?: string }[]; boot: boolean; expect: string[]; before: Session["lines"]; pieces?: string[] };
-type Block = { html: string } | { listing: Listing } | { programs: true } | { session: Session };
+/** Keys pressed on the front panel, and what its lamps showed afterwards. A line that begins with > is typed at the terminal. */
+type Lamps = { bank: number; offset: number; cell: number | null; contents: number } & Record<"code" | "data" | "entry" | "run" | "stopped" | "what", boolean>;
+type Panel = { where: string; caption: string; lines: { text: string; note: string }[]; before: Panel["lines"]; expect: string[]; presses?: number; lamps?: Lamps; terminal?: boolean; output?: string };
+type Block = { panel: Panel } | { html: string } | { listing: Listing } | { programs: true } | { session: Session };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const inline = (s: string) => esc(s)
@@ -66,6 +69,7 @@ function parseLine(raw: string, where: string): Line {
 const blocks: Block[] = [];
 const listings: Listing[] = [];
 const sessions: Session[] = [];
+const panels: Panel[] = [];
 const toc: { id: string; title: string; level: number }[] = [];
 // {{bank}} and friends stand for the size of the machine, so closing gap G1 is a one-line change above.
 const figures: Record<string, string> = {
@@ -119,6 +123,19 @@ for (let i = 0; i < lines.length; i++) {
       }
       blocks.push({ session });
       sessions.push(session);
+      continue;
+    }
+    if (lang === "panel") {
+      const panel: Panel = { where: `${section} / ${caption}`, caption, before: [], expect: [], lines: source.filter(l => l.trim()).map(l => { const [text, note] = l.split(";"); return { text: text!.trim(), note: note?.trim() ?? "" }; }) };
+      for (; lines[i + 1]?.startsWith("@"); i++) {
+        const [kind, ...rest] = lines[i + 1]!.slice(1).split(" ");
+        if (kind === "continue") { const previous = rest.length ? panels.find(p => p.caption === rest.join(" ")) : panels.at(-1); if (!previous) throw Error(`${panel.where}: no panel called ${rest.join(" ")}`); panel.before = [...previous.before, ...previous.lines]; }
+        else if (kind === "expect") panel.expect.push(...rest);
+        else if (kind === "presses") panel.presses = Number(rest[0]);
+        else throw Error(`${panel.where}: unknown directive @${kind}`);
+      }
+      blocks.push({ panel });
+      panels.push(panel);
       continue;
     }
     if (lang !== "asm" && lang !== "fragment") throw Error(`${section}: unknown listing kind ${lang}`);
@@ -348,7 +365,8 @@ try {
       if (JSON.stringify(result(clean)[key]) !== JSON.stringify(result(junk)[key])) throw Error(`${l.where}: its ${key} depend on registers the program never set`);
     l.run = clean;
   });
-  await tool("monitor driver", ["cargo", "build", "--release", "--locked", "--manifest-path", join(repo, "Cargo.toml"), "-p", "rvm", "--example", "book_console", "--target-dir", join(tools, "target")]);
+  await tool("monitor driver", ["cargo", "build", "--release", "--locked", "--manifest-path", join(repo, "Cargo.toml"), "-p", "rvm", "--example", "book_console", "--bin", "ripple-i", "--target-dir", join(tools, "target")]);
+  for (const p of panels) await operate(p);
   await mkdir(join(tools, "src"), { recursive: true });
   await symlink(join(repo, "src/ripple-asm"), join(tools, "src/ripple-asm")).catch(e => { if (e.code !== "EEXIST") throw e; });
   await Promise.all(listings.map((l, n) => throughMonitor(l, programs[n]!, join(work, `monitor-${n}`))));
@@ -479,6 +497,56 @@ function render(l: Listing): string {
   return html + (l.caption ? `<figcaption>${inline(l.caption)}</figcaption>` : "") + "</figure>";
 }
 
+/** Work the real front panel, and keep what its lamps and its terminal showed at the end. */
+async function operate(p: Panel) {
+  const lines = [...p.before, ...p.lines];
+  const requests = lines.map(l => l.text.startsWith(">") ? { tty: l.text.slice(1).trim() + "\r", advance: 1000 } : { press: l.text, advance: 1000 });
+  const process = Bun.spawn([join(tools, "target/release/ripple-i"), "--serve"], { stdin: new Blob([[{}, ...requests].map(r => JSON.stringify(r) + "\n").join("")]), stdout: "pipe", stderr: "pipe" });
+  const replies = (await new Response(process.stdout).text()).trim().split("\n").map(l => JSON.parse(l));
+  if (await process.exited || replies.length !== requests.length + 1) throw Error(`${p.where}: the panel stopped: ${await new Response(process.stderr).text()}`);
+  const bad = replies.find(r => r.error || r.fault);
+  if (bad) throw Error(`${p.where}: ${bad.error ?? bad.fault}`);
+  const last = replies.at(-1)!;
+  [p.lamps, p.terminal] = [last.lamps, last.terminal];
+  p.output = replies.slice(p.before.length + 1).map(r => r.output ?? "").join("").replaceAll("\r", "");
+  const lamps = last.lamps as Lamps;
+  const lit = ["code", "data", "entry", "run", "stopped", "what"].filter(k => lamps[k as "code"]);
+  const facts = [...lit, `at=${place({ bank: lamps.bank, at: lamps.offset })}`, `cell=${lamps.cell}`, `contents=${hex(lamps.contents)}`];
+  for (const want of p.expect) if (!facts.includes(want) && !(want === "dark" && !lit.length && p.terminal)) throw Error(`${p.where}: expected ${want}, the panel shows ${facts.join(" ")}`);
+  // What? must never light without the text saying so.
+  if (lamps.what && !p.expect.includes("what")) throw Error(`${p.where}: the panel says What?`);
+  const count = lines.filter(l => !l.text.startsWith(">")).reduce((n, l) => n + l.text.replace(/[A-Z]+/g, "").replace(/\s/g, "").length, 0);
+  if (p.presses !== undefined && p.presses !== count) throw Error(`${p.where}: the text says ${p.presses} presses, but there are ${count}`);
+}
+const panelWords = (l: Lamps) => [`bank ${l.bank.toString(2).padStart(4, "0")}`, `offset ${l.offset.toString(2).padStart(16, "0")}`, `contents ${l.contents.toString(2).padStart(16, "0")}`].join(", ");
+function drawPanel(l: Lamps, terminal: boolean) {
+  const lamp = (x: number, y: number, r: number, on: boolean) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${on ? "#ff6a35" : "#3a201d"}" stroke="${on ? "#ffc29b" : "#7d8f87"}" stroke-width="${on ? 2 : 1.2}"/>${on ? `<circle cx="${x}" cy="${y}" r="${r * .45}" fill="#ffd9a0"/>` : ""}`;
+  const word = (x: number, y: number, s: string, size = 12, anchor = "start", fill = "#e8e3cf") => `<text x="${x}" y="${y}" font-size="${size}" text-anchor="${anchor}" fill="${fill}">${s}</text>`;
+  const row = (n: number, y: number, r: number) => Array.from({ length: 16 }, (_, i) => lamp(236 + i * 31 + Math.floor(i / 4) * 12, y, r, !!(n >> (15 - i) & 1))).join("")
+    + [0, 1, 2, 3].map(g => `<path d="M${226 + g * 136} ${y + r - 1}v5h${113}v-5" fill="none" stroke="#7d8f87"/>`).join("");
+  const four = (y: number, on: (i: number) => boolean) => [0, 1, 2, 3].map(i => lamp(48 + i * 36, y, 8, on(i))).join("");
+  const status = (["code", "data", "entry", "run", "stopped", "what"] as const).map((k, i) => { const x = 48 + i * 122; return lamp(x, 244, 7, l[k]) + word(x + 14, 248.5, k === "what" ? "WHAT?" : k.toUpperCase()); }).join("");
+  return `<svg class="lamps" viewBox="0 0 776 272" role="img" aria-label="The front panel: ${terminal ? "all lamps dark, switch at terminal" : panelWords(l)}"><rect width="776" height="272" rx="5" fill="#1f3b3b"/>`
+    + word(36, 33, "PANEL", 12, "start", terminal ? "#93a39c" : "#e8e3cf") + `<rect x="90" y="18" width="54" height="22" fill="#0c1716" stroke="#7d8f87"/><rect x="${terminal ? 117 : 92}" y="20" width="25" height="18" fill="#8b9088"/>` + word(154, 33, "TERMINAL", 12, "start", terminal ? "#e8e3cf" : "#93a39c")
+    + word(36, 72, "BANK") + word(222, 72, "OFFSET") + four(94, i => !!(l.bank >> (3 - i) & 1)) + row(l.offset, 94, 8)
+    + word(36, 144, "CELL") + word(222, 144, "CONTENTS") + four(168, i => l.cell === i) + ["OP", "1", "2", "3"].map((s, i) => word(48 + i * 36, 192, s, 11, "middle")).join("") + row(l.contents, 172, 12)
+    + `<path d="M36 214H744" stroke="#7d8f87"/>` + status + `</svg>`;
+}
+function renderPanel(p: Panel): string {
+  const keys = p.lines.filter(l => !l.text.startsWith(">")).map(l => {
+    let start = true;
+    const pressed = l.text.split(/\s+/).map(t => {
+      if (t === "⏎") { start = true; return `<kbd class="enter">⏎</kbd>`; }
+      if (/^[A-Z]+$/.test(t)) { start = true; return `<kbd class="button">${t}</kbd>`; }
+      const html = start ? `<b>${t}</b>` : t;
+      start = false;
+      return html;
+    }).join(" ");
+    return `<tr><td>${pressed}</td>${p.lines.some(l => l.note) ? `<td>${inline(l.note)}</td>` : ""}</tr>`;
+  }).join("");
+  return `<figure>${keys && `<div class="scroll"><table class="keys">${keys}</table></div>`}${drawPanel(p.lamps!, p.terminal!)}${p.output ? `<pre class="session">${p.output.replace(/^\n/, "").split("\n").map(line => { const m = /^(\[\w \w+:\w{4}\]) ?(.*)$/.exec(line); return m ? `<span class="prompt">${m[1]}</span> <b>${esc(m[2]!)}</b>` : esc(line); }).join("\n")}</pre>` : ""}${p.caption && `<figcaption>${inline(p.caption)}</figcaption>`}</figure>`;
+}
+
 /** What the terminal showed. The reader's own typing follows the prompt, and is set in bold. */
 function renderSession(s: Session): string {
   const prompt = /\[\w \w+:\w{4}\] $/.exec(s.pieces![0]!)![0];
@@ -494,9 +562,9 @@ function renderSession(s: Session): string {
 }
 const chapterOf = (id: string) => toc.slice(0, toc.findIndex(t => t.id === id)).findLast(t => t.level === 1)!.title.split(" · ")[0]!;
 const programs = () => table(["Program", "Chapter"], listings.map(l => [...l.where.split(" / ").slice(0, 1), l.caption]).map(([id, caption]) => [`<a href="#${id}">${inline(caption!)}</a>`, chapterOf(id!)]));
-const body = blocks.map(b => "html" in b ? b.html : "programs" in b ? programs() : "session" in b ? renderSession(b.session) : render(b.listing)).join("\n");
+const body = blocks.map(b => "html" in b ? b.html : "panel" in b ? renderPanel(b.panel) : "programs" in b ? programs() : "session" in b ? renderSession(b.session) : render(b.listing)).join("\n");
 const contents = toc.map(t => `<li class="l${t.level}"><a href="#${t.id}">${inline(t.title)}</a></li>`).join("");
 const css = await Bun.file(join(here, "reading.css")).text();
 await mkdir(join(here, "dist"), { recursive: true });
 await Bun.write(join(here, "dist/The-Ripple-Machine-draft.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The Ripple Machine (draft)</title><style>${css}</style></head><body><header><code class="device">&lt;[+-]&gt;</code><small>Royal Institute of Unnecessary Computing</small><strong>The Ripple Machine</strong><em>Working draft</em></header><nav><ul>${contents}</ul></nav><main>${body}</main></body></html>`);
-console.log(`${listings.length} listings ran on RVM and matched the text; ${monitored} of them were also typed into the monitor, and ${sessions.length} sessions were recorded there. Wrote book/dist/The-Ripple-Machine-draft.html`);
+console.log(`${listings.length} listings ran on RVM and matched the text; ${monitored} of them were also typed into the monitor, and ${sessions.length} sessions were recorded there. The front panel was photographed ${panels.length} times. Wrote book/dist/The-Ripple-Machine-draft.html`);

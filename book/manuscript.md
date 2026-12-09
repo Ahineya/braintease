@@ -18,7 +18,7 @@ Every program in this manual was typed into a Ripple Machine while the manual wa
 
 # Part I | Unboxing
 
-A new computer is at its most mysterious in the first ten minutes. These two chapters are about those ten minutes: what you have bought, where it came from, and what happens when you switch it on.
+A new computer is at its most mysterious in the first ten minutes. These three chapters are about those ten minutes: what you have bought, where it came from, and what happens when you switch it on.
 
 # 1 | What You Have Bought
 
@@ -33,7 +33,7 @@ A new computer is at its most mysterious in the first ten minutes. These two cha
 - a text screen, forty columns by twenty-five, in sixteen colours
 - a picture screen, in all the colours you are likely to need
 - a disk
-- a front panel, with two buttons: STOP and RESET
+- a front panel, with forty-six lamps, three keys, three buttons and a switch
 - a monitor, already installed
 - this manual
 
@@ -53,7 +53,7 @@ You will meet these on every page, so here they are once, quickly. Each of them 
 | **offset** | how far into a bank something is |
 | **address** | a bank and an offset, written like this: `1:0200` |
 
-Addresses are written in **hexadecimal**, which is a way of counting that uses the letters A to F as extra digits. Chapter 3 explains it. Until then, treat them as names: `1:0200` is the place called one-two-hundred, and the monitor will always tell you which place you are in.
+Addresses are written in **hexadecimal**, which is a way of counting that uses the letters A to F as extra digits. Chapter 4 explains it. Until then, treat them as names: `1:0200` is the place called one-two-hundred, and the monitor will always tell you which place you are in.
 
 ## family | A Short Family History
 
@@ -87,7 +87,7 @@ You will notice, as you read, that the Ripple Machine does some things in its ow
 
 - **Cells hold sixteen bits, and no more.** On the original, the only way to empty a cell was to take one away from it until nothing was left. A larger cell would have held larger numbers, and taken longer to empty.
 - **Memory is divided into banks.** To reach a distant cell, the original had to walk to it. Dividing the walk into stages made it bearable.
-- **Code and data are kept apart.** Chapter 10 is about what that means, and about what can't go wrong because of it.
+- **Code and data are kept apart.** Chapter 11 is about what that means, and about what can't go wrong because of it.
 - **Instructions are laid out in an unusual order**, with a whole cell for each part. They were arranged for somebody passing by on foot.
 - **LOAD and STORE will only take registers.** The original had one routine for fetching two registers and bringing them back, and used it for adding. It was a good routine. So LOAD uses it too, and to the machine a LOAD is simply an ADD that goes for a walk.
 - **A bank has {{bank}} places**, and not some rounder number. This one has nothing to do with the tape. A picture 320 dots wide and 200 high has exactly {{bank}} dots, and the designer had a particular picture in mind.
@@ -98,7 +98,7 @@ None of this slows your machine down. It has kept the habits of a creature that 
 
 **Part II** is about the processor, and **Part III** about memory. Read them in order, at the machine. Everything after depends on them.
 
-**Part IV** is the outside world: the terminal, the screens, the disk, the keyboard and the clock. You can take its chapters in almost any order, but the mailbox in Chapter 18 comes before the keys in Chapter 19.
+**Part IV** is the outside world: the terminal, the screens, the disk, the keyboard and the clock. You can take its chapters in almost any order, but the mailbox in Chapter 19 comes before the keys in Chapter 20.
 
 **Part V** is the deep end. It is there when you want it.
 
@@ -112,31 +112,290 @@ Programs are printed as a table. The left-hand columns are what you type, and th
 
 >! A warning means that somebody has done it.
 
-# 2 | Switching It On
+# 2 | Forty-Six Lamps
 
 @epigraph The calculator alone would have sufficed. -- visitor to the Institute, correctly
 
-## on | The First Ten Seconds
+## lamps | Switching It On
 
-Switch on the machine. This is what you will see:
+Switch on the machine. Every lamp on the front panel lights up, all forty-six of them, for a little under a second. Enjoy it, because it won't look so busy again. It does this so that you can tell a lamp that is off from a lamp that is dead.
 
-```session | A Ripple Machine, freshly switched on
+Then nearly all of them go out, and this is left:
+
+```panel | A Ripple Machine, freshly switched on
 ```
-@boot
+@expect code at=1:0000 cell=0 contents=0042
+
+A computer with nothing in it has very little to say. But it is already telling you three things:
+
+- **where you are**, in Bank and Offset, and by the lamp marked Code
+- **which part of it you are looking at**, in Cell
+- **what is there**, in Contents, the large ones
+
+> If your Ripple Machine lives inside another computer, it may have come with a terminal and no panel. Nothing in the rest of the manual needs the panel, so you can go on to Chapter 3. We suggest that you read this one anyway, if only to find out what you were spared.
+
+## reading-lamps | Reading the Lamps
+
+The lamps in a row make a number. A lamp on its own can only say yes or no, so each one is worth twice as much as the lamp on its right. The last is worth 1, the one before it 2, then 4, then 8, then 16, and so on. To read the number, add up the ones that are lit.
+
+In Contents you can see two. One is second from the right, so it is worth 2. The other is seventh from the right. Count along: 1, 2, 4, 8, 16, 32, 64. Together they make 66.
+
+This way of writing numbers, with nothing but yes and no, is called **binary**. On paper we write 1 for a lamp that is lit and 0 for one that is dark. A single lamp is a **bit**. There are sixteen of them in a cell, and if all sixteen are lit, the number is 65,535, which is the largest that a cell can hold.
+
+The brackets underneath put the lamps into groups of four. You can use them without doing any sums at all. A group of four can only look sixteen different ways, and each way has a name:
+
+| Lamps | Name | Lamps | Name | Lamps | Name | Lamps | Name |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `0000` | `0` | `0100` | `4` | `1000` | `8` | `1100` | `C` |
+| `0001` | `1` | `0101` | `5` | `1001` | `9` | `1101` | `D` |
+| `0010` | `2` | `0110` | `6` | `1010` | `A` | `1110` | `E` |
+| `0011` | `3` | `0111` | `7` | `1011` | `B` | `1111` | `F` |
+
+So the groups in Contents say `0`, `0`, `4` and `2`. That is hexadecimal, the way this manual writes addresses, and `0042` is the same number as 66. Chapter 4 has more to say about it. For now, the table will do. After an evening or two you will stop looking at it.
+
+What is this `0042`? It is an instruction, and it means "do nothing". Code memory is full of it when you switch on. Nobody has left a program in the machine for you to try, so the first one will have to be yours.
+
+## three-keys | Three Keys
+
+There are three keys: **0**, **1** and **Enter**. Everything you want to say to the machine, you say with those.
+
+You press some zeros and ones, and then Enter. That is one **line**. While you are in the middle of a line, the lamp marked Entry is lit, and Contents shows what you have pressed so far, coming in from the right:
+
+```panel | Halfway through a line
+0 101
+```
+@expect entry contents=0005
+
+A line starts with a command, which says what you want. Some of the commands are followed by a number. In this chapter we leave a space between the two, and print the command in another colour, but there is no space key. The machine knows where one ends and the other begins.
+
+| You press | What happens |
+| --- | --- |
+| `0` *number* Enter | write the number here, and move on |
+| `10` *number* Enter | go to that offset |
+| `1100` *number* Enter | look at code, in that bank |
+| `1101` *number* Enter | look at data, in that bank |
+| `1110` Enter | run the program that begins here |
+| `1111` Enter | continue the program that was stopped |
+| Enter by itself | move on |
+
+Notice that the thing you will do most, writing, has the shortest command. That is the last time this panel will try to make your life easier.
+
+Let us go somewhere. Programs in this manual begin at offset `0200`. The table above turns that into lamps: `0000 0010 0000 0000`. You can leave out the zeros at the front:
+
+```panel | Going to 0200
+10 1000000000 ⏎
+```
+@expect code at=1:0200 cell=0 contents=0042
+
+One lamp is lit in Offset, in the second group. There is another `0042` here, because there is one everywhere.
+
+## cells-of | Four Cells at a Time
+
+An instruction is made of four cells. The first says what to do, and the other three say what to do it with. The Cell lamps show which of the four is in front of you: OP is the first, and then 1, 2 and 3.
+
+When you write a number, the panel moves on to the next cell by itself. After cell 3, it goes on to OP in the next instruction. Let us write the number 14, which is `1110`:
+
+```panel | One cell written
+0 1110 ⏎
+```
+@continue
+@expect code at=1:0200 cell=1 contents=0000
+
+The machine doesn't show you what you have written. It shows you what is in the *next* place, because that is where you are now. This catches everybody once.
+
+If you want to leave a cell as it is, press Enter by itself, and the panel moves on without changing anything. That is also how you read through a program to see what is there.
+
+## first-forty-two | Twenty-One and Twenty-One
+
+We are going to add 21 and 21. It takes three instructions:
+
+| Place | What it says | OP | 1 | 2 | 3 |
+| --- | --- | --- | --- | --- | --- |
+| `0200` | put 21 in register `A0` | `1110` | `111` | `10101` | `0` |
+| `0201` | add `A0` to itself, and put the answer in `RV0` | `1` | `101` | `111` | `111` |
+| `0202` | stop, so that we can look | `11001` | `0` | `0` | `0` |
+
+A register is a cell inside the processor. Each of them has a number: `A0` is 7, which is `111`, and `RV0` is 5, which is `101`. You will also find 21 in there, as 16 and 4 and 1.
+
+You know everything that you need. Empty cells already hold 0, so for those just press Enter. If you have been trying things out here, and are not sure that they are empty, write a 0 in them instead:
+
+```panel | The first sum
+10 1000000000 ⏎             ; go to 0200
+0 1110 ⏎ 0 111 ⏎ 0 10101 ⏎ ⏎ ; put 21 in A0
+0 1 ⏎ 0 101 ⏎ 0 111 ⏎ 0 111 ⏎ ; add it to itself
+0 11001 ⏎ ⏎ ⏎ ⏎             ; stop
+10 1000000000 ⏎             ; back to 0200
+1110 ⏎                      ; run
+```
+@presses 78
+@expect code stopped at=1:0202 cell=0 contents=0019
+
+The lamp marked Stopped is lit. The program ran, reached the third instruction, and stopped there, as it was told to. This took the machine a good deal less than a millionth of the time that it took you.
+
+Where is the answer?
+
+There isn't a command for looking at registers. But when a program stops, its registers are written down in data memory, in bank 3, one after another, beginning at `0100`. `RV0` is number 5, so it is at `0105`. We only have to go there and look:
+
+```panel | The answer
+1101 11 ⏎       ; data, bank 3
+10 100000101 ⏎  ; offset 0105
+```
+@continue
+@presses 97
+@expect data stopped at=3:0105 cell=null contents=002A
+
+Three lamps. They are worth 32, 8 and 2.
+
+That is 42.
+
+It took ninety-seven presses. You could have done this sum in your head, and faster. That is true of every first sum on every computer, and nobody has ever minded.
+
+Before you go on, sit and look at them for a moment. Nobody typed that number in. You put a few instructions into an empty machine, one lamp at a time, and it worked out something that wasn't there before. Every program in the world is this, with more lamps.
+
+## what | What?
+
+Sooner or later the lamp marked **What?** will light. It means: *that was not possible, and nothing has happened.* Here, on a machine that has just been switched on, we have asked to look at code in bank 7. There are only two banks of code:
+
+```panel | A misunderstanding
+1100 111 ⏎
+```
+@expect code what at=1:0000
+
+We are still where we were. The lamp goes out when you press the next key. It lights when
+
+- you press Enter in the middle of a command
+- the number is too large for a cell, or too large for an OP, which must be less than 256
+- the place doesn't exist
+- you ask it to run data
+- you ask it to continue, or press STEP, and nothing has been stopped.
+
+It does not say which. The Institute has had letters about this.
+
+There is no key for taking back a wrong bit, either. If you notice a mistake before you have pressed Enter, the way out is to make it worse. Press `1` seventeen times, and then Enter. No line that ends like that is possible, so you will get a What?, and nothing will have been changed.
+
+If you notice it after Enter, then it has been written. Go back to the beginning of that instruction with `10`, press Enter by itself until you reach the cell, and write it again.
+
+>* Press slowly and say the bits aloud. People will look at you, but people were going to look at you anyway.
+
+## panel-buttons | Three Buttons
+
+Below the keys are three buttons. They are not like the keys. They are connected straight to the machine, and they work whatever it is doing.
+
+To see why that matters, here is a program that never ends. It is a single instruction, which says "go to this instruction":
+
+```panel | A program that never ends
+1100 1 ⏎                    ; we were looking at data: back to code, bank 1
+10 1000000000 ⏎             ; go to 0200
+0 10011 ⏎ 0 ⏎ 0 1 ⏎ 0 1000000000 ⏎ ; "go to bank 1, offset 0200"
+10 1000000000 ⏎             ; back to 0200
+1110 ⏎                      ; run
+```
+@continue The answer
+@expect code run at=1:0200 contents=0013
+
+This time we wrote the 0 in cell 1 ourselves, because there was still something there from the sum.
+
+Run is lit, and will stay lit. While a program is running the three keys do nothing, so you can press Enter as much as you like.
+
+**STOP** stops the program where it stands:
+
+```panel | Saved by a button
+STOP
+```
+@continue
+@expect code stopped at=1:0200 contents=0013
+
+The program doesn't know that this has happened. You could look around, or change something, and then press `1111` and Enter, and it would carry on.
+
+**STEP** carries out one instruction of a stopped program, and stops again. It is the best way to find out what an instruction really does. In this program, it goes from `0200` to `0200`, which is at least easy to follow.
+
+**RESET** is for when everything else has failed. A program can stop the whole machine, by accident or on purpose. The instruction for that is HALT, and its number is 0. After a HALT, every key you press gets a What?, and so do STOP and STEP. Press RESET, and the lamps all light up, as they did when you switched on, and you are back at `1:0000`.
+
+RESET doesn't touch your program. It is still where you put it. Only switching off the machine makes it forget.
+
+## switch | The Switch
+
+There is one thing on the panel that we have not mentioned. It is at the top, on the left, and it has two positions: PANEL and TERMINAL.
+
+We thought it best not to bring it up before now.
+
+If the 42 is still in your lamps, or you feel like putting it back there, do this:
+
+```panel | The other way
+TERMINAL
+> D 3:0105
+```
+@continue The answer
+@expect dark
+
+The lamps have gone out, and the keys have stopped working. And on the terminal, the machine has told you its name and is waiting for you to type. With letters. On a keyboard. With a Backspace.
+
+It is the same machine, and it is in the same place. The panel was looking at `3:0105`, so the terminal is, too. We asked to see what was there, and it said `002A`, without making us count anything.
+
+You can turn the switch back whenever you like, and both sides will always agree about where you are. Your programs don't care which way it points. They can use the terminal and the screens in either position.
+
+The rest of this manual is written for the terminal. But it is worth remembering that you can do all of it from here. Everything in this book, the pictures and the interrupts and the two programs at once, could be put in with three keys. People used to do it. Some of them were even cheerful.
+
+## panel-card | The Panel on One Page
+
+Most significant lamp on the left. Zeros at the front of a number make no difference, and no number at all means 0.
+
+| You press | What happens |
+| --- | --- |
+| `0` *number* Enter | write the number here, and move on |
+| `10` *number* Enter | go to that offset, in this bank |
+| `1100` *number* Enter | look at code, in that bank, at this offset |
+| `1101` *number* Enter | look at data, in that bank, at this offset |
+| `1110` Enter | run from here |
+| `1111` Enter | continue the stopped program |
+| Enter by itself | move on |
+| STOP | stop the program that is running |
+| STEP | carry out one instruction of a stopped program |
+| RESET | wake the machine, and go to code `1:0000`. Memory is kept |
+
+| Lamp | What it means |
+| --- | --- |
+| Code, Data | which kind of memory you are looking at |
+| Entry | you are in the middle of a line |
+| Run | a program is running |
+| Stopped | a program has been stopped, and can be continued |
+| What? | that was not possible, and nothing has happened |
+
+The registers of a stopped program are in data bank 3, from `0100` to `011F`, in order.
+
+## panel-exercises | Exercises
+
+1. Light all sixteen Contents lamps. You don't need to write anything to memory.
+2. Change the first sum so that it adds 33 and 33. What is the smallest number of presses, counting from just after a RESET? Which lamps does the answer light?
+3. Enter the program that never ends, run it, stop it, and use STEP a few times. Then write something else over it and continue.
+4. The commands are `0`, `10`, `1100`, `1101`, `1110` and `1111`. None of them is the beginning of another. What would go wrong if one were?
+5. How many presses would it take to enter the longest program in this manual? Don't do it. Estimate.
+
+# 3 | The Terminal Side
+
+@epigraph I had not realised how tired my finger was. -- owner, on turning the switch
+
+## on | The Monitor
+
+Turn the switch to TERMINAL, if you haven't already, and press RESET, so that we all start from the same place. This is what you will see:
+
+```session | The terminal, after a RESET
+ ^RESET
+```
 @expect RIPPLE I  /  RESIDENT MONITOR
 @expect NOP
 
-> If your Ripple Machine lives inside another computer, as most of them do nowadays, you switch it on by starting the program `rvm/examples/riplix16/run.command`. Add `--visual` when you get to the pictures in Chapter 16.
+> If your Ripple Machine lives inside another computer, as most of them do nowadays, you switch it on by starting the program `rvm/examples/riplix16/run.command`. Add `--visual` when you get to the pictures in Chapter 17.
 
-That is the monitor. Ripple I is the full name of your machine. The "I" was added by somebody who hoped that there would be a II. The last line is the **prompt**. It is waiting for you to type something and press Return.
+That is the monitor, introducing itself. Ripple I is the full name of your machine. The "I" was added by somebody who hoped that there would be a II. The last line is the **prompt**. It is waiting for you to type something and press Return.
 
 The prompt says where you are. `I` means that you are looking at instructions, and `1:0000` is the place: bank 1, offset 0000. Wherever you go, the prompt goes with you, so when you are lost, read it.
 
-The two lines above the prompt show what is in that place, and the answer is NOP. NOP means "do nothing". Code memory is full of it when you switch on. Nobody has left a program in the machine for you to try, so the first one will have to be yours.
+The two lines above the prompt show what is in that place, and the answer is NOP. That is the "do nothing" you met on the panel as `0042`. The number is still there, at the beginning of the line above, but now somebody is reading it for you.
 
 ## first-sum | The First Sum
 
-We are going to add 21 and 21. The place set aside for your programs begins at `I 1:0200`, so go there, and type these numbers exactly as they are. `W` means write, and `G` means go. Don't worry about what the numbers mean. By Chapter 5 you will be able to read them:
+We are going to add 21 and 21 again. The place set aside for your programs begins at `I 1:0200`, so go there, and type these numbers exactly as they are. `W` means write, and `G` means go. Don't worry about what the numbers mean. By Chapter 6 you will be able to read them:
 
 ```session | The first sum
 I 1:0200
@@ -151,11 +410,11 @@ G 1:0200
 
 The machine printed a star.
 
-This may not be what you were hoping for, so let us explain. The program added 21 and 21, got 42, and sent 42 to the terminal. The terminal doesn't print numbers, it prints characters, and the character whose number is 42 happens to be the star. Chapter 13 has more to say about this.
-
-You could have done this sum in your head, and faster. That is true of every first sum on every computer, and nobody has ever minded.
+This may not be what you were hoping for, so let us explain. The program added 21 and 21, got 42, and sent 42 to the terminal. The terminal doesn't print numbers, it prints characters, and the character whose number is 42 happens to be the star. Chapter 14 has more to say about this.
 
 Two things about the typing. After each `W`, the monitor moves on to the next place by itself, and shows you what is there, so you can type one line after another without saying where each of them goes. And you can leave out zeros at the front of a number, and zeros at the end of a line. The monitor fills in the rest.
+
+> If you have come straight from the panel, the monitor will show you some other instructions along the way, and not NOPs. That is your program from Chapter 2, still in memory. You are writing over it.
 
 >* If you got something other than a star, or nothing at all, look at what you typed. The next section shows you how.
 
@@ -198,7 +457,7 @@ In hexadecimal, 66 is written `42`. We hope you will agree that getting 42 at la
 
 ## own | Seeing the Answer
 
-Stars and letters are all very well, but it would be nice to see the number. Here is the same sum again. This time it prints nothing, and stops instead:
+Stars and letters are all very well, but it would be nice to see the number. Here is the same sum again. This time it prints nothing, and stops instead. The first three lines are the program that you put in with the lamps. It took ninety-seven presses then:
 
 ```session | The same sum, with the answer showing
 I 1:0200
@@ -215,7 +474,7 @@ C
 
 The third instruction is BRK, "break", which stops the program and calls the monitor. While it is stopped you can look at anything you like.
 
-`REGS` shows the thirty-two registers. Find the one called `RV0`. It says `002A`, which is how 42 looks in hexadecimal: your program worked it out and left it there. The other registers hold whatever the last user left in them, and the last user was the monitor. They are not interesting, and you needn't worry about them.
+`REGS` shows the thirty-two registers, so you don't have to go to bank 3 and look for them, although you still can. Find the one called `RV0`. It says `002A`, which is how 42 looks in hexadecimal: your program worked it out and left it there. The other registers hold whatever the last user left in them, and the last user was the monitor. They are not interesting, and you needn't worry about them.
 
 `C`, for "continue", lets the program carry on. Its last instruction sends it back to the monitor, and that is the end.
 
@@ -245,9 +504,9 @@ After the first step, register `A0` holds `0015`. After the second, `RV0` holds 
 
 If you ever want to know what an instruction does, this is the way to find out. Type it in, put a BRK before it, and step. The machine is never wrong about itself.
 
-## buttons | Two Buttons
+## buttons | The Same Three Buttons
 
-Sooner or later you will write a program that does not stop. Here is a very short one. It is a single instruction, which says "go to this instruction":
+The buttons on the front panel work from this side as well. STEP does the same as typing `S`. Here is the program that never ends, again, and what it looks like from the terminal:
 
 ```session | A program that never ends
 I 1:0200
@@ -261,9 +520,9 @@ C
 
 When you type `G`, nothing comes back. The machine is busy, and it will be busy for ever.
 
-That is what the **STOP** button is for. It works no matter what the program is doing, and it is perfectly safe. The program is stopped where it stands, as if it had met a BRK, and the monitor shows you where. Here we have written a different instruction over the endless one, and typed `C` to continue. The program ended at once. It never knew what it had been saved from.
+Then we pressed **STOP**. The program was stopped where it stood, as if it had met a BRK, and the monitor showed us where. Here we have written a different instruction over the endless one, and typed `C` to continue. The program ended at once. It never knew what it had been saved from.
 
-The other button is **RESET**. You need it when a program has stopped the machine itself, monitor and all. The instruction HALT does that, and its number is zero:
+You need **RESET** when a program has stopped the machine itself, monitor and all. This is what a HALT looks like:
 
 ```session | Stopping the whole machine
 I 1:0200
@@ -278,7 +537,7 @@ RESET wakes the monitor, and puts everything that belongs to it back in order. Y
 
 > On an ordinary keyboard, STOP is Ctrl+] or F5, and RESET is F6. On some keyboards you have to hold down Fn as well.
 
-Switching the machine off is another matter. Memory forgets everything when the power goes. Only the disk remembers, and that has to wait until Chapter 17.
+Switching the machine off is another matter. Memory forgets everything when the power goes. Only the disk remembers, and that has to wait until Chapter 18.
 
 ## mistakes-monitor | When It Doesn't Understand
 
@@ -329,7 +588,7 @@ Somewhere inside your Ripple Machine is the part that does the work. It knows ab
 
 We start with the numbers the processor works on, then meet its thirty-two registers, take an instruction apart, and put a few dozen of them back together into programs. By the end you will have written a recursive one, and you will have translated some of them into numbers by hand, with a pencil. It is slower than any other way of programming and there is no better way to find out what a computer is.
 
-# 3 | Numbers in Sixteen Bits
+# 4 | Numbers in Sixteen Bits
 
 @epigraph The machine holds no opinion about whether your number is negative. -- from the warranty card
 
@@ -375,9 +634,9 @@ What happens when you add one to 65,535? There is no room for a seventeenth bit,
 
 You have not been introduced to these instructions yet. Read the right-hand column and trust it for now. Every listing in this manual has a comment on every line, because a program at this level says *how* and never says *why*.
 
-The last one is BRK, which you met in Chapter 2. Type `REGS` when the program stops, and you will see all the registers exactly as it left them. The panel under each listing shows the ones worth looking at.
+The last one is BRK, which you met in Chapter 3. Type `REGS` when the program stops, and you will see all the registers exactly as it left them. The panel under each listing shows the ones worth looking at.
 
-This is called **wrapping**, and it works like the mileage counter in a car: after all nines come all zeros, and if you drive backwards from zero you get all nines. The machine does not stop or complain, and it does not leave a note. If a result might not fit, checking is your job. Chapter 6 shows how to notice, and how to use two cells for numbers that need them.
+This is called **wrapping**, and it works like the mileage counter in a car: after all nines come all zeros, and if you drive backwards from zero you get all nines. The machine does not stop or complain, and it does not leave a note. If a result might not fit, checking is your job. Chapter 7 shows how to notice, and how to use two cells for numbers that need them.
 
 ## negative | Below Zero
 
@@ -430,7 +689,7 @@ A few instructions do have to pick a side, and they are worth learning as a list
 3. A cell holds `C000`. What is it as an unsigned number, and as a signed one? What do the two answers add up to if you ignore the minus sign, and why?
 4. What is 40,000 + 40,000 on this machine? Work it out on paper both ways, as 40,000 + 40,000 − 65,536 and in hex.
 
-# 4 | Thirty-Two Registers
+# 5 | Thirty-Two Registers
 
 @epigraph Register R0 is guaranteed for the life of the machine to contain nothing. -- from the warranty card
 
@@ -464,7 +723,7 @@ Always use the names. The machine only ever sees the numbers, and you are not th
 
 Some of those descriptions are laws, built into the processor. Others are only good manners. It is useful to know which is which, because you can break manners if you have a reason.
 
-**The laws.** `R0` is always zero. `PC` and `PCB` always say where the machine is. When you call a subroutine, the bank you came from always goes into `RAB`. When you copy an instruction between code memory and the registers, it always travels in `X0` to `X3`, as Chapter 11 explains. And when the processor is interrupted, which it won't be until Chapter 20, it can switch `SB`, `SP` and `FP` to a spare stack.
+**The laws.** `R0` is always zero. `PC` and `PCB` always say where the machine is. When you call a subroutine, the bank you came from always goes into `RAB`. When you copy an instruction between code memory and the registers, it always travels in `X0` to `X3`, as Chapter 12 explains. And when the processor is interrupted, which it won't be until Chapter 21, it can switch `SB`, `SP` and `FP` to a spare stack.
 
 **The manners.** Everything else. The processor does not know that `A0` is an argument or that `S2` is meant to be saved. You could keep your return values in `T5` and your temporaries in `GP` and the machine would not say a word. The next person to read the program would, and in a month the next person is you.
 
@@ -500,9 +759,9 @@ The **program counter**, `PC`, holds the address of the instruction being carrie
 ```
 @after T0=0x0202
 
-The first instruction is at `0200`, the MOVE is two further on, and so the answer is `0202`. You could have predicted that from the monitor's prompt, and the program worked it out by itself. Type the same four instructions in at `1:0300` and it will say `0302`. Chapter 8 does something useful with that.
+The first instruction is at `0200`, the MOVE is two further on, and so the answer is `0202`. You could have predicted that from the monitor's prompt, and the program worked it out by itself. Type the same four instructions in at `1:0300` and it will say `0302`. Chapter 9 does something useful with that.
 
->! You can also *write* to `PC` with an ordinary instruction, and you should not. The machine puts your number in `PC`, finishes the instruction, and then moves on to the next address as it always does, so you land one past the place you asked for. There are proper instructions for jumping. Chapters 7 and 8 are about them.
+>! You can also *write* to `PC` with an ordinary instruction, and you should not. The machine puts your number in `PC`, finishes the instruction, and then moves on to the next address as it always does, so you land one past the place you asked for. There are proper instructions for jumping. Chapters 8 and 9 are about them.
 
 ## poweron | What Is in Them at First?
 
@@ -512,9 +771,9 @@ A program should not assume anything about a register it has not set itself, apa
 
 1. What does `SUB T0, T0, T0` do? Find two more single instructions that leave the same result.
 2. What does `ADD R0, T0, T1` do? Is there any reason to write it?
-3. Swap `T0` and `T1` using `T2` as a spare. Then look up XOR in Chapter 6 and do it without a spare.
+3. Swap `T0` and `T1` using `T2` as a spare. Then look up XOR in Chapter 7 and do it without a spare.
 
-# 5 | Anatomy of an Instruction
+# 6 | Anatomy of an Instruction
 
 @epigraph Nothing in this machine is hidden. It is merely very small. -- engraved inside the lid
 
@@ -531,7 +790,7 @@ The **opcode** is a number that says what to do. The three **operands** say what
 
 The example above reads: opcode `000A`, which is ADDI; first operand `000F`, which is register 15, also known as `T0`; second operand `000F`, the same register again; third operand `0001`, the number one. In other words, `ADDI T0, T0, 1`: add one to `T0` and put the result in `T0`.
 
-Programs live in their own memory, separate from data, and there each *address* holds one complete instruction. `1:0200` is the first instruction of your program, all four cells of it, and `1:0201` is the second. You never have to multiply by four, and you can't land in the middle of an instruction. Chapter 10 says more about the two memories.
+Programs live in their own memory, separate from data, and there each *address* holds one complete instruction. `1:0200` is the first instruction of your program, all four cells of it, and `1:0201` is the second. You never have to multiply by four, and you can't land in the middle of an instruction. Chapter 11 says more about the two memories.
 
 ## shapes | What the Operands Mean
 
@@ -555,7 +814,7 @@ The last letter is a useful clue. ADD works on registers. ADDI is "add immediate
 
 ## byhand | Assembling by Hand
 
-The words are for you. The machine needs the numbers. Turning one into the other is called **assembling**, and for a small program all it takes is this table, the register table from Chapter 4, and a pencil.
+The words are for you. The machine needs the numbers. Turning one into the other is called **assembling**, and for a small program all it takes is this table, the register table from Chapter 5, and a pencil.
 
 | Code | Name | Code | Name | Code | Name | Code | Name |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -629,17 +888,17 @@ For as long as it is running, the processor repeats three steps:
 That is all. It doesn't look ahead, and it doesn't know where your program ends. After the last instruction you wrote, it will cheerfully fetch whatever comes next. So a program needs an ending, and there are three to choose from:
 
 - **BRK** stops the program where you can look at it, and gives you back the monitor. Use it when you want to see what happened. Nearly every program in this manual ends this way.
-- **RET** goes back to whoever called. `G` calls your program, so RET takes you back to the monitor. It works as long as the program has not lost its way back, which is a story for Chapter 8.
+- **RET** goes back to whoever called. `G` calls your program, so RET takes you back to the monitor. It works as long as the program has not lost its way back, which is a story for Chapter 9.
 - **HALT** stops the whole machine, monitor and all. Only the RESET button will wake it. Use it when you mean it.
 
 ## anatomy-exercises | Exercises
 
 1. Assemble `LI A0, 100`, `SUB T3, A0, T0` and `BRK` by hand.
-2. What does `0004 0011 000F 0000` do? There is a name for that in Chapter 4, although the shorthand there uses a different opcode.
+2. What does `0004 0011 000F 0000` do? There is a name for that in Chapter 5, although the shorthand there uses a different opcode.
 3. HALT is `0000 0000 0000 0000`. What does that suggest the machine will do if it wanders into an area that has been filled with zeros? Is it a good choice?
 4. Change the program in this chapter to compute 12 × 12. How many cells do you have to change?
 
-# 6 | Arithmetic and Logic
+# 7 | Arithmetic and Logic
 
 @epigraph Division by zero is not covered, but neither is it punished. -- from the warranty card
 
@@ -669,7 +928,7 @@ DIV and MOD make a good pair. Here they turn 50,000 seconds into hours, minutes 
 
 It is 13:53:20. Notice that `T0` appears both as a source and as the result of the third line. That is fine. The processor reads everything it needs before it writes anything.
 
-Addition, subtraction and multiplication wrap, as Chapter 3 promised. Multiplication wraps soonest: 300 × 300 is 90,000, and the machine will tell you 24,464.
+Addition, subtraction and multiplication wrap, as Chapter 4 promised. Multiplication wraps soonest: 300 × 300 is 90,000, and the machine will tell you 24,464.
 
 ## wide | When One Cell Is Not Enough
 
@@ -749,7 +1008,7 @@ Two things to watch. First, only the lowest four bits of the distance are used, 
 
 Now we can divide −7 by 2 properly. The plan is the one you would use on paper: forget the signs, divide, and put the sign back afterwards.
 
-The trick is in forgetting the sign without having to make a decision. Make a **mask** that is `0000` if the number is positive and `FFFF` if it is negative. Then XOR with the mask and subtract the mask. With `0000`, neither step does anything. With `FFFF`, the XOR flips every bit, and subtracting −1 adds one. Flip and add one: that is how you negate a number, from Chapter 3.
+The trick is in forgetting the sign without having to make a decision. Make a **mask** that is `0000` if the number is positive and `FFFF` if it is negative. Then XOR with the mask and subtract the mask. With `0000`, neither step does anything. With `FFFF`, the XOR flips every bit, and subtracting −1 adds one. Flip and add one: that is how you negate a number, from Chapter 4.
 
 ```asm | Minus seven, divided by two, properly
         LI   A0, -7       ; the number to divide
@@ -787,7 +1046,7 @@ It looks like a great deal of fuss for one division, and it is. But it never onc
 4. Subtract one two-cell number from another. The borrow is the mirror image of the carry: when does it happen?
 5. Build a right shift that respects the sign, so that −8 shifted right by one is −4. The mask trick works here too.
 
-# 7 | Decisions and Loops
+# 8 | Decisions and Loops
 
 @epigraph If the machine appears to be thinking, check your branch distances. -- from the fault-finding guide
 
@@ -812,7 +1071,7 @@ Two instructions ask "is this less than that?" and write the answer into a regis
 
 Minus one is less than one. But 65,535 is not. Both answers are right, and using the wrong one is the commonest way to write a loop that never runs, or never stops.
 
-Because the answer is an ordinary number, you can do ordinary things with it. You can add it up to count how often something was true, or use it as a carry, as we did in Chapter 6.
+Because the answer is an ordinary number, you can do ordinary things with it. You can add it up to count how often something was true, or use it as a carry, as we did in Chapter 7.
 
 ## branches | Taking a Branch
 
@@ -882,12 +1141,12 @@ The BNE is at `0204` and `again` is at `0202`, so the distance is −2, which is
 
 Notice that the loop counts *down*. Counting up to ten would need a register to hold the ten, so as to compare with it. Counting down to zero compares with `R0`, which is always there. When the order doesn't matter, count down.
 
-Counting down and including the zero is just as easy with BGE, since zero is "greater than or equal to" zero. To prove it, here is a countdown you can see. We are borrowing something from Chapter 13: storing a number in data cell `0:0000` prints it as a character on the terminal. The digit 0 is character 48, the digit 1 is 49, and so on up.
+Counting down and including the zero is just as easy with BGE, since zero is "greater than or equal to" zero. To prove it, here is a countdown you can see. We are borrowing something from Chapter 14: storing a number in data cell `0:0000` prints it as a character on the terminal. The digit 0 is character 48, the digit 1 is 49, and so on up.
 
 ```asm | A countdown
         LI   T0, 5        ; start at five
 next:   ADDI T1, T0, 48   ; turn the number into a digit character
-        STORE T1, R0, R0  ; print it (see Chapter 13)
+        STORE T1, R0, R0  ; print it (see Chapter 14)
         DEC  T0           ; count down
         BGE  T0, R0, next ; carry on until we pass zero
         BRK               ; liftoff
@@ -927,7 +1186,7 @@ The distance is a signed cell, so a branch reaches about 32,000 instructions in 
 4. Print the alphabet. `A` is character 65.
 5. What does this do: `BNE T0, T0, 100`? And what could you use `BEQ T0, T0, 1` for?
 
-# 8 | Going Away and Coming Back
+# 9 | Going Away and Coming Back
 
 @epigraph Before leaving, make a note of where you were. -- sound advice, generally
 
@@ -1102,7 +1361,7 @@ The workbench has thirty-two places on it. The warehouse has rather more. These 
 
 The last chapter is about a program that reaches into the second warehouse and rearranges itself. We recommend reading the other two first.
 
-# 9 | Banks
+# 10 | Banks
 
 @epigraph Every cell has an address. Some of them have neighbours you would not expect. -- from the installation guide
 
@@ -1162,7 +1421,7 @@ Bank 0 is not like the others. Its first cells aren't memory at all. They are wi
 
 The monitor also uses the beginning of bank 3. Among other things, that is where it keeps your registers while your program is stopped. Banks 1 and 2 are entirely yours.
 
-For the rest, there is a custom, and registers to go with it. `GP` holds the number of the bank where a program keeps its data, usually 1. `SB` holds the number of the bank where it keeps its stack, usually 2. The factorial program in Chapter 8 had no data, so its stack moved into bank 1, but normally each of them gets a bank to itself. A stack grows upwards, and it does not look where it is going.
+For the rest, there is a custom, and registers to go with it. `GP` holds the number of the bank where a program keeps its data, usually 1. `SB` holds the number of the bank where it keeps its stack, usually 2. The factorial program in Chapter 9 had no data, so its stack moved into bank 1, but normally each of them gets a bank to itself. A stack grows upwards, and it does not look where it is going.
 
 ## tables | Tables
 
@@ -1212,7 +1471,7 @@ A piece of text is a table of letters, one to a cell. The only question is how t
         BRK               ; stop
 say:    LOAD T0, GP, A0   ; fetch the next letter
         BEQ  T0, R0, over ; a zero means there are no more
-        STORE T0, R0, R0  ; print it (see Chapter 13)
+        STORE T0, R0, R0  ; print it (see Chapter 14)
         INC  A0           ; move along
         BEQ  R0, R0, say  ; and go round again
 over:   RET               ; that was all of it
@@ -1264,7 +1523,7 @@ same:   RET               ; the new address is in A0 and A1
 ```
 @memory 1:{{nearhex}}-{{lasthex}}=1,2 2:0000-0001=3,4 | Two cells on each side of the edge
 
-`next` hands its answer back in `A0` and `A1` instead of `RV0` and `RV1`. That is a small liberty with the manners of Chapter 8, and the comment owns up to it.
+`next` hands its answer back in `A0` and `A1` instead of `RV0` and `RV1`. That is a small liberty with the manners of Chapter 9, and the comment owns up to it.
 
 Most programs never need this. If everything you have fits in one bank, keep the bank number in `GP`, do sums on the offset, and forget there is an edge at all.
 
@@ -1276,13 +1535,13 @@ Most programs never need this. If everything you have fits in one bank, keep the
 4. Write a subroutine that copies `A2` cells from offset `A0` to offset `A1`, both in the bank in `GP`. Then use it to move ten cells one place to the right. What goes wrong, and in which direction should you have copied?
 5. In "Where did it go?", what would `STORE T0, 1, 5` have done instead? Work out which bank it would ask for, and you will see why we suggest doing this one on paper.
 
-# 10 | Two Memories
+# 11 | Two Memories
 
 @epigraph Not to be confused with the other one. -- label on the other one
 
 ## apart | Side by Side
 
-When Chapter 5 said that programs live in their own memory, separate from data, it meant it. The Ripple Machine has two memories. One holds cells, and is the subject of Chapter 9. The other holds instructions, and the processor fetches its work from there. Both have banks and offsets, and both start at `0:0000`. They are not the same place. At the monitor, you choose between them with the letter in front: `I` for instructions, `D` for data.
+When Chapter 6 said that programs live in their own memory, separate from data, it meant it. The Ripple Machine has two memories. One holds cells, and is the subject of Chapter 10. The other holds instructions, and the processor fetches its work from there. Both have banks and offsets, and both start at `0:0000`. They are not the same place. At the monitor, you choose between them with the letter in front: `I` for instructions, `D` for data.
 
 So an address on its own is only half an answer. There is a *data* cell `D 1:0300` and a *code* address `I 1:0300`, and they can be used at the same time without ever meeting:
 
@@ -1363,7 +1622,7 @@ there:  LI   RV0, 5       ; a subroutine that answers five
 
 `RA` held the offset to return to, but the offset alone would have meant `1:{{lasthex}}`, at the far end of the wrong bank. `RAB` held the other half.
 
-That is why CALL always writes down both, and RET always uses both. It is also why the stack in Chapter 8 saved both, even though everything in that program was in one bank and the second number never changed. We said that one day your program would not fit in one bank. This is the day.
+That is why CALL always writes down both, and RET always uses both. It is also why the stack in Chapter 9 saved both, even though everything in that program was in one bank and the second number never changed. We said that one day your program would not fit in one bank. This is the day.
 
 ## lastplace | The Worst Place for a CALL
 
@@ -1384,7 +1643,7 @@ idle:   RET               ; come straight back
 
 The program counts to one, and gets two.
 
-The trace tells the story. CALL writes down the next offset, which is `{{bankhex}}`, and the bank, which is 0. There is no offset `{{bankhex}}` in bank 0. As we saw in Chapter 9, it lands on the first place in bank 1, so the RET does arrive at the right instruction, and the INC is carried out. But `PC` says `{{bankhex}}`, and when the processor comes to move on, it notices that it is past the end of the bank. So it does what it always does at the end of a bank. It goes to the start of the next one, and the INC is carried out again.
+The trace tells the story. CALL writes down the next offset, which is `{{bankhex}}`, and the bank, which is 0. There is no offset `{{bankhex}}` in bank 0. As we saw in Chapter 10, it lands on the first place in bank 1, so the RET does arrive at the right instruction, and the INC is carried out. But `PC` says `{{bankhex}}`, and when the processor comes to move on, it notices that it is past the end of the bank. So it does what it always does at the end of a bank. It goes to the start of the next one, and the INC is carried out again.
 
 The cure is to put a NOP in the last place, and the CALL after it.
 
@@ -1396,13 +1655,13 @@ The cure is to put a NOP in the last place, and the CALL after it.
 4. Can a program find out which code bank it is running in? Can it find out how long it is?
 5. Would "A CALL in the last place" have gone wrong if the instruction at `1:0000` had been `LI T0, 1`? What does that tell you about finding this kind of mistake?
 
-# 11 | Programs That Write Programs
+# 12 | Programs That Write Programs
 
 @epigraph We cannot recommend this, but we can explain how it is done. -- from the service manual
 
 ## door | The Door in the Wall
 
-Chapter 10 built a wall between code and data, and explained how much safer everyone is for having it. There is a door in it.
+Chapter 11 built a wall between code and data, and explained how much safer everyone is for having it. There is a door in it.
 
 It has to be there. Programs don't grow in code memory. Something must put them in, and that something is a program too. So the machine has two more instructions for moving things about, and these two work on code memory:
 
@@ -1451,7 +1710,7 @@ The change took effect at once. The STORC wrote to the very next instruction, an
 
 ## build | Starting from Nothing
 
-You needn't start from an instruction that already exists. Any four numbers will do, and Chapter 5 told you which ones. This program writes the doubling subroutine from Chapter 8 into an empty part of code memory, two instructions from scratch, and then calls it:
+You needn't start from an instruction that already exists. Any four numbers will do, and Chapter 6 told you which ones. This program writes the doubling subroutine from Chapter 9 into an empty part of code memory, two instructions from scratch, and then calls it:
 
 ```asm | Writing a subroutine, then calling it
         LI   T0, 0x1000   ; we will write at 1:1000
@@ -1511,7 +1770,7 @@ When the program stops, the monitor's prompt says `I 1:100D`, although you start
 
 The copy works because nothing it does after landing depends on where it is. The branch helps, too: it holds a distance, and the distance from the BNE to `copy` is the same everywhere. If the loop had ended with a JAL to `1:0203`, the copy would have contained a jump to `1:0203` as well, straight back into the original.
 
-A program that can run anywhere is called **position-independent**. You met one already, at the end of Chapter 8. The recipe is short: branch by distance, use `PCB` when you need the bank, and never write down where you are.
+A program that can run anywhere is called **position-independent**. You met one already, at the end of Chapter 9. The recipe is short: branch by distance, use `PCB` when you need the bank, and never write down where you are.
 
 ## should | Should You?
 
@@ -1519,7 +1778,7 @@ There are good reasons to write to code memory. Loading a program from a disk is
 
 There are bad reasons, too. If you are patching a number into an instruction because you didn't want to use up a register, use the register. There are thirty-two of them. If you are patching a branch to remember a decision, remember the decision.
 
-A program running in user mode can't use STORC at all. Chapter 22 explains how that door is locked, and who keeps the key.
+A program running in user mode can't use STORC at all. Chapter 23 explains how that door is locked, and who keeps the key.
 
 ## writing-exercises | Exercises
 
@@ -1535,13 +1794,13 @@ Until now the Ripple Machine has been talking to itself. It has added, sorted, c
 
 This part is about everything on the other end of a wire: the terminal, the screen, the disk, the keyboard and the clock. There are no special instructions for any of them. You have already met the only two you need.
 
-# 12 | Thirty-Two Magic Cells
+# 13 | Thirty-Two Magic Cells
 
 @epigraph Please do not store anything in the doorbell. -- from the installation guide
 
 ## magic | Cells That Do Things
 
-In Chapter 9 we asked you to stay out of data bank 0. Here is why. The first thirty-two cells of data memory are not memory. Each is connected to a piece of equipment, and when you LOAD or STORE there, you are talking to the equipment:
+In Chapter 10 we asked you to stay out of data bank 0. Here is why. The first thirty-two cells of data memory are not memory. Each is connected to a piece of equipment, and when you LOAD or STORE there, you are talking to the equipment:
 
 ```asm | A cell that does not remember
         LI   T0, 65       ; the letter A
@@ -1581,7 +1840,7 @@ This arrangement is called **memory-mapped input and output**. It means the proc
 | 21 to 26 | `0015` to `001A` | Interrupts | | | 20 |
 | 27 to 31 | `001B` to `001F` | The mailbox | | | 18 |
 
-Straight after them, from cell 32 to cell 1031, come the thousand cells of the text screen. Those *are* memory. They remember what you put there, and Chapter 15 turns them into a picture. After that, from cell 1032, come the monitor's own belongings. Leave those alone.
+Straight after them, from cell 32 to cell 1031, come the thousand cells of the text screen. Those *are* memory. They remember what you put there, and Chapter 16 turns them into a picture. After that, from cell 1032, come the monitor's own belongings. Leave those alone.
 
 You don't need to learn this table. You need to know where it is. It is printed again at the back.
 
@@ -1605,9 +1864,9 @@ You don't need to learn this table. You need to know where it is. It is printed 
 
 1. What happens if you store 65 in cell 3?
 2. Look at cell `D 0:0004` from the monitor, several times. Then look at `D 0:0000`. What do you expect to see, and why?
-3. `STORE T0, R0, R0` prints a character. In Chapter 9, the routine `say` would print whatever it found in memory, until a zero. What would it do if you gave it offset 0 in bank 0? Think about what each LOAD would return.
+3. `STORE T0, R0, R0` prints a character. In Chapter 10, the routine `say` would print whatever it found in memory, until a zero. What would it do if you gave it offset 0 in bank 0? Think about what each LOAD would return.
 
-# 13 | The Terminal
+# 14 | The Terminal
 
 @epigraph It will say anything you like. It has no judgement of its own. -- from the owner of the demonstration model
 
@@ -1615,7 +1874,7 @@ You don't need to learn this table. You need to know where it is. It is printed 
 
 Storing a number in cell 0 prints one character. Only the lower half of the cell is used, and the upper half is ignored. The numbers are the ones everybody uses: 65 to 90 are the capital letters, 97 to 122 the small ones, 48 to 57 the digits, and 32 is a space. Number 10 starts a new line. The whole list is at the back.
 
-Printing more than one character means going through a piece of text, as `say` did in Chapter 9. The dull part was getting the text into memory. From here on, when a program needs something in data memory before it begins, we will write a DATA line:
+Printing more than one character means going through a piece of text, as `say` did in Chapter 10. The dull part was getting the text into memory. From here on, when a program needs something in data memory before it begins, we will write a DATA line:
 
 ```asm | Introducing itself
 DATA 1:0200 "Hello. I am a Ripple Machine.", 10, 0 ; the text, a new line, and a zero to end it
@@ -1633,7 +1892,7 @@ over:   RET               ; that was all of it
 @output "Hello. I am a Ripple Machine.\n"
 @memory 1:0200-020F | The first sixteen cells of the text
 
-Like AT, DATA is not an instruction. It is a note saying what must already be in data memory when the program starts, one cell after another from the address given. A word in quotation marks stands for the numbers of its letters. The coding sheet shows all of them. To type them in, select `D 1:0200` at the monitor and give each cell a `W` of its own. Then select `I 1:0200` for the program. The two addresses look alike, but as Chapter 10 explained, they are in different memories.
+Like AT, DATA is not an instruction. It is a note saying what must already be in data memory when the program starts, one cell after another from the address given. A word in quotation marks stands for the numbers of its letters. The coding sheet shows all of them. To type them in, select `D 1:0200` at the monitor and give each cell a `W` of its own. Then select `I 1:0200` for the program. The two addresses look alike, but as Chapter 11 explained, they are in different memories.
 
 >* A careful program looks at cell 1 before each character and waits until it says 1, in case the terminal is still busy with the last one. The terminal supplied with your machine is always ready, and the programs in this manual take advantage of that.
 
@@ -1672,7 +1931,7 @@ last:   DEC  SP           ; (last used place)
 @output "48879"
 @after SP=0
 
-This was the last exercise in Chapter 8, so if you did it, compare notes. There is no special case for zero, and no code to suppress leading zeros. Both come out right by themselves, which is the sort of thing that makes people fond of recursion.
+This was the last exercise in Chapter 9, so if you did it, compare notes. There is no special case for zero, and no code to suppress leading zeros. Both come out right by themselves, which is the sort of thing that makes people fond of recursion.
 
 Hexadecimal is easier, because each digit is exactly four bits. Shift the digit you want to the bottom, cut off the rest, and look up its character in a table:
 
@@ -1724,7 +1983,7 @@ The monitor listens to the same keyboard, but only when it has the machine. Whil
 
 The terminal does not print what you type. That is up to your program. If you want to see your typing, store each character back in cell 0 as it arrives. It means a program can ask for a password without showing it, and it also means a program can forget.
 
-Most keys send one character. Return sends 10, Backspace sends 8 and Escape sends 27. The arrow keys send three characters in a row, starting with 27, which is a tradition older than this machine and no easier to explain. If you want to know about keys and not characters, such as whether one is being held down, see Chapter 19.
+Most keys send one character. Return sends 10, Backspace sends 8 and Escape sends 27. The arrow keys send three characters in a row, starting with 27, which is a tradition older than this machine and no easier to explain. If you want to know about keys and not characters, such as whether one is being held down, see Chapter 20.
 
 ## calculator | A Pocket Calculator, More or Less
 
@@ -1786,7 +2045,7 @@ It is not a very good calculator. It believes everything it is told: type a lett
 4. Write a program that reads a line of text and prints it backwards. Where will you keep it?
 5. Print a negative number with a minus sign. How will your subroutine know the number is meant to be negative?
 
-# 14 | Chance
+# 15 | Chance
 
 @epigraph The numbers are guaranteed to be unpredictable to anybody who has not read this chapter. -- from the warranty card
 
@@ -1884,11 +2143,11 @@ Notice the SRLI by 9. It keeps the *top* seven bits of each number. We could hav
 ## chance-exercises | Exercises
 
 1. Throw two dice a thousand times and count how often they add up to seven. How many would you expect?
-2. Write a program that thinks of a number from 1 to 100 and answers your guesses with `<` or `>`. The `read` routine from Chapter 13 will do half the work.
+2. Write a program that thinks of a number from 1 to 100 and answers your guesses with `<` or `>`. The `read` routine from Chapter 14 will do half the work.
 3. Shuffle the numbers 0 to 51 in memory. Walk through them once, and swap each with a randomly chosen one that you have not passed yet.
 4. Throw 10,000 darts. Can you still print the answer without going over 65,535?
 
-# 15 | The Text Screen
+# 16 | The Text Screen
 
 @epigraph Forty columns are sufficient for any thought worth having on a Tuesday. -- from the fault-finding guide
 
@@ -2015,7 +2274,7 @@ You can also use the text screen as a window onto something else. Cells 32 to 10
 4. Fill the screen with random characters in random colours. Then do it again and again. How would you stop?
 5. Write the scrolling subroutine. In which direction must you copy, and why?
 
-# 16 | Pixels
+# 17 | Pixels
 
 @epigraph The colours are real. The picture is up to you. -- from the demonstration cassette
 
@@ -2178,9 +2437,9 @@ look:   LOAD T1, R0, T0   ; has a key been pressed?
 @screen
 @steps
 
-The circle comes from the same idea as the darts in Chapter 14. Notice that we never worry about whether the distances are negative. Minus three times minus three is nine, and the multiplication gets that right without being told.
+The circle comes from the same idea as the darts in Chapter 15. Notice that we never worry about whether the distances are negative. Minus three times minus three is nine, and the multiplication gets that right without being told.
 
-Both of these pictures are small. Mode 4 is for larger ones, kept anywhere in memory, and it is reached through the mailbox in Chapter 18.
+Both of these pictures are small. Mode 4 is for larger ones, kept anywhere in memory, and it is reached through the mailbox in Chapter 19.
 
 ## pixel-exercises | Exercises
 
@@ -2190,7 +2449,7 @@ Both of these pictures are small. Mode 4 is for larger ones, kept anywhere in me
 4. Put the sun's reflection in the sea. A column of pixels where the row XOR something is odd will look surprisingly like water.
 5. Pick random points and draw a pixel at each, in a random colour, for ever. Remember the two pictures.
 
-# 17 | The Disk
+# 18 | The Disk
 
 @epigraph Everything else forgets when you switch it off. -- label on the disk drive
 
@@ -2314,7 +2573,7 @@ We have cheated in one place: the program knows that there are two instructions 
 3. Save the picture from "Sunset", and write a second program that shows it.
 4. Use the first block as a table of contents, with a name and a block number for each thing you have saved. Congratulations, you have invented the filing system.
 
-# 18 | The Mailbox
+# 19 | The Mailbox
 
 @epigraph Please allow one instruction for delivery. -- from the order form
 
@@ -2362,7 +2621,7 @@ The third cell of the form is a set of bits, one for each thing this machine can
 | Bit | Ability | Bit | Ability |
 | --- | --- | --- | --- |
 | `0001` | large pictures | `0100` | music |
-| `0002` | the beat (see Chapter 19) | `0200` | moving data to and from the disk |
+| `0002` | the beat (see Chapter 20) | `0200` | moving data to and from the disk |
 | `0004` | key and pointer events | `0400` | moving data in memory |
 | `0008` | keys being held down | `0800` | moving data into code memory |
 | `0010` | keys between beats | `1000` | stopwatch and calendar |
@@ -2434,7 +2693,7 @@ Copying a thousand cells with LOAD and STORE takes several thousand instructions
 | 6, 7 | how many cells: low and high | how many cells: low and high |
 | 8 to 11 | 0 | 0 |
 
-The count is a two-cell number, the low cell first, as in Chapter 6. You may move up to 32,768 cells at a time. If the two places overlap, the copy still comes out right, which is more than can be said for most people's first attempt at writing one.
+The count is a two-cell number, the low cell first, as in Chapter 7. You may move up to 32,768 cells at a time. If the two places overlap, the copy still comes out right, which is more than can be said for most people's first attempt at writing one.
 
 ```asm | A thousand cells in one go
 DATA 1:0000 1, 12, 0x3B2A, 0, 0, 32, 1000, 0, 0, 0, 0, 0 ; green stars on dark green, at 0:0020
@@ -2556,7 +2815,7 @@ Given the name on the front of the machine, it seemed only right.
 
 Commands 3 to 10 belong to the next chapter. All the forms are laid out in full at the back.
 
->* There is only one mailbox. If two parts of a program are using it, let one finish before the other begins. This sounds obvious now. It will be less obvious in Chapter 20.
+>* There is only one mailbox. If two parts of a program are using it, let one finish before the other begins. This sounds obvious now. It will be less obvious in Chapter 21.
 
 ## mailbox-exercises | Exercises
 
@@ -2566,7 +2825,7 @@ Commands 3 to 10 belong to the next chapter. All the forms are laid out in full 
 4. What receipt do you get if you post a picture form while the screen is in mode 2?
 5. Show a picture 160 pixels wide, taken from the middle of the 320-pixel one, without copying anything. Two cells of the form are all you need to change. (Cell 4 is not one of them. Why not?)
 
-# 19 | Keys, Pointer and Time
+# 20 | Keys, Pointer and Time
 
 @epigraph The machine will wait for you. It has nothing else on. -- from the owner's questionnaire
 
@@ -2809,13 +3068,13 @@ Everything so far has been written on a quiet understanding: one program, alone 
 
 These four chapters take the understanding away a piece at a time. First something will interrupt your program. Then there will be two programs. Then one of them will turn out not to be trustworthy. And finally we will lie to it about where it is.
 
-# 20 | Interrupts
+# 21 | Interrupts
 
 @epigraph If the telephone rings while you are in the bath, the bath will still be there. -- from the fault-finding guide
 
 ## shoulder | A Tap on the Shoulder
 
-When the shouting machine in Chapter 13 waited for a key, it went round and round asking "is anything there?" It could do nothing else. It's like waiting for a visitor by standing at the window all day.
+When the shouting machine in Chapter 14 waited for a key, it went round and round asking "is anything there?" It could do nothing else. It's like waiting for a visitor by standing at the window all day.
 
 The alternative is a doorbell. You get on with your work. When the bell rings, you put the work down, see to the visitor, and come back to exactly where you were. On a computer this is called an **interrupt**, and the piece of program that sees to the visitor is called a **handler**.
 
@@ -2823,7 +3082,7 @@ The important part is *exactly where you were*. The interrupted program did not 
 
 ## controller | The Doorbell Panel
 
-Six of the magic cells from Chapter 12 look after interrupts:
+Six of the magic cells from Chapter 13 look after interrupts:
 
 | Cell | Name | What it does |
 | --- | --- | --- |
@@ -2942,7 +3201,7 @@ Where you tell it is new. The processor has a set of **control registers** of it
 | --- | --- |
 | 0, 1 | the interrupted `PC` and `PCB` |
 | 2 | the bells that were enabled |
-| 3, 4 | the timer: low and high (see Chapter 21) |
+| 3, 4 | the timer: low and high (see Chapter 22) |
 | 5, 6 | the spare stack: bank, and where it starts |
 | 7, 8, 9 | the interrupted `SB`, `SP` and `FP` |
 | 10 | the bells that are ringing. Writing a bit *stops* it |
@@ -2976,7 +3235,7 @@ If there is something in your program that must not be interrupted, store 0 in c
 3. Give "An interruption" a spare stack. What else can you then remove?
 4. Can a handler stop itself from being called again, by storing 0 in cell 22? Look at what IRET puts back. Where should it store the 0?
 
-# 21 | Two Programs at Once
+# 22 | Two Programs at Once
 
 @epigraph It cannot do two things at once. It can, however, stop doing one of them. -- from the installation guide
 
@@ -3018,7 +3277,7 @@ The handler has no pushing and no popping. We set aside `S0`, `S1` and `S2` for 
 
 The timer counts *every* instruction, including the handler's own. If the timer rings more often than the handler can finish, the program never gets another turn, and the machine spends its life answering the door.
 
->* Don't confuse this with the beat of Chapter 19. The beat is about time as people see it, and you have to ask for it. The timer is about how much work has been done, and it doesn't wait to be asked.
+>* Don't confuse this with the beat of Chapter 20. The beat is about time as people see it, and you have to ask for it. The timer is about how much work has been done, and it doesn't wait to be asked.
 
 ## trick | The Trick
 
@@ -3125,7 +3384,7 @@ One thing is still missing, and it isn't a matter of registers. Our two programs
 4. Let the programs use `T2` and `T3` as well.
 5. Two programs are sharing the terminal, and each wants to print a whole word without the other one getting in the middle. How could they arrange it, and what might go wrong?
 
-# 22 | Strangers
+# 23 | Strangers
 
 @epigraph Guests are welcome. Guests are not to touch the thermostat. -- notice inside the lid
 
@@ -3218,7 +3477,7 @@ AT 1:0800                 ; from here on, the guest
 
 Follow the *Mode* column. The guest runs from `1:0800` as a user. At the SYSCALL, the supervisor takes over at `1:0210`, prints the letter on the guest's behalf, and goes back.
 
-What the numbers in `A0` mean is entirely up to you. Here, 1 means "print" and 0 means "finished". A list of such requests is the nearest thing a supervisor has to a personality. We follow the manners of Chapter 8, and treat SYSCALL like a CALL: the door may scribble on the `T` registers.
+What the numbers in `A0` mean is entirely up to you. Here, 1 means "print" and 0 means "finished". A list of such requests is the nearest thing a supervisor has to a personality. We follow the manners of Chapter 9, and treat SYSCALL like a CALL: the door may scribble on the `T` registers.
 
 IRET goes to the instruction *after* the SYSCALL, so there is no need to adjust anything. And unlike the doorbell, the door needs no acknowledgement.
 
@@ -3278,7 +3537,7 @@ A real supervisor would not be this patient. It would print something stern, thr
 
 One kind of bad behaviour breaks no rules: `BEQ R0, R0, 0`. It does nothing wrong, for ever.
 
-You already have the answer. The timer rings in user mode as well, and a user program can't turn it off, because the control registers and bank 0 are both out of its reach. When it rings, the processor changes to supervisor mode and goes to the interrupt handler of Chapter 20. Put the switcher of Chapter 21 there, and the greedy guest simply gets its turn and no more.
+You already have the answer. The timer rings in user mode as well, and a user program can't turn it off, because the control registers and bank 0 are both out of its reach. When it rings, the processor changes to supervisor mode and goes to the interrupt handler of Chapter 21. Put the switcher of Chapter 22 there, and the greedy guest simply gets its turn and no more.
 
 With that, the supervisor has everything: it can let a program in, refuse it things, do things for it, and take the machine away from it.
 
@@ -3289,7 +3548,7 @@ With that, the supervisor has everything: it can let a program in, refuse it thi
 3. Add a request that prints a whole piece of text, given its bank and offset. Be careful: the guest could give you an address in *your* memory. How will you check?
 4. Write a guest that tries to find out which mode it is in. What does it read?
 
-# 23 | Maps
+# 24 | Maps
 
 @epigraph You are here. Or so we have told you. -- printed on the map
 
@@ -3380,7 +3639,7 @@ Let us look up bank 5. As four hex digits that is `0005`. The upper half is `00`
 
 There are two maps, one for data and one for code, because there are two memories. Most programs need only entry 0 of each directory, which covers virtual banks 0 to 255.
 
->! Every unused entry must be zero, and memory is not necessarily zero when you get it. Before drawing a map, fill its tables with zeros. The porter in Chapter 18 does it in one go. A map with rubbish in it is not a map, it is a lottery.
+>! Every unused entry must be zero, and memory is not necessarily zero when you get it. Before drawing a map, fill its tables with zeros. The porter in Chapter 19 does it in one go. A map with rubbish in it is not a map, it is a lottery.
 
 The map must never lead to physical bank 0, and the machine will not follow it there. The tables themselves can't be in bank 0 either.
 
@@ -3491,7 +3750,7 @@ The same idea works for other things. Give a program a page that isn't there at 
 
 **The mailbox does not use the map.** Forms, and the addresses written on them, are always physical. This is why no guest can ever be allowed to post its own.
 
-**Offsets must be honest.** The trick of Chapter 9, where an offset past the end of a bank lands in the next one, does not work through a map. It is trouble, with reason 2 or 3. Arguably it should always have been.
+**Offsets must be honest.** The trick of Chapter 10, where an offset past the end of a bank lands in the next one, does not work through a map. It is trouble, with reason 2 or 3. Arguably it should always have been.
 
 ## registers-list | All the Control Registers
 
@@ -3510,7 +3769,7 @@ The same idea works for other things. Give a program a page that isn't there at 
 | 27 | write 1 to forget old lookups, 3 to forget them for code too |
 | 28 | what the MMU can do |
 
-Numbers 0 to 11 are in Chapter 20.
+Numbers 0 to 11 are in Chapter 21.
 
 ## end | What You Have Now
 
@@ -3526,7 +3785,7 @@ It has been done before, several times, and it is usually begun by somebody who 
 2. Give a guest a page it can read but not write, and see what reason it gets when it tries.
 3. Two guests share the original page in "The copy that waits", and both of them write to it. How many copies are really needed? What would the supervisor have to keep count of?
 4. Make a page that is not in use at all. When the guest touches it, fill a fresh page with zeros and let it try again. Now the guest can have a whole bank, and you need only find memory for the parts it uses.
-5. Put it all together: the switcher of Chapter 21, with two guests in user mode, each with a map of its own. Draw a picture of the notebook first.
+5. Put it all together: the switcher of Chapter 22, with two guests in user mode, each with a map of its own. Draw a picture of the notebook first.
 
 # Part VI | Working at the Machine
 
@@ -3534,7 +3793,7 @@ You know what every instruction does. You know what the monitor can do. This par
 
 Nobody is born knowing how to deal with this, and manuals tend not to mention it, as if it only happened to other people. It happens to everybody, every day. The three chapters here are about finding out what went wrong, putting it right without typing everything in again, and still having it tomorrow.
 
-# 24 | Finding the Mistake
+# 25 | Finding the Mistake
 
 @epigraph It was working yesterday. -- every entry in the Institute's fault log
 
@@ -3639,10 +3898,10 @@ These have saved us more time than anything else in this manual:
 
 1. In the corrected program, what happens if the table has no numbers in it, and `T1` starts at 0? How would you find out without waiting for it to finish?
 2. The program divides by 4, whatever `T1` was to begin with. Put that right.
-3. Put a BRK in "Euclid's algorithm" from Chapter 7, and watch `A0` and `A1` on each trip. There is no NOP in it. What will you do?
+3. Put a BRK in "Euclid's algorithm" from Chapter 8, and watch `A0` and `A1` on each trip. There is no NOP in it. What will you do?
 4. Ask somebody to change one digit in one of your programs while you are out of the room. Find it. Then swap.
 
-# 25 | Repairs
+# 26 | Repairs
 
 @epigraph Do not switch off the machine to see whether it helps. It will not, and now you have two problems. -- from the fault-finding guide
 
@@ -3655,7 +3914,7 @@ again:  BRK               ; put the numbers in A0 and A1, then type C
         CALL gcd          ; the subroutine we are trying out
         BRK               ; look at the answer, then type C
         JAL  R0, 1, again ; and round again
-gcd:    MOD  T0, A0, A1   ; Euclid, from Chapter 7
+gcd:    MOD  T0, A0, A1   ; Euclid, from Chapter 8
         MOVE A0, A1       ; the second becomes the first
         MOVE A1, T0       ; the remainder becomes the second
         BNE  A1, R0, gcd  ; until there is no remainder
@@ -3688,7 +3947,7 @@ Any subroutine can go on this bench. Change the CALL, and you can try it with wh
 
 ## detour | The Detour
 
-The countdown in Chapter 7 prints `543210`. Suppose that you would like a space after each digit. That takes two more instructions, right in the middle, and there is no room. The obvious way is to type in the rest of the program again, two places further along, and work out all the distances afresh.
+The countdown in Chapter 8 prints `543210`. Suppose that you would like a space after each digit. That takes two more instructions, right in the middle, and there is no room. The obvious way is to type in the rest of the program again, two places further along, and work out all the distances afresh.
 
 Or you can build a detour. Take out one instruction, and put a jump in its place. The jump goes to some empty piece of memory, where you do what that instruction did, and then whatever you like. At the end, jump back to the one after:
 
@@ -3737,18 +3996,18 @@ You can use the same cell to start a stopped program anywhere you like. That let
 
 ## repairs-exercises | Exercises
 
-1. Put the signed division from Chapter 6 on the test bench. Try it with every combination of signs.
+1. Put the signed division from Chapter 7 on the test bench. Try it with every combination of signs.
 2. Build a detour that makes the countdown ring a bell, number 7, before it stops. Which instruction will you replace?
-3. Stop "Two programs at once" from Chapter 21 with the STOP button. Which of the two were you in? How can you tell?
+3. Stop "Two programs at once" from Chapter 22 with the STOP button. Which of the two were you in? How can you tell?
 4. Could a detour replace a *branch*? What is the difficulty, and what would you write in its place?
 
-# 26 | Keeping Your Work
+# 27 | Keeping Your Work
 
 @epigraph There are two kinds of operator: those who have lost an evening's work, and those who have not owned the machine long. -- from the owner's questionnaire
 
 ## evening | The End of the Evening
 
-When you switch off the machine, memory forgets everything. The disk does not. Chapter 17 showed how to put instructions on the disk and get them back, so now we will use that to make two tools. One saves your program, and the other loads it.
+When you switch off the machine, memory forgets everything. The disk does not. Chapter 18 showed how to put instructions on the disk and get them back, so now we will use that to make two tools. One saves your program, and the other loads it.
 
 > If your Ripple Machine lives inside another computer, its disk is a file there, and you have to say which one when you start it: add `--disk` and a name. Without that you get a fresh disk every time, which rather defeats the purpose.
 
@@ -3850,7 +4109,7 @@ It was never about the answer.
 ## keeping-exercises | Exercises
 
 1. Write a saver and a loader for data: 1,024 cells from `D 1:0000`.
-2. Give the saver a block number in `A0`, and use the trick with `3:0107` from Chapter 25 to set it. What has to change at the start?
+2. Give the saver a block number in `A0`, and use the trick with `3:0107` from Chapter 26 to set it. What has to change at the start?
 3. Put the saver itself on the disk, in another block, so that you need to type in only the loader.
 4. Can you make the loader shorter than sixteen instructions? We got it down to eleven, by keeping the program in a different block. A little thought will show which one, and why.
 5. Write a program that you would miss if it were gone. Save it twice.
@@ -4107,7 +4366,7 @@ Cell 0 of every form is 1, for the edition. Cell 1 is the length. Numbers that t
 
 | Cell | |
 | --- | --- |
-| 2 | → abilities, one bit each: the table is in Chapter 18 |
+| 2 | → abilities, one bit each: the table is in Chapter 19 |
 | 3 | → the number of keys: 256 |
 
 ### Command 3: wait for the next beat. Command 4: what time is it? (8 cells)
