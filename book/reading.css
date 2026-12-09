@@ -52,3 +52,5 @@ svg.lamps { display: block; width: 100%; height: auto; font-family: "Helvetica N
 kbd.enter { background: #ce572f; color: #fff; margin-right: .5rem; } kbd.button { background: #3b463f; color: #f2edda; }
 svg.cover { display: block; width: min(100% - 2.5rem, 46rem); height: auto; margin: 2.5rem auto; box-shadow: 0 6px 24px #0005; }
 @media print { svg.cover { width: 100%; margin: 0; box-shadow: none; break-after: page; } main + svg.cover { break-before: page; break-after: auto; } }
+svg.recording { display: block; width: 100%; height: auto; padding: .4rem 0; font-family: "Avenir Next", system-ui, sans-serif; }
+figure audio { display: block; width: calc(100% - 1.8rem); margin: 0 .9rem .8rem; } @media print { figure audio { display: none; } }

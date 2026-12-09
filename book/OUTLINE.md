@@ -22,55 +22,56 @@ Status: **ready** = can be written now. **partial** = can be written except for 
 | 1 | What You Have Bought | The machine at a glance, what a cell is, the short family history | drafted |
 | 2 | Forty-Six Lamps | The front panel: reading lamps, binary, the first 42 in 97 presses, What?, the buttons, the switch | drafted |
 | 3 | The Terminal Side | The monitor: looking, changing, running, stepping, STOP and RESET | drafted |
+| 4 | The Tape Recorder | Saving and loading with the monitor's routines, what a tape sounds like, two programs on one tape, what can go wrong | drafted |
 
 ## Part II | The Processor
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 4 | Numbers in Sixteen Bits | Cells, hexadecimal, wrapping, negative numbers as a reading of the same bits | drafted |
-| 5 | Thirty-Two Registers | R0 that is always zero, PC and PCB, register names and why to prefer them | drafted |
-| 6 | Anatomy of an Instruction | Opcode and three operands, the formats, assembling by hand | drafted |
-| 7 | Arithmetic and Logic | ADD to MODI, shifts, unsigned division, dividing by zero, building signed division | drafted |
-| 8 | Decisions and Loops | No flags register, SLT and SLTU, the four branches, counting in signed offsets | drafted |
-| 9 | Going Away and Coming Back | JAL, JALR, RA and RAB, nested calls, building a stack | drafted |
+| 5 | Numbers in Sixteen Bits | Cells, hexadecimal, wrapping, negative numbers as a reading of the same bits | drafted |
+| 6 | Thirty-Two Registers | R0 that is always zero, PC and PCB, register names and why to prefer them | drafted |
+| 7 | Anatomy of an Instruction | Opcode and three operands, the formats, assembling by hand | drafted |
+| 8 | Arithmetic and Logic | ADD to MODI, shifts, unsigned division, dividing by zero, building signed division | drafted |
+| 9 | Decisions and Loops | No flags register, SLT and SLTU, the four branches, counting in signed offsets | drafted |
+| 10 | Going Away and Coming Back | JAL, JALR, RA and RAB, nested calls, building a stack | drafted |
 
 ## Part III | Memory
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 10 | Banks | Bank and address pairs, LOAD and STORE, operands that are always registers | drafted |
-| 11 | Two Memories | Code and data kept apart, crossing code banks | drafted |
-| 12 | Programs That Write Programs | LOADC, STORC, X0 to X3, self-modification | drafted |
+| 11 | Banks | Bank and address pairs, LOAD and STORE, operands that are always registers | drafted |
+| 12 | Two Memories | Code and data kept apart, crossing code banks | drafted |
+| 13 | Programs That Write Programs | LOADC, STORC, X0 to X3, self-modification | drafted |
 
 ## Part IV | The Outside World
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 13 | Thirty-Two Magic Cells | The device header in bank 0, and what reading or writing it does | drafted |
-| 14 | The Terminal | Output, input, status cells, printing numbers | drafted |
-| 15 | Chance | The random number generator and its seed | drafted |
-| 16 | Forty by Twenty-Five | TEXT40, attributes, flushing | drafted |
-| 17 | Pixels | RGB565, double buffering, the bank-size limit | drafted |
-| 18 | The Disk | Blocks, the auto-advancing address, committing, errors | drafted |
-| 19 | The Mailbox | Descriptors, commands, status, asking the machine what it can do | drafted |
-| 20 | Keys, Pointer and Time | Events, held keys, logical ticks, host clocks | drafted |
+| 14 | Thirty-Two Magic Cells | The device header in bank 0, and what reading or writing it does | drafted |
+| 15 | The Terminal | Output, input, status cells, printing numbers | drafted |
+| 16 | Chance | The random number generator and its seed | drafted |
+| 17 | Forty by Twenty-Five | TEXT40, attributes, flushing | drafted |
+| 18 | Pixels | RGB565, double buffering, the bank-size limit | drafted |
+| 19 | The Disk | Blocks, the auto-advancing address, committing, errors | drafted |
+| 20 | The Mailbox | Descriptors, commands, status, asking the machine what it can do | drafted |
+| 21 | Keys, Pointer and Time | Events, held keys, logical ticks, host clocks | drafted |
 
 ## Part V | The Deep End
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 21 | Interrupts | Pending, enable, busy, cause, acknowledging, IRET, the control registers | drafted |
-| 22 | Two Programs at Once | Counting instructions, the interrupt stack, a tiny task switcher | drafted |
-| 23 | Strangers | Supervisor and user, ENTERU, SYSCALL, privilege faults | drafted |
-| 24 | Maps | Directories, bank maps, 512-cell pages, flushing, copy on write | drafted |
+| 22 | Interrupts | Pending, enable, busy, cause, acknowledging, IRET, the control registers | drafted |
+| 23 | Two Programs at Once | Counting instructions, the interrupt stack, a tiny task switcher | drafted |
+| 24 | Strangers | Supervisor and user, ENTERU, SYSCALL, privilege faults | drafted |
+| 25 | Maps | Directories, bank maps, 512-cell pages, flushing, copy on write | drafted |
 
 ## Part VI | Working at the Machine
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 25 | Finding the Mistake | BRK in a loop, registers at `D 3:0100`, a program that was only lucky, habits | drafted |
-| 26 | Repairs | A test bench, changing saved registers, detours, BRK on a working instruction | drafted |
-| 27 | Keeping Your Work | A saver and a loader, a night with the power off, bootstrapping | drafted |
+| 26 | Finding the Mistake | BRK in a loop, registers at `D 3:0100`, a program that was only lucky, habits | drafted |
+| 27 | Repairs | A test bench, changing saved registers, detours, BRK on a working instruction | drafted |
+| 28 | Keeping Your Work | A saver and a loader, a night with the power off, bootstrapping | drafted |
 
 ## Appendices (drafted, as Part VII)
 
@@ -98,15 +99,16 @@ Sound, networking and cryptography are kept for later "expansion card" supplemen
 
 ## Conventions
 
-- Six epigraphs are signed by the Institute's staff, one each: Morticia Ledger (5), the Chairman (12), Billy Beginner (14), the Eagle (21), the Professor (24) and Mike (27). That is enough. The cast does not appear in the text.
+- Six epigraphs are signed by the Institute's staff, one each: Morticia Ledger (6), the Chairman (13), Billy Beginner (15), the Eagle (22), the Professor (25) and Mike (28). That is enough. The cast does not appear in the text.
+- Tape: addresses and formats are in `docs/arch/ripple-i-cassette.md`. Sessions with `@deck` run on the whole machine (`ripple-i --serve`) with a cassette and a disk. The first one must produce exactly `first-42.wav`.
 - `panel` fences are worked on the real front panel (`ripple-i --serve`), and the lamps in the picture are the ones it reported. The controls that Mikuseum puts around the panel are not part of the machine, and stay out of the book.
 - `session` fences are conversations with a freshly started monitor. They are typed and recorded during the build, so nothing in them is written by hand.
 - The family history in chapter 1 is true. Its sources are the commit log, `docs/historical-archive.md` and the author's article on r/brainfuck of August 2025. The entries quoted from the "laboratory notebook" are commit messages. The language is never named.
 - A program begins at `I 1:0200`, uses data banks 1 and 2, and ends in BRK. RET is for routines, and HALT for stopping the machine.
 - A program that shows a picture or a text screen waits for a key before its BRK.
 - Every listing prints its cells. `@sheet` splits them into separate columns, for chapters that discuss the encoding.
-- The machine promises visitors `I 0:F9FE` to `F9FF` (chapter 11) and `D 3:0200` to `03FF` (chapter 24).
-- Chapters 23 and 24 put the guest at `I 1:0800`, and the supervisor's tables and spare stack in data bank 1.
+- The machine promises visitors `I 0:F9FE` to `F9FF` (chapter 12) and `D 3:0200` to `03FF` (chapter 25).
+- Chapters 24 and 25 put the guest at `I 1:0800`, and the supervisor's tables and spare stack in data bank 1.
 - The book quotes the prompt, the commands, `REGS`, and the register save area at `D 3:0100`. The coding agent has been asked to say so before changing them.
 - The bank size is one constant in `prepare.ts`; the text uses `{{bank}}`, `{{bankhex}}`, `{{last}}`, `{{lasthex}}`, `{{nearhex}}`, `{{pages}}` and `{{pixels}}`.
 - The arithmetic unit, sound, networking, cryptography and high-quality random numbers are left to supplements.
@@ -119,7 +121,7 @@ Say so if any of these should change; each takes a sentence or two to update.
 - The screen control cell turns the display on but cannot turn it off. Mode 0 does.
 - With the text screen, key state covers only the arrow keys, Z and X, as short taps.
 - Drawing on the front picture in mode 3 is ignored.
-- The usual push (store, then move the stack pointer) can be spoiled by an interrupt between the two instructions. Chapter 21 explains it and gives the spare stack as the cure.
+- The usual push (store, then move the stack pointer) can be spoiled by an interrupt between the two instructions. Chapter 22 explains it and gives the spare stack as the cure.
 - For SYSCALL, control registers 23 and 24 are 0. `docs/arch/mmu.md` has been corrected to match.
 - A fault while the supervisor door is open, or without a spare stack, stops the machine.
 

@@ -40,6 +40,14 @@ fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, lim
     if let Some(keys) = job["keys"].as_str() {
         vm.devices.set_script(InputScript::from_json(keys)?)?;
     }
+    // A cassette in the recorder, rewound, with Play pressed. Its clock runs at one sample an instruction.
+    let deck = job["tape"].as_str().map(|path| -> Result<_> {
+        let mut deck = rvm::cassette::Recorder::default();
+        deck.control(serde_json::from_value(json!({ "op": "mount", "path": path, "read_only": true }))?)?;
+        deck.control(serde_json::from_value(json!({ "op": "play" }))?)?;
+        Ok(std::sync::Arc::new(std::sync::Mutex::new(deck)))
+    }).transpose()?;
+    vm.devices.cassette = deck.clone();
     for data in serde_json::from_value::<Vec<(usize, usize, Vec<u16>)>>(job["data"].clone())? {
         let start = data.0 * bank_size + data.1;
         vm.memory[start..start + data.2.len()].copy_from_slice(&data.2);
@@ -79,6 +87,9 @@ fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, lim
         let (mut at, mut bank) = (vm.registers[1], vm.registers[2]);
         let mut fetched = vm.get_current_instruction().as_ref().map(cells);
         let (mut user, busy) = (vm.mmu.user, vm.memory[23]);
+        if let Some(deck) = &deck {
+            deck.lock().map_err(|_| "the recorder is jammed")?.tick(1);
+        }
         if let Err(message) = vm.step() {
             error = Some(message);
             break;

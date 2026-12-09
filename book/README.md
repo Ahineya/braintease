@@ -45,6 +45,8 @@ A line `DATA 1:0200 "Hello", 10, 0 ; comment` fills data memory before the progr
 
 A `panel` fence lists what is pressed on the front panel: bits, `⏎`, the buttons, and `PANEL` or `TERMINAL`, with notes after `;`. A line beginning with `>` is typed at the terminal. The lamps are drawn as they were at the end. `@continue` carries on from the previous panel figure, or `@continue caption` from that one. `@expect` takes any of `code data entry run stopped what dark at=1:0200 cell=0 contents=002A`, and `@presses 97` checks the number of presses so far.
 
+Sessions with `@deck` have the tape recorder connected. ` ^CASSETTE` puts in a new cassette, and ` ^RECORD`, ` ^PLAY` and ` ^REWIND` press its buttons. `@deck first-42` also checks that the cassette ends up the same as the reference recording. In a `panel` fence, the same words go on lines of their own. A listing with `@tape` finds the reference recording in the recorder, with PLAY pressed.
+
 A `session` fence is a conversation with a freshly started monitor, one typed line per line. `^STOP` or `^RESET` at the end of a line presses that button a moment later. ` ^POWER` on a line of its own switches the machine off and on, keeping its disk. `^TYPE caption` enters the whole coding sheet of that listing, and shows only that it did. `@continue` carries on from where the previous session ended. `@boot` also shows the opening screen, and `@expect text` must appear somewhere in it.
 
 A `fragment` fence is laid out like a listing but not run. A `text` fence is printed as it is. `>`, `>*` and `>!` start a note, a tip and a warning.

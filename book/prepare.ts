@@ -15,6 +15,8 @@ const monitor = join(repo, "rvm/examples/riplix16/book_monitor.py");
 // The monitor driver is built from this checkout into a root of its own, because other sessions
 // build newer versions into the shared target folder while the book is being checked.
 const tools = join(repo, "target/book-root");
+/** The recording of the first sum that came with the tape recorder. */
+const reference = join(repo, "rvm/examples/riplix16/first-42.wav");
 // The Ripple I, and where a visitor's program normally lives in it.
 const ORIGIN: Address = { bank: 1, at: 0x200 };
 const BANK_SIZE = 64000, MEMORY = 4 * BANK_SIZE, STEP_LIMIT = 5_000_000;
@@ -29,12 +31,12 @@ type Run = {
   steps: { bank: number; at: number; cells: number[] | null; user: boolean; registers: number[] }[];
   memory: number[][]; code: number[][][];
 };
-type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; returns: boolean; memory: number[][]; show: number[][]; keep: number };
-type Session = { where: string; caption: string; lines: { text: string; button: string; type?: string }[]; boot: boolean; expect: string[]; before: Session["lines"]; pieces?: string[] };
+type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; returns: boolean; tape?: string; memory: number[][]; show: number[][]; keep: number };
+type Session = { where: string; caption: string; lines: { text: string; button: string; type?: string }[]; boot: boolean; deck?: string; expect: string[]; before: Session["lines"]; pieces?: string[] };
 /** Keys pressed on the front panel, and what its lamps showed afterwards. A line that begins with > is typed at the terminal. */
 type Lamps = { bank: number; offset: number; cell: number | null; contents: number } & Record<"code" | "data" | "entry" | "run" | "stopped" | "what", boolean>;
 type Panel = { where: string; caption: string; lines: { text: string; note: string }[]; before: Panel["lines"]; expect: string[]; presses?: number; lamps?: Lamps; terminal?: boolean; output?: string };
-type Block = { panel: Panel } | { html: string } | { listing: Listing } | { programs: true } | { session: Session };
+type Block = { panel: Panel } | { recording: string } | { html: string } | { listing: Listing } | { programs: true } | { session: Session };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const inline = (s: string) => esc(s)
@@ -114,12 +116,12 @@ for (let i = 0; i < lines.length; i++) {
       // the machine off and on, and ^TYPE enters the whole coding sheet of a listing without showing it.
       const session: Session = { where: `${section} / ${caption}`, caption, boot: false, before: [], expect: [], lines: source.map(l => {
         const type = /^\^TYPE (.+)$/.exec(l)?.[1];
-        const m = /^(.*?)\s*(?:\^(STOP|RESET|POWER))?$/.exec(l)!;
+        const m = /^(.*?)\s*(?:\^(STOP|RESET|POWER|CASSETTE|RECORD|PLAY|REWIND))?$/.exec(l)!;
         return type ? { text: "", button: "", type } : { text: m[1]!, button: m[2] ?? "" };
       }) };
       for (; lines[i + 1]?.startsWith("@"); i++) {
         const [kind, ...rest] = lines[i + 1]!.slice(1).split(" ");
-        if (kind === "boot") session.boot = true; else if (kind === "continue") { const previous = sessions.at(-1)!; session.before = [...previous.before, ...previous.lines]; } else if (kind === "expect") session.expect.push(rest.join(" ")); else throw Error(`${session.where}: unknown directive @${kind}`);
+        if (kind === "boot") session.boot = true; else if (kind === "deck") session.deck = rest.join(" "); else if (kind === "continue") { const previous = sessions.at(-1)!; session.before = [...previous.before, ...previous.lines]; } else if (kind === "expect") session.expect.push(rest.join(" ")); else throw Error(`${session.where}: unknown directive @${kind}`);
       }
       blocks.push({ session });
       sessions.push(session);
@@ -205,6 +207,7 @@ for (let i = 0; i < lines.length; i++) {
     blocks.push({ html: `<figure>${table(heads, Array.from({ length: Number(line.slice(12)) }, () => heads.map(() => "&nbsp;")), "blank")}</figure>` });
     continue;
   }
+  if (line.startsWith("@recording ")) { flush(); blocks.push({ recording: line.slice(11) }); continue; }
   if (line === "@programs") { flush(); blocks.push({ programs: true }); continue; }
   if (line.startsWith("@")) throw Error(`${section}: misplaced directive ${line}`);
   paragraph.push(line);
@@ -257,7 +260,7 @@ function resolve(l: Listing): string[] {
   });
 }
 /** Everything a reader types to enter a listing, taken from its coding sheet. */
-function keystrokes(s: Session, caption: string): string[] {
+function keystrokes(s: { where: string }, caption: string): string[] {
   const l = listings.find(l => l.caption === caption);
   if (!l) throw Error(`${s.where}: no listing called ${caption}`);
   const keys: string[] = [];
@@ -286,10 +289,23 @@ async function throughMonitor(l: Listing, job: Job, base: string) {
   if (picture) command.push("--last-frame", base + ".rgb565");
   if (page) command.push("--text40", base + ".page.json");
   if (stop) command.push("--stop-after", String(stop));
-  const p = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, RIPPLE_ROOT: tools } });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   const fail = (why: string) => { throw Error(`${l.where}, at the monitor: ${why}`); };
-  if (await p.exited) fail(err.trim());
+  let out = "";
+  if (job.tape) {
+    // Only the whole machine has a recorder.
+    const m = await connect(l.where, base + "-shelf");
+    await Bun.write(m.cassette, Bun.file(job.tape));
+    await m.ask({ tape: { op: "mount", path: m.cassette } });
+    await m.deck("PLAY");
+    await m.ask({ press: "TERMINAL" });
+    for (const k of [...keystrokes({ where: l.where }, l.caption), `G ${place(l.lines.find(x => x.address)!.address!)}`, "REGS"]) out += (await m.run({ tty: k + "\r" })).output;
+    await m.off();
+  } else {
+    const p = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, RIPPLE_ROOT: tools } });
+    const [said, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    if (await p.exited) fail(err.trim());
+    out = said;
+  }
   const text = out.replaceAll("\r\n", "\n");
   const go = text.slice(text.lastIndexOf(`] G ${place(ORIGIN)}\n`) < 0 ? text.search(/\] G \w+:\w{4}\n/) : text.lastIndexOf(`] G ${place(ORIGIN)}\n`));
   const guest = go.slice(go.indexOf("\n") + 1);
@@ -330,7 +346,7 @@ try {
     const ranges = (kind: string) => l.shows.filter(s => s.kind === kind).flatMap(s => s.arg.split(" | ")[0]!.split(/\s+/)).map(s => range(s, l.where)).map(r => [r.bank, r.from, r.count]);
     const setting = (kind: string) => { const s = l.shows.find(s => s.kind === kind); return s && JSON.parse(s.arg); };
     const keep = Math.max(0, ...l.shows.filter(s => s.kind === "trace").map(s => /^all\b/.test(s.arg) ? 5000 : Number(/-(\d+)/.exec(s.arg)![1])));
-    programs.push({ where: l.where, code: program.map(x => [x.address!.bank, x.address!.at, ...x.cells!]), memory: ranges("memory"), show: ranges("code"), data: data(l), returns: l.shows.some(s => s.kind === "ret"), input: setting("input") ?? (l.shows.some(s => s.kind === "press") ? " " : ""), keys: setting("keys") && JSON.stringify(setting("keys")), keep });
+    programs.push({ where: l.where, code: program.map(x => [x.address!.bank, x.address!.at, ...x.cells!]), memory: ranges("memory"), show: ranges("code"), data: data(l), returns: l.shows.some(s => s.kind === "ret"), tape: l.shows.some(s => s.kind === "tape") ? reference : undefined, input: setting("input") ?? (l.shows.some(s => s.kind === "press") ? " " : ""), keys: setting("keys") && JSON.stringify(setting("keys")), keep });
   }
   await Bun.write(join(work, "jobs.json"), JSON.stringify({ bankSize: BANK_SIZE, memory: MEMORY, limit: STEP_LIMIT, disk: join(work, "disk.img"), programs }));
   await tool("runner", [runner, join(work, "jobs.json"), join(work, "runs.json")]);
@@ -342,17 +358,14 @@ try {
     await tool("the monitor", [rasm, "assemble", image + ".asm", ...bank, "--memory-offset", "1032", "-o", image + ".pobj"]);
     await tool("the monitor", [rasm.replace(/rasm$/, "rlink"), image + ".pobj", ...bank, "--map", image + ".json", "-f", "binary", "-o", image + ".bin"]);
     const readKey = (await Bun.file(image + ".json").json()).code.read_key;
-    await Bun.write(join(work, "sessions.json"), JSON.stringify({ image: image + ".bin", readKey, disk: join(work, "disk.img"), sessions: sessions.map(s => [...s.before, ...s.lines].flatMap(l => l.type ? keystrokes(s, l.type).map(k => [k, ""]) : [[l.text, l.button]])) }));
+    await Bun.write(join(work, "sessions.json"), JSON.stringify({ image: image + ".bin", readKey, disk: join(work, "disk.img"), sessions: sessions.filter(s => s.deck === undefined).map(s => [...s.before, ...s.lines].flatMap(l => l.type ? keystrokes(s, l.type).map(k => [k, ""]) : [[l.text, l.button]])) }));
     await tool("a session", [runner, "--sessions", join(work, "sessions.json"), join(work, "transcripts.json")]);
     const transcripts: string[][] = await Bun.file(join(work, "transcripts.json")).json();
-    sessions.forEach((s, n) => {
+    sessions.filter(s => s.deck === undefined).forEach((s, n) => {
       const said = transcripts[n]!.map(t => t.replaceAll("\r", ""));
       const last = (t: string) => /\[\w \w+:\w{4}\] $/.exec(t)![0];
       s.pieces = [said.shift()!, ...[...s.before, ...s.lines].map(l => l.type ? `\u0001typing in: ${l.type}\n${last(said.splice(0, keystrokes(s, l.type).length).at(-1)!)}` : said.shift()!)];
-      // What an earlier session said is not shown again, so only its last prompt is kept, and it can't satisfy an @expect.
-      s.pieces = s.pieces.slice(s.before.length);
-      const all = (s.boot ? s.pieces[0]! : "") + s.pieces.slice(1).join("");
-      for (const text of s.expect) if (!all.includes(text)) throw Error(`${s.where}: the monitor never said ${text}\n${all}`);
+      promised(s);
     });
   }
   const runs: Run[] = await Bun.file(join(work, "runs.json")).json();
@@ -366,7 +379,7 @@ try {
     l.run = clean;
   });
   await tool("monitor driver", ["cargo", "build", "--release", "--locked", "--manifest-path", join(repo, "Cargo.toml"), "-p", "rvm", "--example", "book_console", "--bin", "ripple-i", "--target-dir", join(tools, "target")]);
-  for (const p of panels) await operate(p);
+  await Promise.all([...panels.map((p, n) => operate(p, join(work, `panel-${n}`))), ...sessions.filter(s => s.deck !== undefined).map((s, n) => withRecorder(s, join(work, `deck-${n}`)))]);
   await mkdir(join(tools, "src"), { recursive: true });
   await symlink(join(repo, "src/ripple-asm"), join(tools, "src/ripple-asm")).catch(e => { if (e.code !== "EEXIST") throw e; });
   await Promise.all(listings.map((l, n) => throughMonitor(l, programs[n]!, join(work, `monitor-${n}`))));
@@ -449,7 +462,7 @@ function render(l: Listing): string {
     let memories = 0, codes = 0;
     for (const { kind, arg } of l.shows) {
       const [spec, caption] = arg.split(" | ");
-      if (["sheet", "stuck", "keys", "press", "returns", "ret"].includes(kind)) continue;
+      if (["sheet", "stuck", "keys", "press", "returns", "ret", "tape"].includes(kind)) continue;
       if (kind === "screen") {
         if (!run.screen) throw Error(`${l.where}: nothing was ever shown on the screen`);
         panel(arg || "The screen", draw(run.screen));
@@ -497,18 +510,107 @@ function render(l: Listing): string {
   return html + (l.caption ? `<figcaption>${inline(l.caption)}</figcaption>` : "") + "</figure>";
 }
 
+/** What an earlier session said is not shown again, so only its last prompt is kept, and it can't satisfy an @expect. */
+function promised(s: Session) {
+  s.pieces = s.pieces!.slice(s.before.length);
+  const all = (s.boot ? s.pieces[0]! : "") + s.pieces.slice(1).join("");
+  for (const text of s.expect) if (!all.includes(text)) throw Error(`${s.where}: the monitor never said ${text}\n${all}`);
+}
+/** A whole Ripple I, with its front panel, terminal, disk and tape recorder, operated one thing at a time. */
+async function connect(where: string, shelf: string) {
+  await mkdir(shelf, { recursive: true });
+  await Bun.write(join(shelf, "disk.img"), "");
+  const cassette = join(shelf, "cassette.wav");
+  const switchOn = () => Bun.spawn([join(tools, "target/release/ripple-i"), "--serve", "--disk", join(shelf, "disk.img")], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  let machine = switchOn(), reader = machine.stdout.getReader(), heard = "";
+  const ask = async (request: object) => {
+    machine.stdin.write(JSON.stringify(request) + "\n");
+    machine.stdin.flush();
+    while (!heard.includes("\n")) {
+      const { value, done } = await reader.read();
+      if (done) throw Error(`${where}: the machine went away`);
+      heard += new TextDecoder().decode(value);
+    }
+    const end = heard.indexOf("\n"), reply = JSON.parse(heard.slice(0, end));
+    heard = heard.slice(end + 1);
+    if (reply.error || reply.fault) throw Error(`${where}: ${reply.error ?? reply.fault}`);
+    return { ...reply, output: (reply.output ?? "").replaceAll("\r", "") };
+  };
+  const off = async () => { machine.stdin.end(); await machine.exited; };
+  return {
+    cassette, off, ask,
+    /** Give a program time, and the tape with it, until it ends. Without a tape it is left alone after a while. */
+    async run(request: object, forever = false) {
+      let reply = await ask({ ...request, advance: 64000 }), output = reply.output;
+      for (let n = 0; reply.running && (reply.tape.motor || n < (forever ? 10 : 2000)); n++) {
+        if (n > 20000) throw Error(`${where}: the tape never ended`);
+        reply = await ask({ advance: 64000, tape_samples: 1470 });
+        output += reply.output;
+      }
+      return { ...reply, output };
+    },
+    async deck(button: string) {
+      if (button === "CASSETTE") {
+        // An empty WAV file: 44,100 samples a second, sixteen bits, one channel.
+        const wav = Buffer.alloc(44);
+        wav.write("RIFF"); wav.writeUInt32LE(36, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+        wav.writeUInt32LE(44100, 24); wav.writeUInt32LE(88200, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36);
+        await ask({ tape: { op: "eject" } });
+        await Bun.write(cassette, wav);
+      }
+      return ask({ tape: button === "CASSETTE" ? { op: "mount", path: cassette } : { op: button.toLowerCase() } });
+    },
+    async power() {
+      await off();
+      machine = switchOn(); reader = machine.stdout.getReader(); heard = "";
+      if (await Bun.file(cassette).exists()) await ask({ tape: { op: "mount", path: cassette } });
+    },
+  };
+}
+/** A terminal session with the tape recorder connected. */
+async function withRecorder(s: Session, shelf: string) {
+  const m = await connect(s.where, shelf);
+  const prompt = (t: string) => /\[\w \w+:\w{4}\] $/.exec(t)?.[0] ?? "";
+  s.pieces = [(await m.ask({ press: "TERMINAL" })).output];
+  let now = prompt(s.pieces[0]!);
+  for (const l of [...s.before, ...s.lines]) {
+    let piece = "";
+    if (l.type) {
+      for (const k of keystrokes(s, l.type)) now = prompt((await m.run({ tty: k + "\r" })).output);
+      piece = `\u0001typing in: ${l.type}\n${now}`;
+    } else if (l.button === "POWER") {
+      await m.power();
+      piece = "\u0001OFF, AND ON AGAIN\n" + (await m.ask({ press: "TERMINAL" })).output;
+    } else if (["CASSETTE", "RECORD", "PLAY", "REWIND"].includes(l.button)) {
+      await m.deck(l.button);
+      piece = `\u0001${l.button === "CASSETTE" ? "put a new cassette in the recorder" : `press ${l.button} on the recorder`}\n${now}`;
+    } else {
+      const asked = !l.text && l.button ? undefined : await m.run({ tty: l.text + "\r" }, !!l.button);
+      piece = asked?.output ?? "";
+      if (l.button) piece += `\u0001${l.button}\n` + (await m.run({ press: l.button })).output;
+    }
+    now = prompt(piece) || now;
+    s.pieces.push(piece);
+  }
+  await m.off();
+  if (s.deck && Buffer.compare(Buffer.from(await Bun.file(m.cassette).arrayBuffer()), Buffer.from(await Bun.file(reference).arrayBuffer()))) throw Error(`${s.where}: this cassette is not the same as first-42.wav`);
+  promised(s);
+}
 /** Work the real front panel, and keep what its lamps and its terminal showed at the end. */
-async function operate(p: Panel) {
+async function operate(p: Panel, shelf: string) {
   const lines = [...p.before, ...p.lines];
-  const requests = lines.map(l => l.text.startsWith(">") ? { tty: l.text.slice(1).trim() + "\r", advance: 1000 } : { press: l.text, advance: 1000 });
-  const process = Bun.spawn([join(tools, "target/release/ripple-i"), "--serve"], { stdin: new Blob([[{}, ...requests].map(r => JSON.stringify(r) + "\n").join("")]), stdout: "pipe", stderr: "pipe" });
-  const replies = (await new Response(process.stdout).text()).trim().split("\n").map(l => JSON.parse(l));
-  if (await process.exited || replies.length !== requests.length + 1) throw Error(`${p.where}: the panel stopped: ${await new Response(process.stderr).text()}`);
-  const bad = replies.find(r => r.error || r.fault);
-  if (bad) throw Error(`${p.where}: ${bad.error ?? bad.fault}`);
+  const m = await connect(p.where, shelf);
+  const replies = [await m.ask({})];
+  for (const l of lines) {
+    if (l.text.startsWith(">")) replies.push(await m.run({ tty: l.text.slice(1).trim() + "\r" }, true));
+    else if (["CASSETTE", "RECORD", "PLAY", "REWIND"].includes(l.text)) replies.push(await m.deck(l.text));
+    else if (l.text === "POWER") { await m.power(); replies.push(await m.ask({})); }
+    else replies.push(await m.run({ press: l.text }, true));
+  }
+  await m.off();
   const last = replies.at(-1)!;
   [p.lamps, p.terminal] = [last.lamps, last.terminal];
-  p.output = replies.slice(p.before.length + 1).map(r => r.output ?? "").join("").replaceAll("\r", "");
+  p.output = replies.slice(p.before.length + 1).map(r => r.output).join("");
   const lamps = last.lamps as Lamps;
   const lit = ["code", "data", "entry", "run", "stopped", "what"].filter(k => lamps[k as "code"]);
   const facts = [...lit, `at=${place({ bank: lamps.bank, at: lamps.offset })}`, `cell=${lamps.cell}`, `contents=${hex(lamps.contents)}`];
@@ -547,6 +649,22 @@ function renderPanel(p: Panel): string {
   return `<figure>${keys && `<div class="scroll"><table class="keys">${keys}</table></div>`}${drawPanel(p.lamps!, p.terminal!)}${p.output ? `<pre class="session">${p.output.replace(/^\n/, "").split("\n").map(line => { const m = /^(\[\w \w+:\w{4}\]) ?(.*)$/.exec(line); return m ? `<span class="prompt">${m[1]}</span> <b>${esc(m[2]!)}</b>` : esc(line); }).join("\n")}</pre>` : ""}${p.caption && `<figcaption>${inline(p.caption)}</figcaption>`}</figure>`;
 }
 
+/** The reference cassette, bit by bit: 2,400 hertz is a 1, 1,200 hertz is a 0. */
+async function drawRecording(caption: string) {
+  const wav = Buffer.from(await Bun.file(reference).arrayBuffer());
+  const wave = new Int16Array(wav.buffer.slice(wav.byteOffset + 44, wav.byteOffset + wav.length));
+  const bits = Array.from({ length: wave.length / 147 }, (_, b) => {
+    let rises = 0;
+    for (let i = b * 147 + 1; i < (b + 1) * 147; i++) if (wave[i - 1]! < 0 && wave[i]! >= 0) rises++;
+    return rises > 5;
+  });
+  const x = (bit: number) => 12 + bit * 752 / bits.length;
+  const bars = bits.map((on, i) => `M${x(i + .5).toFixed(2)} ${on ? 14 : 44}V78`).join("");
+  const parts: [number, number, string][] = [[0, 300, "one second of nothing much"], [300, 440, "the label"], [440, bits.length, "your program"]];
+  const labels = parts.map(([a, b, name]) => `<path d="M${x(a) + 2} 86v6H${x(b) - 2}v-6" fill="none" stroke="currentColor" stroke-width="1.2"/><text x="${(x(a) + x(b)) / 2}" y="110" text-anchor="middle" font-size="13" fill="currentColor">${name}</text>`).join("");
+  return `<figure><svg class="recording" viewBox="0 0 776 120" role="img" aria-label="A recording: one second of steady tone, then the label, then the program"><path d="${bars}" stroke="var(--accent)" stroke-width="${(752 / bits.length * .72).toFixed(2)}"/>${labels}</svg><audio controls preload="none" src="data:audio/wav;base64,${wav.toString("base64")}"></audio><figcaption>${inline(caption)}</figcaption></figure>`;
+}
+
 /** What the terminal showed. The reader's own typing follows the prompt, and is set in bold. */
 function renderSession(s: Session): string {
   const prompt = /\[\w \w+:\w{4}\] $/.exec(s.pieces![0]!)![0];
@@ -562,7 +680,8 @@ function renderSession(s: Session): string {
 }
 const chapterOf = (id: string) => toc.slice(0, toc.findIndex(t => t.id === id)).findLast(t => t.level === 1)!.title.split(" · ")[0]!;
 const programs = () => table(["Program", "Chapter"], listings.map(l => [...l.where.split(" / ").slice(0, 1), l.caption]).map(([id, caption]) => [`<a href="#${id}">${inline(caption!)}</a>`, chapterOf(id!)]));
-const body = blocks.map(b => "html" in b ? b.html : "panel" in b ? renderPanel(b.panel) : "programs" in b ? programs() : "session" in b ? renderSession(b.session) : render(b.listing)).join("\n");
+const recordings = new Map(await Promise.all(blocks.filter(b => "recording" in b).map(async b => [b, await drawRecording((b as { recording: string }).recording)] as const)));
+const body = blocks.map(b => "recording" in b ? recordings.get(b)! : "html" in b ? b.html : "panel" in b ? renderPanel(b.panel) : "programs" in b ? programs() : "session" in b ? renderSession(b.session) : render(b.listing)).join("\n");
 const contents = toc.map(t => `<li class="l${t.level}"><a href="#${t.id}">${inline(t.title)}</a></li>`).join("");
 const css = await Bun.file(join(here, "reading.css")).text();
 const [front, back] = await Promise.all(["front", "back"].map(side => Bun.file(join(here, `cover-${side}.svg`)).text()));
