@@ -1,6 +1,7 @@
 //! Device contract tests use the Rust VM exclusively, with private temporary disks.
 use rvm::constants::{
     DISP_OFF, DISP_RGB565, DISP_RGB565_EXT, HDR_DISP_FLUSH, HDR_DISP_MODE, HDR_DISP_RESOLUTION,
+    HDR_MATH_STACK,
 };
 use rvm::devices::InputTransition;
 use rvm::VM;
@@ -213,6 +214,9 @@ fn tick_grants_deliver_controller_input_and_clock_reads_and_present_do_not_advan
     );
     assert_eq!(vm.command(3, &clock), 0x8000);
     assert_eq!(vm.devices.tick(), 0);
+    // The old controller address now reports the math device's ABI version.
+    let math_version = vm.read_cell(0, HDR_MATH_STACK as u16).unwrap();
+    assert_eq!(math_version, 1);
     vm.complete_tick(vec![InputTransition::Key {
         key: 82,
         down: true,
@@ -221,7 +225,7 @@ fn tick_grants_deliver_controller_input_and_clock_reads_and_present_do_not_advan
     assert_eq!(vm.read_cell(0, 30).unwrap(), 0);
     assert_eq!(vm.devices.tick(), 1);
     assert_eq!(vm.devices.millis(), 28);
-    assert_eq!(vm.read_cell(0, 10).unwrap(), 0);
+    assert_eq!(vm.read_cell(0, HDR_MATH_STACK as u16).unwrap(), math_version);
     for _ in 0..20 {
         assert_eq!(vm.command(4, &clock), 0);
     }
