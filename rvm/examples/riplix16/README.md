@@ -1,9 +1,16 @@
 # Riplix16 resident monitor
 
-Run `./rvm/examples/riplix16/run.command` from a color terminal at least 40
-columns wide and 25 rows tall. On macOS you can also double-click the launcher.
-It assembles the monitor, links a single RLINK image and starts the Rust RVM.
-Each launch begins with fresh RAM. Build the tools first if necessary:
+Run `./rvm/examples/riplix16/run.command` in a terminal. The guest writes
+ordinary characters to data bank 0, cell 0. On a Mac with Ghostty, add
+`--window` to open a dedicated landscape CRT window. Each launch assembles
+a fresh guest image and starts the Rust RVM with fresh RAM.
+
+For the video-memory version, use `run.command --text40 --window` or run
+`run.command --text40` in a color terminal of at least 40 columns by 25 rows.
+TEXT40 draws one guest character per host cell. The Mac window widens those
+cells to give the 40×25 display roughly 4:3 proportions.
+
+Build the tools first if necessary.
 
 ```sh
 cargo build --release --locked -p rvm --bin rvm
@@ -17,17 +24,30 @@ starts with the first instruction of the addition selected.
 
 | Type | What to look for |
 | --- | --- |
-| `G 1:0` | An asterisk beside **Program output**. |
+| `G 1:0` | An asterisk on the console, or beside **Program output** in TEXT40. |
 | `D 2:0` | `002A`, the sum in RAM, followed by its printable character. |
 | `I 1:0` | Four instruction fields and the decoded `LI T0 0015`. |
 | `W 000E 000F 0021 0000` | The immediate changes from hex 15 to hex 21 (decimal 33). |
-| `G 1:0` | The same addition draws `B`. |
+| `G 1:0` | The same addition prints `B`. |
 | `D 2:0` | The result is now `0042`, decimal 66. |
 
-The sample stores the sum in data bank 2, combines the character with a green
-attribute, writes that display word to TEXT40 at `0:0080`, then executes
-`RET`. The monitor flushes the screen on return. You can see each instruction
-with `I 1:0` followed by successive presses of Return.
+The default program is six instructions. Ripple data cells hold 16 bits.
+The serial device takes the low eight bits, so decimal 42 prints as `*`.
+Enter `I 1:4` to see the output instruction, or `I 1:0` and press Return
+to walk through the whole program.
+
+```asm
+LI    T0, 21
+ADD   T1, T0, T0
+LI    T2, 2
+STORE T1, T2, R0
+STORE T1, R0, R0
+RET
+```
+
+In TEXT40 the example instead combines the sum with a green attribute and
+writes the result to video cell `0:0080`. The monitor flushes the screen
+when the program returns.
 
 ## Monitor keys
 
@@ -46,15 +66,15 @@ with `I 1:0` followed by successive presses of Return.
 
 Each bank spans offsets 0000–0FFF. Instruction bank 0 holds the resident
 monitor. Instruction bank 1 holds the editable sample and space for new code.
-Data bank 0 contains MMIO, TEXT40 video RAM at 0020–0407, and the monitor's
-strings starting at 0408. Data banks 1 and 2 are available for experiments.
+Data bank 0 contains MMIO, TEXT40 video RAM at 0020–0407, and the monitor’s
+strings and working buffers starting at 0408. Data banks 1 and 2 are available for experiments.
 The monitor uses D 3:0000–0003 to save its selection and screen position across
 a call. Direct memory access includes real device registers and writable
 monitor code.
 
-The monitor reads keyboard bytes from device cells 3 and 2 and draws the
-prompt, cursor, disassembly and command history directly in mode 2. The host
-terminal presents the 40×25 character/attribute screen. Basic serial output
-at D 0:0000 and the RGB565 display modes are separate RVM outputs.
+Both consoles read keyboard bytes from device cells 3 (status) and 2 (data).
+The default mode emits the prompt, command echo, replies and program output
+through cell zero. This output also works in headless RVM. The TEXT40 option
+draws its own cursor and history in the 40×25 character/attribute buffer.
 
 Run the guest regression with `cargo test -p rvm --test riplix16_monitor`.

@@ -1,16 +1,8 @@
-; Riplix16 resident monitor. Entire UI is drawn by the guest into TEXT40 VRAM.
-; Bank size 1000 hex. I0 = resident, I1 = workbench. D0 = devices/VRAM/text,
-; D2 = visitor RAM, D3:0..3 = monitor state across GO. No runtime or stack.
-; S0/S1/S2 = selected space ('I'/'D'), bank, offset. S3 = next history row.
-; A1 is the screen write pointer. T6 = edit cursor, T7 = parse pointer.
+; Riplix16 resident monitor. Assemble with tty.asm or text40.asm.
+; S0/S1/S2 = selected space, bank, offset. S3 = TEXT40 history position.
+; A1 = reply write pointer, T6 = edit cursor, T7 = parse pointer.
 .code
 _start:
-    LI T0, 6
-    LI T1, 2
-    STORE T1, R0, T0
-    LI T0, 8
-    LI T1, 3
-    STORE T1, R0, T0
     LI S0, 73
     LI S1, 1
     LI S2, 0
@@ -30,55 +22,18 @@ seed_demo:
     LI T2, 0x0FFF
     STORC R0, S1, T2
 
-    LI A1, 32
-    LI A0, %data_offset(title)
-    CALL puts
-    ; Reverse-video title strip. TEXT40 attributes live in the high byte.
-    LI T0, 32
-    LI T2, 72
-title_strip:
-    LOAD T1, R0, T0
-    ANDI T1, T1, 255
-    ORI T1, T1, 0xB000
-    STORE T1, R0, T0
-    INC T0
-    BNE T0, T2, title_strip
-    LI A1, 112
-    LI A0, %data_offset(output_label)
-    CALL puts
-    LI A1, 992
-    LI A0, %data_offset(footer)
-    CALL puts
+    JAL R0, 0, display_init
+display_init_done:
     LI A0, %data_offset(welcome)
     CALL history_text
     LI A0, %data_offset(try_run)
     CALL history_text
     JAL R0, 0, show_cell
 
-demo_start:
-    LI T0, 21
-    ADD T1, T0, T0
-    LI T2, 2
-    STORE T1, T2, R0
-    ORI T1, T1, 0x0B00
-    LI T2, 0x0080
-    STORE T1, R0, T2
-    RET
-demo_end:
-
 prompt:
-    LI A1, 952
-    CALL clear_row
-    LI T0, 0x0B3E
-    LI T6, 952
-    STORE T0, R0, T6
-    ADDI T6, T6, 2
-cursor:
-    LI T0, 0xB020
-    STORE T0, R0, T6
-    LI T0, 9
-    LI T1, 1
-    STORE T1, R0, T0
+    LI T6, %data_offset(command_buffer)
+    STORE R0, R0, T6
+    JAL R0, 0, display_prompt
 read_key:
     LI T0, 3
     LOAD T1, R0, T0
@@ -97,20 +52,21 @@ got_key:
     LI T0, 2
     LOAD T1, R0, T0
     LI T0, 13
-    BEQ T1, T0, submit
+    BEQ T1, T0, display_submit
     LI T0, 10
-    BEQ T1, T0, submit
+    BEQ T1, T0, display_submit
     LI T0, 8
     BEQ T1, T0, backspace
     LI T0, 127
     BEQ T1, T0, backspace
     LI T0, 27
-    BEQ T1, T0, prompt
+    BEQ T1, T0, display_cancel
     LI T0, 32
     BLT T1, T0, read_key
     LI T0, 127
     BGE T1, T0, read_key
-    LI T0, 991
+    LI T0, %data_offset(command_buffer)
+    ADDI T0, T0, 37
     BGE T6, T0, read_key
     LI T0, 97
     BLT T1, T0, echo
@@ -118,30 +74,20 @@ got_key:
     BGE T1, T0, echo
     ADDI T1, T1, -32
 echo:
-    ORI T1, T1, 0x0B00
     STORE T1, R0, T6
-    ADDI T6, T6, 1
-    JAL R0, 0, cursor
+    INC T6
+    STORE R0, R0, T6
+    JAL R0, 0, display_echo
 backspace:
-    LI T0, 954
+    LI T0, %data_offset(command_buffer)
     BEQ T6, T0, read_key
-    STORE R0, R0, T6
     ADDI T6, T6, -1
-    JAL R0, 0, cursor
-submit:
     STORE R0, R0, T6
-    LI T7, 954
+    JAL R0, 0, display_erase
+parse_input:
+    LI T7, %data_offset(command_buffer)
     CALL skip_spaces
     BEQ RV0, R0, advance
-    ; Keep entered commands visible together with their replies.
-    CALL open_line
-    LI T0, 952
-copy_input:
-    LOAD T1, R0, T0
-    STORE T1, R0, A1
-    ADDI A1, A1, 1
-    ADDI T0, T0, 1
-    BLT T0, T6, copy_input
     LOAD T0, R0, T7
     ANDI T0, T0, 255
     ADDI T7, T7, 1
@@ -259,12 +205,7 @@ check_bank:
     LOAD S2, T0, T1
     INC T1
     LOAD S3, T0, T1
-    LI T0, 6
-    LI T1, 2
-    STORE T1, R0, T0
-    LI T0, 8
-    LI T1, 1
-    STORE T1, R0, T0
+    CALL display_return
     LI A0, %data_offset(returned)
     JAL R0, 0, message
 
@@ -309,13 +250,14 @@ show_cell:
     MOVE T4, A0
     CALL print_hex
     LI T0, 32
-    BLT T4, T0, prompt
+    BLT T4, T0, cell_ready
     LI T0, 127
-    BGE T4, T0, prompt
+    BGE T4, T0, cell_ready
     ORI T4, T4, 0x0B00
     INC A1
     STORE T4, R0, A1
-    JAL R0, 0, prompt
+    INC A1
+    JAL R0, 0, cell_ready
 show_code:
     LOADC R0, S1, S2
     MOVE A0, X0
@@ -329,6 +271,7 @@ show_code:
     INC A1
     MOVE A0, X3
     CALL print_hex
+    CALL finish_line
     CALL open_line
     ADDI A1, A1, 10
     ; Eight-character mnemonic records: name, a space, padding as needed.
@@ -345,7 +288,7 @@ show_code:
     ADD T0, T0, X0
     LOAD T4, R0, T0
     LI T0, 48
-    BEQ T4, T0, prompt
+    BEQ T4, T0, cell_ready
     INC A1
     MOVE A0, X1
     CALL reg_name
@@ -361,11 +304,11 @@ show_code:
     BEQ T4, T0, last_immediate
     MOVE A0, X3
     CALL reg_name
-    JAL R0, 0, prompt
+    JAL R0, 0, cell_ready
 second_immediate:
     MOVE A0, X2
     CALL print_hex
-    JAL R0, 0, prompt
+    JAL R0, 0, cell_ready
 far_jump:
     MOVE A0, X2
     CALL print_hex
@@ -373,14 +316,17 @@ far_jump:
 last_immediate:
     MOVE A0, X3
     CALL print_hex
-    JAL R0, 0, prompt
+    JAL R0, 0, cell_ready
 show_nop:
     LI A0, %data_offset(nop_name)
     CALL puts
-    JAL R0, 0, prompt
+    JAL R0, 0, cell_ready
 show_unknown:
     LI A0, %data_offset(unknown_name)
     CALL puts
+    JAL R0, 0, cell_ready
+cell_ready:
+    CALL finish_line
     JAL R0, 0, prompt
 quit:
     CALL end_line
@@ -436,7 +382,7 @@ hex_end:
     BEQ T2, R0, syntax
     JALR R0, R0, T3
 
-; Screen routines. A0 = number or data address, A1 = VRAM destination.
+; Reply formatting. A0 = number or data address, A1 = destination cell.
 ; Lightweight helpers clobber T0..T2. All resident code fits in code bank 0.
 print_hex:
     LI T1, 12
@@ -490,27 +436,11 @@ history_text:
     MOVE T3, RA
     CALL open_line
     CALL puts
+    CALL finish_line
     JALR R0, R0, T3
-open_line:
-    LI T0, 912
-    BLT S3, T0, row_free
-    LI T0, 192
-    LI T1, 232
-scroll:
-    LOAD T2, R0, T1
-    STORE T2, R0, T0
-    INC T0
-    INC T1
-    BLT T1, S3, scroll
-    ADDI S3, S3, -40
-row_free:
-    MOVE A1, S3
-    ADDI S3, S3, 40
-    JAL R0, 0, clear_row
-
 .data
 title:          .asciiz "RIPLIX16  /  RESIDENT MONITOR"
-output_label:   .asciiz "Program output:"
+command_buffer: .space 38
 footer:         .asciiz "? Help     Enter Next     Q Quit"
 welcome:        .asciiz "21 + 21 is loaded at I 1:0000."
 try_run:        .asciiz "G 1:0 runs it. D 2:0 shows the sum."

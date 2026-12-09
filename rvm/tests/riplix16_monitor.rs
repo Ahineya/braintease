@@ -1,16 +1,18 @@
-// Exercise the resident monitor through its keyboard and TEXT40 VRAM.
+// Exercise both guest consoles through the same keyboard MMIO.
 use ripple_asm::{AssemblerOptions, Linker, RippleAssembler};
 use rvm::{constants::TEXT40_BASE_WORD, vm::VMState, VM};
 
-#[test]
-fn inspect_patch_and_run_the_workbench() {
+fn boot(console: &str) -> (VM, u32) {
     let asm = RippleAssembler::new(AssemblerOptions {
         bank_size: 4096,
         memory_offset: 1032,
         ..Default::default()
     });
     let object = asm
-        .assemble(include_str!("../examples/riplix16/monitor.asm"))
+        .assemble(&format!(
+            "{}\n{console}",
+            include_str!("../examples/riplix16/monitor.asm")
+        ))
         .unwrap();
     let image = Linker::new(4096).link(vec![object]).unwrap();
     let waiting = image.labels["read_key"].absolute_address / 4;
@@ -19,6 +21,12 @@ fn inspect_patch_and_run_the_workbench() {
     vm.set_code_memory_limit(8192).unwrap();
     vm.load_binary(&image.to_binary()).unwrap();
 
+    (vm, waiting)
+}
+
+#[test]
+fn inspect_patch_and_run_the_workbench() {
+    let (mut vm, waiting) = boot(include_str!("../examples/riplix16/text40.asm"));
     let mut type_line = |keys: &str| {
         vm.push_input_string(keys);
         for _ in 0..500_000 {
@@ -72,4 +80,29 @@ fn inspect_patch_and_run_the_workbench() {
         }
     }
     panic!("quit did not halt the VM");
+}
+
+#[test]
+fn serial_monitor_uses_cell_zero_without_touching_video_ram() {
+    let (mut vm, _) = boot(include_str!("../examples/riplix16/tty.asm"));
+    vm.push_input_string("g 1:0\rd 2:0\ri 1:4\ri 1:0\rw 0e 0f 21 0\rg\rd 2:9\x080\r?\rq\r");
+    for _ in 0..500_000 {
+        vm.step().unwrap();
+        if matches!(vm.state, VMState::Halted) {
+            break;
+        }
+    }
+    assert!(matches!(vm.state, VMState::Halted));
+    let bytes: Vec<_> = vm.output_buffer.iter().copied().collect();
+    let console = String::from_utf8(bytes).unwrap();
+    assert!(console.starts_with("RIPLIX16  /  RESIDENT MONITOR\n"));
+    assert!(console.contains("> G 1:0\n*\nReturned to monitor."));
+    assert!(console.contains("D 2:0000  002A *\n"));
+    assert!(console.contains("STORE T1 R0 R0\n"));
+    assert!(console.contains("> G\nB\nReturned to monitor."));
+    assert!(console.contains("D 2:0000  0042 B\n"));
+    assert!(console.contains("Call code (RET returns)"));
+    assert!(vm.memory[TEXT40_BASE_WORD..TEXT40_BASE_WORD + 1000]
+        .iter()
+        .all(|&cell| cell == 0));
 }
