@@ -1,0 +1,39 @@
+:root { color-scheme: light dark; --paper: #fbfaf6; --ink: #22252a; --soft: #666b73; --line: #d9d6cc; --tint: #f0eee6; --accent: #1d6a72; --warn: #a3431f; }
+@media (prefers-color-scheme: dark) { :root { --paper: #17191c; --ink: #e4e2dc; --soft: #9a9ea6; --line: #373a40; --tint: #212429; --accent: #74c2c9; --warn: #e89a76; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 18px/1.6 Charter, Georgia, serif; }
+header, nav, main { max-width: 46rem; margin: 0 auto; padding: 0 1.25rem; }
+header { padding-top: 4rem; display: grid; gap: .3rem; }
+header strong { font-size: 2.6rem; line-height: 1.1; }
+header small, header em, h1 small, h2 small { color: var(--soft); font: 600 .85rem/1.4 "Avenir Next", system-ui, sans-serif; }
+nav ul { list-style: none; padding: 1rem 0; margin: 2rem 0; border-block: 1px solid var(--line); font: .92rem/1.7 "Avenir Next", system-ui, sans-serif; }
+nav .l1 { font-weight: 600; margin-top: .4rem; } nav .l2 { padding-left: 1.2rem; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { font-family: "Avenir Next", system-ui, sans-serif; line-height: 1.2; text-wrap: balance; }
+h1 { font-size: 2.2rem; margin: 5rem 0 1.5rem; } h2 { font-size: 1.9rem; margin: 5rem 0 1.5rem; }
+h1 small, h2 small { display: block; margin-bottom: .3rem; }
+h3 { font-size: 1.35rem; margin: 2.6rem 0 .8rem; } h4 { font-size: 1.05rem; margin: 1.8rem 0 .5rem; }
+blockquote { margin: 0 0 2rem; font-style: italic; color: var(--soft); } cite { display: block; font-size: .9rem; } cite::before { content: "— "; }
+code, pre, .listing td, .registers td { font-family: Menlo, "DejaVu Sans Mono", monospace; }
+code { font-size: .86em; } td code { white-space: nowrap; } pre { margin: 0; font-size: .85rem; line-height: 1.5; overflow-x: auto; }
+figure { margin: 1.8rem 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+figcaption { padding: .55rem .9rem; border-top: 1px solid var(--line); color: var(--soft); font: .88rem/1.4 "Avenir Next", system-ui, sans-serif; }
+pre.text { padding: .9rem; background: var(--tint); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+th { text-align: left; font: 600 .78rem/1.4 "Avenir Next", system-ui, sans-serif; color: var(--soft); white-space: nowrap; }
+th, td { padding: .35rem .7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+figure tbody tr:last-child td { border-bottom: 0; }
+.listing td { font-size: .8rem; white-space: nowrap; } .listing code { font-size: 1em; }
+figure > .scroll .listing td:last-child { font-family: inherit; font-size: .88rem; white-space: normal; min-width: 14rem; }
+.registers td { font-size: .82rem; font-variant-numeric: tabular-nums; }
+.panel { border-top: 1px solid var(--line); background: var(--tint); padding: .6rem 0; }
+.panel > span { display: block; padding: 0 .9rem .2rem; color: var(--accent); font: 600 .82rem/1.4 "Avenir Next", system-ui, sans-serif; }
+.panel pre { padding: 0 .9rem; }
+.steps { margin: 0; padding: .5rem .9rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .88rem; }
+aside { margin: 1.5rem 0; padding: .8rem 1rem; background: var(--tint); border: 1px solid var(--line); border-radius: 6px; font-size: .95rem; }
+aside b { font-family: "Avenir Next", system-ui, sans-serif; color: var(--accent); margin-right: .3rem; } aside.warning b { color: var(--warn); }
+.screen { display: block; width: min(100% - 1.8rem, 30rem); height: auto; margin: .4rem .9rem .6rem; image-rendering: pixelated; background: #000; }
+svg.screen { font: 13.2px Menlo, "DejaVu Sans Mono", monospace; image-rendering: auto; }
+.blank td { height: 1.9rem; border-right: 1px solid var(--line); } .blank td:nth-child(-n+5) { width: 3.6rem; } .blank td:last-child { width: 32%; border-right: 0; }
+@media print { nav { display: none; } figure { break-inside: avoid; } h2 { break-before: page; } }
