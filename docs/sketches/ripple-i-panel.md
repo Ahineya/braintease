@@ -1,6 +1,6 @@
 # Ripple I: the front panel
 
-The machine formerly codenamed Riplix16 is called **Ripple I**. This page specifies its simplest configuration: no terminal, no screen. The operator has lamps, three keys and three buttons.
+The machine formerly codenamed Riplix16 is called **Ripple I**. It has a terminal and a screen connected to it, as it does today. This page describes only its **front panel**: lamps, three keys and three buttons, with which the whole machine can also be operated.
 
 [ripple-i-true-misery.html](ripple-i-true-misery.html) is a working sketch of it. It simulates a few instructions and is not RVM. Where the two disagree, this page wins.
 
@@ -63,7 +63,7 @@ STEP while nothing is stopped also lights What?.
 ## Running
 
 - `1110` calls the program, as `G` does, with the way back in `RA` and `RAB`. Run is lit, and the lamps follow the program as closely as is practical.
-- While a program runs, the three keys do nothing, and the program cannot see them. A program cannot use the lamps either. To see what it did, look in memory.
+- While a program runs, the three keys do nothing, and the program cannot see them. A program cannot use the lamps either. It uses the terminal and the screen exactly as it does now. If it uses neither, look in memory.
 - **RET to the monitor:** Run goes out. The address where the program was started is selected.
 - **BRK or STOP:** Run goes out and Stopped is lit. The BRK, or the instruction that would have been next, is selected. The registers are saved in data bank 3 as they are today: `3:0100` to `3:011F`, and the stop site at `3:0120` and `3:0121`. **There is no command for looking at registers.** The operator goes there and looks.
 - **STEP** carries out one instruction of a stopped program and selects the next one.
@@ -74,16 +74,18 @@ STEP while nothing is stopped also lights What?.
 
 Both light all 46 lamps for about 0.7 seconds, so that the operator can tell a dark lamp from a dead one. Then code `1:0000` is selected, at the op cell.
 
-- **Switching on** gives an empty machine. There is **no program at `1:0000`** in this configuration. The RET at `1:F9FF` stays.
+- **Switching on** gives an empty machine. There is **no program at `1:0000`**. The RET at `1:F9FF` stays.
 - **RESET** keeps the operator's program and data, as the warm reset does today. It abandons a line that has been begun and a program that was stopped.
 
 ## Looking has consequences
 
 Contents are read **once**, when a cell is selected, and not continuously, because reading some device cells changes them. Going to a device cell on purpose reads it. Arriving at one by moving on does not, and the lamps stay dark. This is the rule the terminal monitor has now.
 
-## With a terminal
+## The panel and the terminal
 
-The terminal and the CRT are upgrades to the same machine. When one is connected, the operator uses the monitor there, with its present commands. STOP, STEP and RESET go on working. The lamps and the three keys have nothing to do, and may stay dark.
+Both operate the same machine and the same memory. The panel is always there, whether or not anybody is using the terminal, and a program started from one can be stopped, stepped and inspected from either. The terminal monitor keeps its present commands.
+
+Still to be settled: whether the panel and the terminal's prompt share one selected address, or each remember their own.
 
 ## Examples
 
@@ -138,14 +140,14 @@ There is no way to take back a bit. To abandon a line, press `1` until the numbe
 Please do not add these, however kind it would be:
 
 - Backspace, or any way to undo
-- a hexadecimal display
+- a hexadecimal display on the panel
 - a command for registers
 - a program already loaded
 - lamps or keys that a program can use
 
 ## For testing
 
-The book will photograph this panel during its build, so it needs a way to run it without a window:
+The book will photograph this panel during its build, so it needs a way to run it without a window, alongside the terminal:
 
 1. press a list of keys and buttons, in order, waiting for the machine to settle after each
 2. report the lamps as JSON. The sketch uses `{"bank":1,"offset":512,"cell":0,"contents":66,"code":true,"data":false,"entry":false,"run":false,"stopped":false,"what":false}`, with `cell` null for data
@@ -153,4 +155,4 @@ The book will photograph this panel during its build, so it needs a way to run i
 
 ## Left to the implementer
 
-Whether the panel's monitor is a third console for the resident monitor or something separate, how the lamps are connected, and how it looks beyond the layout above.
+How the panel is connected to the resident monitor, how the lamps are driven, and how it looks beyond the layout above.
