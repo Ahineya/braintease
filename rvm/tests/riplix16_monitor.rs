@@ -269,6 +269,41 @@ fn high_addresses_are_distinct_and_break_can_cross_the_bank_boundary() {
 }
 
 #[test]
+fn both_monitors_leave_the_books_boundary_slots_and_map_page_to_the_visitor() {
+    for console in [
+        include_str!("../examples/riplix16/tty.asm"),
+        include_str!("../examples/riplix16/text40.asm"),
+    ] {
+        let (mut vm, waiting) = boot(console);
+        assert!(vm.instructions.len() <= BANK - 2, "monitor overlaps I0:F9FE");
+        let page = 3 * BANK + 0x0200..3 * BANK + 0x0400;
+        let pattern: Vec<u16> = (0..512).map(|n| 0xA500 ^ n).collect();
+        vm.memory[page.clone()].copy_from_slice(&pattern);
+        until(&mut vm, 0, waiting as u16);
+
+        // Cross the boundary into the demo, then stop a visitor loop after
+        // it raises the monitor's default software interrupt.
+        vm.push_input_string(concat!(
+            "I 0:F9FE\rW 42\rW 19\rG F9FE\rREGS\rS\rC\r",
+            "I 1:0200\rW E F 15\rW E 10 1\rW 12 10 0 F\rW 13 0 1 0203\rG 0200\r",
+        ));
+        until(&mut vm, 1, 0x203);
+        vm.step().unwrap();
+        until(&mut vm, 1, 0x203);
+        vm.request_panel_stop();
+        until(&mut vm, 0, waiting as u16);
+        vm.push_input_string("REGS\rSTEP\r");
+        until(&mut vm, 0, waiting as u16);
+        assert_eq!(&vm.memory[page.clone()], &pattern);
+        vm.request_panel_reset();
+        until(&mut vm, 0, waiting as u16);
+        assert_eq!(&vm.memory[page], &pattern);
+        assert_eq!(vm.instructions[BANK - 2].opcode, 0x42);
+        assert_eq!(vm.instructions[BANK - 1].opcode, 0x19);
+    }
+}
+
+#[test]
 fn warm_reset_repairs_resident_code_and_data_and_keeps_workbench() {
     use rvm::constants::DATA_SECTION_OFFSET;
     let (mut vm, waiting) = boot(include_str!("../examples/riplix16/tty.asm"));

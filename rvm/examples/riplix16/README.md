@@ -17,12 +17,17 @@ cargo build --release --locked -p rvm --bin rvm
 cargo build --release --locked --manifest-path src/ripple-asm/Cargo.toml --bins
 ```
 
-## Running a book program on the same machine
+## Running a coding sheet through the monitor
+
+The book's visitor entry is normally `I 1:0200`. The pilot checker enters the
+sheet through `I`, `D` and `W`, presses `G`, and reads the real serial monitor.
+See the [three tested lessons and author handoff](book-pilot/README.md).
+
+## Cold-booting a standalone image
 
 Use `--program FILE` to cold-boot a standalone RLINK image with two instruction
-banks and four data banks of 64,000 addresses each. Most book listings start at
-`I 0:0000`, which is also the resident monitor's entry point. Cold boot gives
-those listings their original addresses, reset registers and interrupt vectors.
+banks and four data banks of 64,000 addresses each. Cold boot gives an image
+its linked addresses, reset registers and interrupt vectors.
 The monitor's `G` command is for code loaded alongside the monitor that can
 return to it. Running the launcher with no arguments starts a fresh monitor.
 
@@ -207,6 +212,23 @@ architectural order (PC 0101, PCB 0102,
 T0 010F). Change a saved register using `D` and `W` before `C`. R0 always
 reads zero. D3:0120 and 0121 hold the stop-site offset and bank used by
 `PC`. Direct memory access includes real device registers and writable monitor code.
+
+### Addresses reserved for visitors
+
+The following are promises of the 64,000-address resident machine. Both its
+serial and TEXT40 monitors honor them.
+
+| Address (hex, inclusive) | Use |
+| --- | --- |
+| `I 1:0200` | Conventional origin for a book listing. `I 1:1000` is also available for a relocated copy. Cold boot seeds the addition at `I 1:0000` and a return at `I 1:F9FF`. |
+| `I 0:F9FE–F9FF` | The last two slots belong to the visitor. Code can fall through into `I 1:0000`. Installing the rest of a boundary lesson there replaces the seeded addition. Relaunch to seed it again. |
+| `D 1` and `D 2` | Visitor data, including stacks, device descriptors and a full-bank framebuffer. |
+| `D 3:0200–03FF` | One aligned, 512-word physical page for visitor data and MMU lessons. The monitor preserves it through calls, interrupts using its own handler, STOP, BRK, STEP, continue and warm RESET. |
+
+Offsets below `D 3:0200` include live monitor state. For a copy-on-write
+exercise, direct the copy to `3:0200` and put physical bank 3 **and offset
+0200** in the page-table entry. A whole-bank mapping preserves the guest
+offset, so a guest using such a mapping can write its example at offset 0200.
 
 The monitor installs an acknowledging IRQ handler and enables both software
 and timer IRQs at startup. The timer runs when a program sets a period.
