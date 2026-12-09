@@ -30,7 +30,8 @@ type Run = {
   memory: number[][]; code: number[][][];
 };
 type Job = { where: string; code: number[][]; data: [number, number, number[]][]; input: string; keys?: string; memory: number[][]; show: number[][]; keep: number };
-type Block = { html: string } | { listing: Listing } | { programs: true };
+type Session = { where: string; caption: string; lines: [string, string][]; boot: boolean; from: number; expect: string[]; pieces?: string[] };
+type Block = { html: string } | { listing: Listing } | { programs: true } | { session: Session };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const inline = (s: string) => esc(s)
@@ -64,6 +65,7 @@ function parseLine(raw: string, where: string): Line {
 
 const blocks: Block[] = [];
 const listings: Listing[] = [];
+const sessions: Session[] = [];
 const toc: { id: string; title: string; level: number }[] = [];
 // {{bank}} and friends stand for the size of the machine, so closing gap G1 is a one-line change above.
 const figures: Record<string, string> = {
@@ -103,6 +105,17 @@ for (let i = 0; i < lines.length; i++) {
     if (i === lines.length) throw Error(`${section}: unclosed listing`);
     const source = lines.slice(start, i);
     if (lang === "text") { blocks.push({ html: `<figure><pre class="text">${esc(source.join("\n"))}</pre>${caption && `<figcaption>${inline(caption)}</figcaption>`}</figure>` }); continue; }
+    if (lang === "session") {
+      // A conversation with a fresh monitor, one line typed per line. ^STOP and ^RESET press the buttons.
+      const session: Session = { where: `${section} / ${caption}`, caption, boot: false, from: 1, expect: [], lines: source.map(l => { const m = /^(.*?)\s*(?:\^(STOP|RESET))?$/.exec(l)!; return [m[1]!, m[2] ?? ""]; }) };
+      for (; lines[i + 1]?.startsWith("@"); i++) {
+        const [kind, ...rest] = lines[i + 1]!.slice(1).split(" ");
+        if (kind === "boot") session.boot = true; else if (kind === "from") session.from = Number(rest[0]); else if (kind === "expect") session.expect.push(rest.join(" ")); else throw Error(`${session.where}: unknown directive @${kind}`);
+      }
+      blocks.push({ session });
+      sessions.push(session);
+      continue;
+    }
     if (lang !== "asm" && lang !== "fragment") throw Error(`${section}: unknown listing kind ${lang}`);
     const where = `${section} / ${caption}`;
     const listing: Listing = { where, lang, caption, lines: source.filter(l => l.trim()).map(l => parseLine(l, where)), shows: [] };
@@ -122,11 +135,11 @@ for (let i = 0; i < lines.length; i++) {
     if (level === 3) { blocks.push({ html: `<h4>${inline(title)}</h4>` }); continue; }
     const part = key.startsWith("Part ");
     const kind = /^[A-Z]$/.test(key) ? "Appendix" : "Chapter";
-    const id = level === 2 ? key : (part ? key : `${kind} ${key}`).toLowerCase().replace(/\s+/g, "-");
+    const id = level === 2 ? key : (part ? key : key ? `${kind} ${key}` : title).toLowerCase().replace(/\s+/g, "-");
     if (toc.some(t => t.id === id)) throw Error("Duplicate section id " + id);
     section = id;
-    toc.push({ id, title: level === 2 ? title : `${key} · ${title}`, level: part ? 0 : level });
-    blocks.push({ html: part ? `<h1 class="part" id="${id}"><small>${key}</small>${inline(title)}</h1>` : level === 1 ? `<h2 id="${id}"><small>${kind} ${key}</small>${inline(title)}</h2>` : `<h3 id="${id}">${inline(title)}</h3>` });
+    toc.push({ id, title: level === 2 || !key ? title : `${key} · ${title}`, level: part ? 0 : level });
+    blocks.push({ html: part ? `<h1 class="part" id="${id}"><small>${key}</small>${inline(title)}</h1>` : level === 1 ? `<h2 id="${id}">${key && `<small>${kind} ${key}</small>`}${inline(title)}</h2>` : `<h3 id="${id}">${inline(title)}</h3>` });
     continue;
   }
   if (line.startsWith("@epigraph ")) {
@@ -225,14 +238,17 @@ function resolve(l: Listing): string[] {
 let monitored = 0;
 async function throughMonitor(l: Listing, job: Job, base: string) {
   const run = l.run!;
-  // A program that never ends needs somebody to press STOP, which the tool cannot do yet.
-  if (!run.halted) return;
   await Bun.write(base + ".json", JSON.stringify({ code: job.code, data: job.data, input: job.input, keys: job.keys }));
   const cells = job.memory.flatMap(([bank, from, count], r) => Array.from({ length: count! }, (_, k) => [`${bank!.toString(16).toUpperCase()}:${hex(from! + k)}`, run.memory[r]![k]!] as const));
-  const picture = run.screen && "pixels" in run.screen && run.frames === 1 ? run.screen : undefined;
+  const picture = run.screen && "pixels" in run.screen ? run.screen : undefined;
+  const page = run.screen && "cells" in run.screen ? run.screen : undefined;
+  // A program that never ends is stopped where its printed trace ends, and must be in the same state.
+  const stop = run.halted ? undefined : job.keep;
   const command = ["python3", monitor, base + ".json", "--then", "REGS", ...cells.flatMap(([at]) => ["--then", "D " + at])];
   if (l.shows.some(s => s.kind === "returns")) command.push("--then", "C");
-  if (picture) command.push("--frame", base + ".rgb565");
+  if (picture) command.push("--last-frame", base + ".rgb565");
+  if (page) command.push("--text40", base + ".page.json");
+  if (stop) command.push("--stop-after", String(stop));
   const p = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, RIPPLE_ROOT: tools } });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   const fail = (why: string) => { throw Error(`${l.where}, at the monitor: ${why}`); };
@@ -240,11 +256,18 @@ async function throughMonitor(l: Listing, job: Job, base: string) {
   const text = out.replaceAll("\r\n", "\n");
   const go = text.slice(text.lastIndexOf(`] G ${place(ORIGIN)}\n`) < 0 ? text.search(/\] G \w+:\w{4}\n/) : text.lastIndexOf(`] G ${place(ORIGIN)}\n`));
   const guest = go.slice(go.indexOf("\n") + 1);
-  const printed = guest.slice(0, guest.indexOf("\nBRK."));
+  const printed = guest.slice(0, guest.indexOf(stop ? "\nSTOP." : "\nBRK."));
   if (printed !== run.output) fail(`it printed ${JSON.stringify(printed)}`);
   const registers = new Map([...guest.matchAll(/\b([A-Z]+\d?)=([0-9A-F]{4})/g)].map(m => [m[1]!, parseInt(m[2]!, 16)]));
   for (const name of l.shows.filter(s => s.kind === "after").flatMap(s => s.arg.split(/\s+/)).map(s => s.split("=")[0]!))
     if (registers.get(name) !== run.last[register(name, l.where)]) fail(`REGS shows ${name}=${hex(registers.get(name) ?? 0)}`);
+  if (stop)
+    for (const name of l.shows.filter(s => s.kind === "trace").flatMap(s => s.arg.split(" | ")[0]!.split(/\s+/).slice(1)))
+      if (registers.get(name) !== run.steps[stop - 1]!.registers[register(name, l.where)]) fail(`after STOP, REGS shows ${name}=${hex(registers.get(name) ?? 0)}`);
+  if (page) {
+    const { cells: shown } = await Bun.file(base + ".page.json").json();
+    if (shown.join() !== page.cells.join()) fail("the text screen is different");
+  }
   for (const [at, value] of cells) {
     const seen = new RegExp(`\nD ${at} +([0-9A-F]{4})`).exec(guest)?.[1];
     if (seen !== hex(value)) fail(`D ${at} shows ${seen}, not ${hex(value)}`);
@@ -274,6 +297,23 @@ try {
   }
   await Bun.write(join(work, "jobs.json"), JSON.stringify({ bankSize: BANK_SIZE, memory: MEMORY, limit: STEP_LIMIT, disk: join(work, "disk.img"), programs }));
   await tool("runner", [runner, join(work, "jobs.json"), join(work, "runs.json")]);
+  if (sessions.length) {
+    const image = join(work, "monitor");
+    const here = join(repo, "rvm/examples/riplix16");
+    await Bun.write(image + ".asm", await Bun.file(join(here, "monitor.asm")).text() + "\n" + await Bun.file(join(here, "tty.asm")).text());
+    const bank = ["--bank-size", String(BANK_SIZE)];
+    await tool("the monitor", [rasm, "assemble", image + ".asm", ...bank, "--memory-offset", "1032", "-o", image + ".pobj"]);
+    await tool("the monitor", [rasm.replace(/rasm$/, "rlink"), image + ".pobj", ...bank, "--map", image + ".json", "-f", "binary", "-o", image + ".bin"]);
+    const readKey = (await Bun.file(image + ".json").json()).code.read_key;
+    await Bun.write(join(work, "sessions.json"), JSON.stringify({ image: image + ".bin", readKey, disk: join(work, "disk.img"), sessions: sessions.map(s => s.lines) }));
+    await tool("a session", [runner, "--sessions", join(work, "sessions.json"), join(work, "transcripts.json")]);
+    const transcripts: string[][] = await Bun.file(join(work, "transcripts.json")).json();
+    sessions.forEach((s, n) => {
+      s.pieces = transcripts[n]!.map(t => t.replaceAll("\r", ""));
+      const all = s.pieces.join("");
+      for (const text of s.expect) if (!all.includes(text)) throw Error(`${s.where}: the monitor never said ${text}\n${all}`);
+    });
+  }
   const runs: Run[] = await Bun.file(join(work, "runs.json")).json();
   listings.forEach((l, n) => {
     const [clean, junk] = [runs[n * 2]!, runs[n * 2 + 1]!];
@@ -415,11 +455,23 @@ function render(l: Listing): string {
   return html + (l.caption ? `<figcaption>${inline(l.caption)}</figcaption>` : "") + "</figure>";
 }
 
+/** What the terminal showed. The reader's own typing follows the prompt, and is set in bold. */
+function renderSession(s: Session): string {
+  // @from 5 leaves out the first four lines of typing, but not the prompt they led to.
+  const prompt = /\[\w \w+:\w{4}\] $/.exec(s.pieces![s.from - 1]!)![0];
+  const text = (s.boot ? s.pieces![0]! : prompt) + s.pieces!.slice(s.from).join("");
+  const body = text.split("\n").map(line => {
+    if (line.startsWith("\u0001")) return `<span class="button">${line.slice(1)}</span>`;
+    const m = /^(\[\w \w+:\w{4}\]) ?(.*)$/.exec(line);
+    return m ? `<span class="prompt">${m[1]}</span> <b>${esc(m[2]!)}</b>` : esc(line);
+  }).join("\n");
+  return `<figure><pre class="session">${body}</pre>${s.caption && `<figcaption>${inline(s.caption)}</figcaption>`}</figure>`;
+}
 const chapterOf = (id: string) => toc.slice(0, toc.findIndex(t => t.id === id)).findLast(t => t.level === 1)!.title.split(" · ")[0]!;
 const programs = () => table(["Program", "Chapter"], listings.map(l => [...l.where.split(" / ").slice(0, 1), l.caption]).map(([id, caption]) => [`<a href="#${id}">${inline(caption!)}</a>`, chapterOf(id!)]));
-const body = blocks.map(b => "html" in b ? b.html : "programs" in b ? programs() : render(b.listing)).join("\n");
+const body = blocks.map(b => "html" in b ? b.html : "programs" in b ? programs() : "session" in b ? renderSession(b.session) : render(b.listing)).join("\n");
 const contents = toc.map(t => `<li class="l${t.level}"><a href="#${t.id}">${inline(t.title)}</a></li>`).join("");
 const css = await Bun.file(join(here, "reading.css")).text();
 await mkdir(join(here, "dist"), { recursive: true });
 await Bun.write(join(here, "dist/The-Ripple-Machine-draft.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The Ripple Machine (draft)</title><style>${css}</style></head><body><header><small>Royal Institute of Unnecessary Computing</small><strong>The Ripple Machine</strong><em>Working draft</em></header><nav><ul>${contents}</ul></nav><main>${body}</main></body></html>`);
-console.log(`${listings.length} listings ran on RVM and matched the text; ${monitored} of them were also typed into the monitor. Wrote book/dist/The-Ripple-Machine-draft.html`);
+console.log(`${listings.length} listings ran on RVM and matched the text; ${monitored} of them were also typed into the monitor, and ${sessions.length} sessions were recorded there. Wrote book/dist/The-Ripple-Machine-draft.html`);

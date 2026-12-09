@@ -19,8 +19,8 @@ Status: **ready** = can be written now. **partial** = can be written except for 
 
 | Ch | Title | Contents | Status |
 | --- | --- | --- | --- |
-| 1 | What You Have Bought | The machine at a glance, what a cell is, the short family history | ready |
-| 2 | Switching It On | First contact, first program | ready |
+| 1 | What You Have Bought | The machine at a glance, what a cell is, the short family history | drafted |
+| 2 | Switching It On | The monitor: looking, changing, running, stepping, STOP and RESET | drafted |
 
 ## Part II | The Processor
 
@@ -87,12 +87,14 @@ Sound, networking and cryptography are kept for later "expansion card" supplemen
 | | Question | Where it stands |
 | --- | --- | --- |
 | G1 | What is in the box | Settled for now: 2 code banks and 4 data banks of 64,000 addresses. See `rvm/examples/riplix16/README.md`. Other models (a front panel with 0, 1 and Enter; a Ripple II and III) are ideas, not plans |
-| G2 | The resident monitor | Called final for now on 9 December 2026. Chapters 1, 2 and Part VI can be written |
+| G2 | The resident monitor | Called final for now on 9 December 2026. Chapter 2 introduces it. Part VI can be written |
 | G3 | What BRK does | Settled: stops the program and returns to the monitor with the registers saved |
-| G4 | Seeing the text screen | Chapter 15 waits for a key before BRK, as the pictures do. Still to be confirmed by hand with the serial and the TEXT40 monitor |
+| G4 | Seeing the text screen | Settled: start the serial monitor. The terminal becomes the text screen, and the program waits for a key before BRK. Programs store 3 in cell 8, to turn the screen on and wipe it |
 
 ## Conventions
 
+- `session` fences are conversations with a freshly started monitor. They are typed and recorded during the build, so nothing in them is written by hand.
+- The family history in chapter 1 is true. Its sources are the commit log, `docs/historical-archive.md` and the author's article on r/brainfuck of August 2025. The entries quoted from the "laboratory notebook" are commit messages. The language is never named.
 - A program begins at `I 1:0200`, uses data banks 1 and 2, and ends in BRK. RET is for routines, and HALT for stopping the machine.
 - A program that shows a picture or a text screen waits for a key before its BRK.
 - Every listing prints its cells. `@sheet` splits them into separate columns, for chapters that discuss the encoding.

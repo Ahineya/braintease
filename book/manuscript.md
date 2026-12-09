@@ -1,3 +1,320 @@
+# Preface
+
+Thank you for buying a Ripple Machine.
+
+This is the whole manual. It tells you how to switch the machine on, how to talk to it, what every instruction does, and how to make it print, draw, count, remember and look after several programs at once. At the back are tables, for when you know what you want and have forgotten the number.
+
+You don't need to have owned a computer before, or to have programmed one. You do need to be comfortable with ordinary arithmetic, and to not mind being told that you are wrong by a machine that is usually right. If you have programmed before, you may find some of the early pages slow. Read them anyway. This machine has opinions, and it is better to hear them early.
+
+### How to Use It
+
+Keep the machine next to you. Nearly every page of this manual has a program on it, and each comes with the numbers to type in. Reading about a program tells you what it does. Typing it in tells you what it does when you leave out the fourth line, and that is how people learn.
+
+Each chapter ends with some exercises. They are not marked. For a few of them, a little thought will be required.
+
+### A Promise
+
+Every program in this manual was typed into a Ripple Machine while the manual was being made, through the same keyboard you will use. The results we print are the results it gave, and the pictures are the pictures it drew. If yours does something else, compare the numbers carefully. It is nearly always the third one.
+
+# Part I | Unboxing
+
+A new computer is at its most mysterious in the first ten minutes. These two chapters are about those ten minutes: what you have bought, where it came from, and what happens when you switch it on.
+
+# 1 | What You Have Bought
+
+@epigraph Do not be alarmed. It is supposed to do that. -- sticker on the inside of the box
+
+## box | What Is in the Box
+
+- one Ripple processor, sixteen bits wide, with thirty-two registers
+- a FULL four banks of data memory, with {{bank}} cells in each
+- two banks of code memory, with room for {{bank}} instructions in each
+- a terminal, for reading and typing
+- a text screen, forty columns by twenty-five, in sixteen colours
+- a picture screen, in all the colours you are likely to need
+- a disk
+- a front panel, with two buttons: STOP and RESET
+- a monitor, already installed
+- this manual
+
+If anything is missing, look under the cardboard.
+
+The **monitor** in that list is not a screen. It is a program that lives in the machine and is there from the moment you switch it on. It lets you look into memory, change what you find, and set things running. You will be talking to it for most of this book.
+
+## words | Five Words
+
+You will meet these on every page, so here they are once, quickly. Each of them gets a proper explanation later.
+
+| Word | What it means |
+| --- | --- |
+| **cell** | a place that holds one number, from 0 to 65,535 |
+| **register** | a cell inside the processor, where the work is done |
+| **bank** | {{bank}} cells, or {{bank}} instructions, all together |
+| **offset** | how far into a bank something is |
+| **address** | a bank and an offset, written like this: `1:0200` |
+
+Addresses are written in **hexadecimal**, which is a way of counting that uses the letters A to F as extra digits. Chapter 3 explains it. Until then, treat them as names: `1:0200` is the place called one-two-hundred, and the monitor will always tell you which place you are in.
+
+## family | A Short Family History
+
+Most computers are designed by companies, for customers, to a budget. The Ripple Machine was designed in the summer of 2025, about forty-five years later than would have been sensible, by one person who had watched a video.
+
+The video showed somebody playing Snake in a programming language that has eight symbols, no numbers, and a name we are unable to print on the box. A program in that language has one long tape of cells, and can only look at one of them. It can step to the next cell, or the one before. It can add one, or take one away. That is very nearly all. The designer watched the snake go round, and thought: *I can do better*.
+
+The first attempt was seventy lines long. It was supposed to show how a processor might fetch an instruction and carry it out, using nothing but steps along a tape. It worked. The next morning its author looked at it, and had no idea how.
+
+What followed is recorded in the laboratory notebook, and we quote it exactly:
+
+| Date | Entry |
+| --- | --- |
+| 23 July 2025 | *basic stuff* |
+| 4 August 2025 | *Somehow works* |
+| 7 August 2025 | *cpu achieves turing-completeness* |
+| 12 August 2025 | *The Great Migration To 32 Registers* |
+| 14 August 2025 | *It works. Finally.* |
+
+So it took fifteen days to get from an empty page to a complete processor. It was made of about nine hundred thousand symbols. Its instructions were named the Perfectly Engineered Non-standard Instruction Set, and the Institute has always insisted on using the name in full.
+
+It had one fault. It was slow, because everything in it had to be reached by walking. So the designer built a second machine, which obeyed exactly the same instructions and did not have to walk anywhere, and used it to find out whether the first one was right. That second machine is the one you have bought.
+
+The notebook then has no entries for almost a year. We don't know why, and neither does the designer, who returned in the following summer to find a computer on the desk and some difficulty in remembering how it did division.
+
+The original is still at the Institute, and it still works. In October 2026 it was persuaded to show the opening picture of a well-known game about a bad day near Mars. The picture took about forty-two minutes to appear. Some days later it ran a small version of Unix, at which point it was felt that the prototype had made its point.
+
+## inheritance | What It Inherited
+
+You will notice, as you read, that the Ripple Machine does some things in its own way. People usually assume that there must be a reason. There always is, and it is nearly always the tape.
+
+- **Cells hold sixteen bits, and no more.** On the original, the only way to empty a cell was to take one away from it until nothing was left. A larger cell would have held larger numbers, and taken longer to empty.
+- **Memory is divided into banks.** To reach a distant cell, the original had to walk to it. Dividing the walk into stages made it bearable.
+- **Code and data are kept apart.** Chapter 10 is about what that means, and about what can't go wrong because of it.
+- **Instructions are laid out in an unusual order**, with a whole cell for each part. They were arranged for somebody passing by on foot.
+- **LOAD and STORE will only take registers.** The original had one routine for fetching two registers and bringing them back, and used it for adding. It was a good routine. So LOAD uses it too, and to the machine a LOAD is simply an ADD that goes for a walk.
+- **A bank has {{bank}} places**, and not some rounder number. This one has nothing to do with the tape. A picture 320 dots wide and 200 high has exactly {{bank}} dots, and the designer had a particular picture in mind.
+
+None of this slows your machine down. It has kept the habits of a creature that had to walk everywhere, long after being given wheels. We find that rather likeable, and we hope that you will too.
+
+## reading | How to Read This Manual
+
+**Part II** is about the processor, and **Part III** about memory. Read them in order, at the machine. Everything after depends on them.
+
+**Part IV** is the outside world: the terminal, the screens, the disk, the keyboard and the clock. You can take its chapters in almost any order, but the mailbox in Chapter 18 comes before the keys in Chapter 19.
+
+**Part V** is the deep end. It is there when you want it.
+
+Programs are printed as a table. The left-hand columns are what you type, and the right-hand columns are what it means. `LI T0, 6` in this kind of lettering is something the machine would recognise, or something you would type.
+
+> A note like this one is an extra thought. You can skip it and nothing will break.
+
+>* A tip is something we wish we had been told.
+
+>! A warning means that somebody has done it.
+
+# 2 | Switching It On
+
+@epigraph The calculator alone would have sufficed. -- visitor to the Institute, correctly
+
+## on | The First Ten Seconds
+
+Switch on the machine. This is what you will see:
+
+```session | A Ripple Machine, freshly switched on
+```
+@boot
+@expect 21 + 21 is loaded
+
+> If your Ripple Machine lives inside another computer, as most of them do nowadays, you switch it on by starting the program `rvm/examples/riplix16/run.command`. Add `--visual` when you get to the pictures in Chapter 16.
+
+That is the monitor. Riplix16 is its own name for itself, and we have learned not to argue. The last line is its **prompt**. It is waiting for you to type something and press Return.
+
+The prompt says where you are. `I` means that you are looking at instructions, and `1:0000` is the place: bank 1, offset 0000. Wherever you go, the prompt goes with you, so when you are lost, read it.
+
+## first-sum | The First Sum
+
+Somebody has been kind enough to leave a program in the machine. It adds 21 and 21. To run it, type `G`, for "go":
+
+```session | The first sum
+G
+D 2:0
+```
+@expect 002A *
+@expect Returned to monitor.
+
+The machine printed a star.
+
+This may not be what you were hoping for, so let us explain. The program added 21 and 21, got 42, and sent 42 to the terminal. The terminal doesn't print numbers, it prints characters, and the character whose number is 42 happens to be the star. Chapter 13 has more to say about this.
+
+The second command asks to see the answer itself. `D` means data, and `2:0` is the place where the program left it. The answer is `002A`, which is how 42 looks in hexadecimal. The monitor puts the star next to it, in case you were thinking of it as a character.
+
+You could have done this sum in your head, and faster. That is true of every first sum on every computer, and nobody has ever minded.
+
+## looking | Looking Around
+
+Where is this program? It is at `I 1:0000`. Go there, and then press Return by itself a few times. Each time, the monitor moves on to the next place:
+
+```session | Walking through a program
+I 1:0
+
+
+
+
+
+```
+@expect JALR R0 RAB RA
+@expect STORE
+
+Every instruction is shown twice: first as the four numbers that the machine really holds, and then as words, for your benefit. `LI T0 0015` puts a number in a register called `T0`. The number is `0015`, which is 21. `ADD T1 T0 T0` adds it to itself. The two STOREs put the answer away and print it. The last one, with the forbidding name, is the way back to the monitor. You will get to know it as RET.
+
+You have just read a program. The other sixty-odd in this manual are no different, only longer.
+
+## changing | Changing Something
+
+Now for the part that can't be done with a book. Let us change the program so that it adds a different number. `W` means write:
+
+```session | Adding a different number
+I 1:0
+W E F 21
+G 0
+D 2:0
+```
+@expect 0042 B
+
+`W E F 21` wrote a new instruction over the old one. `E` is the number for LI, `F` is register `T0`, and `21` is the number to load. But this is hexadecimal, where `21` means two sixteens and a one, which is 33. So the program added 33 and 33, and got 66. In hexadecimal that is `0042`, and as a character it is B.
+
+We hope you will agree that getting `0042` at last, by adding the wrong numbers, is exactly the sort of thing that happens with computers.
+
+Notice that you can leave out zeros at the front, and anything at the end that is zero. The monitor filled in the rest. After a `W`, it moves on to the next place by itself, so you can type one line after another without saying where each of them goes.
+
+## own | Your Own Program
+
+The place set aside for your programs begins at `I 1:0200`. Here is one to put there. Don't worry about what the numbers mean. By Chapter 5 you will be able to read them:
+
+```session | The same sum, all your own work
+I 1:0200
+W E 7 15
+W 1 5 7 7
+W 19
+W 14 0 4 3
+G 1:0200
+REGS
+C
+```
+@expect RV0=002A
+@expect Returned to monitor.
+
+After each `W`, the monitor shows you the next place, and it says NOP every time. That is what empty code memory looks like. NOP means "do nothing", and there is a great deal of it.
+
+This program doesn't print anything. Instead, its third instruction is BRK, "break", which stops the program and calls the monitor. While it is stopped you can look at anything you like.
+
+`REGS` shows the thirty-two registers. Find the one called `RV0`. It says `002A`: your program worked out 42 and left it there. The other registers hold whatever the last user left in them, and the last user was the monitor. They are not interesting, and you needn't worry about them.
+
+`C`, for "continue", lets the program carry on. Its last instruction sends it back to the monitor, and that is the end.
+
+Most programs in this manual end with a BRK, so you will be doing this a great deal: `G`, then `REGS`, then a moment of satisfaction.
+
+## stepping | One Step at a Time
+
+When a program is stopped, you can also let it carry out just one instruction and then look again. That is `S`, for "step". This time we have put the BRK at the beginning:
+
+```session | Watching it work
+I 1:0200
+W 19
+W E 7 15
+W 1 5 7 7
+W 14 0 4 3
+G 1:0200
+S
+REGS
+S
+REGS
+C
+```
+@from 6
+@expect A0=0015*
+@expect RV0=002A*
+
+After the first step, register `A0` holds `0015`. After the second, `RV0` holds `002A`. The monitor puts a star after each register that has just changed. `PC` gets one every time, because it says which instruction is next. These stars are not 42.
+
+If you ever want to know what an instruction does, this is the way to find out. Type it in, put a BRK before it, and step. The machine is never wrong about itself.
+
+## buttons | Two Buttons
+
+Sooner or later you will write a program that does not stop. Here is a very short one. It is a single instruction, which says "go to this instruction":
+
+```session | A program that never ends
+I 1:0200
+W 13 0 1 200
+G 1:0200 ^STOP
+W 14 0 4 3
+C
+```
+@expect STOP.
+@expect Returned to monitor.
+
+When you type `G`, nothing comes back. The machine is busy, and it will be busy for ever.
+
+That is what the **STOP** button is for. It works no matter what the program is doing, and it is perfectly safe. The program is stopped where it stands, as if it had met a BRK, and the monitor shows you where. Here we have written a different instruction over the endless one, and typed `C` to continue. The program ended at once. It never knew what it had been saved from.
+
+The other button is **RESET**. You need it when a program has stopped the machine itself, monitor and all. The instruction HALT does that, and its number is zero:
+
+```session | Stopping the whole machine
+I 1:0200
+W 0
+G 1:0200 ^RESET
+I 1:0200
+```
+@expect Warm RESET.
+@expect HALT
+
+RESET wakes the monitor, and puts everything that belongs to it back in order. Your program is still there, HALT and all. So press it whenever you like. The worst it can do is make you type `G` again.
+
+> On an ordinary keyboard, STOP is Ctrl+] or F5, and RESET is F6. On some keyboards you have to hold down Fn as well.
+
+Switching the machine off is another matter. Memory forgets everything when the power goes. Only the disk remembers, and that has to wait until Chapter 17.
+
+## mistakes-monitor | When It Doesn't Understand
+
+You can't break anything by typing the wrong thing. If the monitor doesn't understand you, it says so, and stays where it was:
+
+```session | Three misunderstandings
+HELLO
+B 7
+I FA00
+```
+@expect Syntax?
+@expect I banks 0-1
+
+The second and third are more interesting. There is no bank 7, and `FA00` is one place past the end of a bank.
+
+If you notice a mistake before you press Return, Backspace takes back one character, and Escape takes back the whole line. If you notice it afterwards, go back to the place with `I` or `D`, and write it again.
+
+## card | The Monitor on One Page
+
+Numbers are always in hexadecimal. Where you see *place*, you can give a bank and an offset, like `1:0200`, or just an offset, if you mean the bank you are in. Capitals or small letters, it doesn't mind.
+
+| You type | What happens |
+| --- | --- |
+| `I` *place* | look at an instruction |
+| `D` *place* | look at a data cell |
+| Return | look at the next one |
+| `B` *bank* | stay at this offset, but in another bank |
+| `W` *numbers* | write here, and move on: four numbers for an instruction, one for a data cell |
+| `G` *place* | run the program that begins there, or here if you don't say |
+| `REGS` | show the registers of the stopped program |
+| `S` | carry out one instruction, and stop again |
+| `C` | continue |
+| `PC` | go back to the place where the program stopped |
+| `RESET` | the same as the button |
+| `?` | a reminder of all this |
+| `Q` | switch off |
+
+## on-exercises | Exercises
+
+1. Make the built-in program print your initial. You will need its number, from Appendix F, and it has to be an even one. Why?
+2. What is in `D 0:4`? Look several times.
+3. Find out what `S` does to the endless program in this chapter. Where does the prompt go?
+4. Write `BEEF` in a data cell and look at it. Nothing depends on this.
+
 # Part II | The Processor
 
 Somewhere inside your Ripple Machine is the part that does the work. It knows about forty instructions, most of them very small, and it has never once been in a hurry to explain itself. These six chapters do the explaining.
@@ -50,7 +367,7 @@ What happens when you add one to 65,535? There is no room for a seventeenth bit,
 
 You have not been introduced to these instructions yet. Read the right-hand column and trust it for now. Every listing in this manual has a comment on every line, because a program at this level says *how* and never says *why*.
 
-The last one, BRK, is how nearly every program in this manual ends. It stops the program and hands you back to the monitor, with everything in the registers exactly as the program left it. Type `REGS` and you will see them all. The panel under each listing shows the ones worth looking at.
+The last one is BRK, which you met in Chapter 2. Type `REGS` when the program stops, and you will see all the registers exactly as it left them. The panel under each listing shows the ones worth looking at.
 
 This is called **wrapping**, and it works like the mileage counter in a car: after all nines come all zeros, and if you drive backwards from zero you get all nines. The machine does not stop or complain, and it does not leave a note. If a result might not fit, checking is your job. Chapter 6 shows how to notice, and how to use two cells for numbers that need them.
 
@@ -275,7 +592,7 @@ To try it, select `I 1:0200` at the monitor and type each row after a `W`. You c
 
 The program stops at the BRK. `REGS` shows `T2=002A`, which is 42. Then type `C`, for "continue", and the RET takes you back to the monitor.
 
-From here on, every listing comes with its cells, in a single column, so that you can type in anything in the book. There is a blank sheet at the back of the manual, and you have our permission to photocopy it.
+Every other listing in this manual has its cells in a single column, to save space. They are the same four numbers, and you can type in anything in the book. There is a blank sheet at the back of the manual, and you have our permission to photocopy it.
 
 >* Write the register numbers in hex from the start. `T0` is `0F`, `A0` is `07`, `S0` is `17`. After a page or two you will know the common ones the way you know your own telephone number.
 
@@ -1576,7 +1893,7 @@ The grid lives in bank 0, from offset 32. It has exactly a thousand cells, one f
 Four steps put something on it:
 
 1. Store 2 in cell 6, to choose the text screen.
-2. Store 1 in cell 8, to turn it on.
+2. Store 3 in cell 8, to turn it on and wipe it clean.
 3. Store your characters in the grid.
 4. Store 1 in cell 9, to show them.
 
@@ -1587,8 +1904,8 @@ DATA 1:0200 "RIPPLE", 0    ; the text
         LI   T1, 2        ; mode 2 is the text screen
         STORE T1, R0, T0  ; choose it
         LI   T0, 8        ; the "control" cell
-        LI   T1, 1        ; 1 means on
-        STORE T1, R0, T0  ; turn it on
+        LI   T1, 3        ; 1 for on, plus 2 for clear
+        STORE T1, R0, T0  ; a clean page
         LI   A0, 0x0200   ; where the text starts
         LI   A1, 529      ; row 12, column 17: 12 times 40, plus 17, plus 32
 next:   LOAD T0, GP, A0   ; the next letter

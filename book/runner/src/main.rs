@@ -2,6 +2,9 @@
 //! step. prepare.ts turns the result into the tables printed in the book.
 //!
 //! Usage: book-runner JOBS.json OUTPUT.json
+//!        book-runner --sessions SESSIONS.json OUTPUT.json
+//!
+//! The second form sits at the resident monitor and types what a reader would type.
 //!
 //! Guest terminal output also reaches our stdout, so results go to a file.
 
@@ -129,8 +132,70 @@ fn run(job: &Value, junk: bool, disk: &str, bank_size: usize, memory: usize, lim
     }))
 }
 
+/// Run until the monitor waits for a key at its prompt.
+fn until_prompt(vm: &mut VM, read_key: u16) -> Result<()> {
+    for _ in 0..5_000_000 {
+        vm.step()?;
+        if vm.registers[2] == 0 && vm.registers[1] == read_key && vm.input_buffer.is_empty() {
+            return Ok(());
+        }
+    }
+    Err(format!("no prompt; at {:X}:{:04X}", vm.registers[2], vm.registers[1]).into())
+}
+
+/// One conversation with a freshly started monitor. Each entry is [line, button]; the button,
+/// STOP or RESET, is pressed a moment after the line has been typed.
+fn converse(lines: &[(String, String)], image: &[u8], read_key: u16, disk: &str) -> Result<Vec<String>> {
+    let mut vm = VM::with_options(64_000, 256_000, Some(disk.into()));
+    vm.host_input_enabled = false;
+    vm.set_code_memory_limit(128_000)?;
+    vm.load_panel_image(image)?;
+    until_prompt(&mut vm, read_key)?;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    let mut pieces = vec![text(vm.get_output())];
+    for (line, button) in lines {
+        let mut transcript = Vec::new();
+        if !line.is_empty() || button.is_empty() {
+            vm.push_input_string(&format!("{line}\r"));
+        }
+        if button.is_empty() {
+            until_prompt(&mut vm, read_key)?;
+        } else {
+            for _ in 0..20_000 {
+                vm.step()?;
+            }
+            transcript.extend(vm.get_output());
+            // The page shows a button where this mark is.
+            transcript.extend(format!("\u{1}{button}\n").bytes());
+            if button == "STOP" { vm.request_panel_stop() } else { vm.request_panel_reset() }
+            until_prompt(&mut vm, read_key)?;
+        }
+        transcript.extend(vm.get_output());
+        pieces.push(text(transcript));
+    }
+    Ok(pieces)
+}
+
+fn sessions(input: &str, out: &str) -> Result<()> {
+    let job: Value = serde_json::from_slice(&std::fs::read(input)?)?;
+    let image = std::fs::read(job["image"].as_str().ok_or("missing image")?)?;
+    let read_key = u16::try_from(job["readKey"].as_u64().ok_or("missing readKey")?)?;
+    let disk = job["disk"].as_str().ok_or("missing disk")?;
+    let all: Vec<Vec<(String, String)>> = serde_json::from_value(job["sessions"].clone())?;
+    let mut results = Vec::new();
+    for (n, lines) in all.iter().enumerate() {
+        results.push(converse(lines, &image, read_key, &format!("{disk}.s{n}")).map_err(|e| format!("session {n}, {lines:?}: {e}"))?);
+    }
+    Ok(std::fs::write(out, serde_json::to_vec(&results)?)?)
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [mode, input, out] = args.as_slice() {
+        if mode == "--sessions" {
+            return sessions(input, out);
+        }
+    }
     let [jobs, out] = args.as_slice() else {
         return Err("usage: book-runner JOBS.json OUTPUT.json".into());
     };

@@ -41,3 +41,6 @@ main { max-width: 52rem; } main > :not(figure, .scroll) { max-width: 43.5rem; }
 .cells { display: inline-block; max-width: 11.5rem; white-space: normal; }
 td code.data { display: inline-block; max-width: 13rem; white-space: normal; }
 figure > .scroll .listing td:last-child { min-width: 11rem; }
+pre.session { padding: .9rem; background: #10180f; color: #bfe3bf; white-space: pre-wrap; }
+pre.session .prompt { color: #7fa77f; } pre.session b { color: #f1f7e8; font-weight: 700; }
+pre.session .button { display: inline-block; padding: 0 .6rem; border: 1px solid #e89a76; border-radius: 4px; color: #e89a76; font: 600 .78rem/1.5 "Avenir Next", system-ui, sans-serif; }
