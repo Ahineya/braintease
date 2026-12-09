@@ -20,10 +20,15 @@ impl VM {
     /// Poll independently of guest MMIO reads, so a busy or broken guest cannot
     /// swallow the host stop key while raw mode disables host signals.
     pub fn poll_host_terminal(&mut self) -> bool {
-        if self.host_input_enabled && !self.debug_mode && !self.verbose
-            && (self.tty_input_enabled || self.terminal_raw_mode)
-        {
-            self.poll_terminal_event();
+        if self.host_input_enabled && !self.debug_mode && !self.verbose {
+            // A guest may switch off its display before entering a loop. Keep
+            // the physical panel keys available in the launching terminal.
+            if self.panel.is_some() && !self.terminal_raw_mode && !self.tty_input_enabled {
+                self.enable_tty_input();
+            }
+            if self.tty_input_enabled || self.terminal_raw_mode {
+                self.poll_terminal_event();
+            }
         }
         self.terminal_quit_requested
     }
@@ -78,6 +83,19 @@ impl VM {
     fn accept_terminal_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
+        }
+        if self.panel.is_some() {
+            // Traditional terminals encode Ctrl+] as 0x1d. Crossterm 0.27
+            // reports that as Ctrl+5; enhanced key events retain the bracket.
+            if key.code == KeyCode::F(5) || (key.modifiers.contains(KeyModifiers::CONTROL)
+                && matches!(key.code, KeyCode::Char(']' | '5'))) {
+                self.request_panel_stop();
+                return;
+            }
+            if key.code == KeyCode::F(6) {
+                self.request_panel_reset();
+                return;
+            }
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && ((matches!(key.code, KeyCode::Char('c' | 'C'))
@@ -209,6 +227,9 @@ impl VM {
         let _ = io::stderr().execute(event::DisableMouseCapture);
         let _ = terminal::disable_raw_mode();
         self.terminal_raw_mode = false;
+        if self.panel.is_some() {
+            self.tty_input_enabled = false;
+        }
     }
 
     /// Enter TEXT40 terminal mode
@@ -250,6 +271,9 @@ impl VM {
         let _ = io::stderr().flush();
 
         self.terminal_raw_mode = false;
+        if self.panel.is_some() {
+            self.tty_input_enabled = false;
+        }
         self.terminal_saved_screen = false;
     }
 }

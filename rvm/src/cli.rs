@@ -62,6 +62,10 @@ pub struct Cli {
     #[arg(long)]
     pub guest_ctrl_c: bool,
 
+    /// Enable the Riplix16 resident monitor front panel.
+    #[arg(long, conflicts_with_all = ["debug", "tui", "verbose"])]
+    pub riplix16_panel: bool,
+
     /// Deliver window close requests to the guest instead of stopping the VM
     #[arg(long, requires = "visual")]
     pub guest_window_close: bool,

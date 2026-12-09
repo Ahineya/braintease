@@ -7,6 +7,7 @@ mod interrupts;
 #[cfg_attr(target_arch = "wasm32", path = "../web/jit.rs")]
 mod jit;
 mod mmio;
+mod panel;
 mod protection;
 mod state;
 #[cfg_attr(target_arch = "wasm32", path = "../web/storage.rs")]
@@ -116,18 +117,8 @@ pub struct VM {
     storage: Option<Storage>,
 
     // Interrupt controller
-    irq_status: u16,
-    irq_enable: u16,
-    irq_busy: u16,
-    irq_vector_bank: u16,
-    irq_vector_off: u16,
-    irq_cause: u16,
-    irq_frame: Option<interrupts::TrapFrame>,
-    irq_acknowledged: bool,
-    irq_stack_bank: u16,
-    irq_stack_top: u16,
-    irq_timer_period: u32,
-    irq_timer_deadline: Option<u64>,
+    irq: interrupts::IrqController,
+    panel: Option<Box<panel::Panel>>,
     code_memory_limit: usize,
 }
 
@@ -219,18 +210,8 @@ impl VM {
             display_resolution: 0,
             debug_symbols: HashMap::new(),
             storage,
-            irq_status: 0,
-            irq_enable: 0,
-            irq_busy: 0,
-            irq_vector_bank: 0,
-            irq_vector_off: 0,
-            irq_cause: 0,
-            irq_frame: None,
-            irq_acknowledged: false,
-            irq_stack_bank: 0,
-            irq_stack_top: 0,
-            irq_timer_period: 0,
-            irq_timer_deadline: None,
+            irq: Default::default(),
+            panel: None,
             code_memory_limit: crate::constants::DEFAULT_CODE_MEMORY,
         }
     }
@@ -258,6 +239,14 @@ impl VM {
     }
 
     pub fn load_binary(&mut self, binary: &[u8]) -> Result<(), String> {
+        self.load_image(binary, false)
+    }
+
+    pub fn load_panel_image(&mut self, binary: &[u8]) -> Result<(), String> {
+        self.load_image(binary, true)
+    }
+
+    fn load_image(&mut self, binary: &[u8], front_panel: bool) -> Result<(), String> {
         // Check magic number
         if binary.len() < 5 || &binary[0..5] != MAGIC_RLINK {
             return Err("Invalid binary format: missing RLINK magic".to_string());
@@ -311,6 +300,7 @@ impl VM {
             .ok_or("Invalid binary: truncated instruction section")?;
         self.instructions.try_reserve(instruction_count.saturating_sub(self.instructions.len()))
             .map_err(|_| "cannot allocate instruction memory for binary")?;
+        self.panel = None;
         self.bank_size = image_bank_size;
         // Read instructions. Drop translated blocks from any previous image.
         self.instructions.clear();
@@ -417,6 +407,10 @@ impl VM {
             }
         }
 
+        if front_panel {
+            self.install_panel(entry_point, data_offset, data_size)?;
+        }
+
         // Set entry point
         let entry_bank = (entry_point / (self.bank_size as u32 * 4)) as u16;
         let entry_offset = ((entry_point / 4) % (self.bank_size as u32)) as u16;
@@ -434,6 +428,7 @@ impl VM {
     }
 
     pub fn step(&mut self) -> Result<(), String> {
+        self.service_panel()?;
         match self.state {
             VMState::Running => {}
             VMState::Halted => return Ok(()),
@@ -470,6 +465,7 @@ impl VM {
     /// The caller owns host polling and tick/capture/limit policies. A pending
     /// tick or device error leaves the VM untouched, as do HALT and breakpoints.
     pub fn run_batch(&mut self, budget: u64) -> Result<u64, String> {
+        self.service_panel()?;
         if budget == 0 {
             return Ok(0);
         }
@@ -625,22 +621,22 @@ impl VM {
     /// Preserve call-return registers and keep dispatch inhibited until IRET.
     fn maybe_dispatch_irq(&mut self) {
         self.update_irq_timer();
-        if self.irq_busy != 0 {
+        if self.irq.busy != 0 {
             return;
         }
-        let ready = self.irq_status & self.irq_enable;
+        let ready = self.irq.status & self.irq.enable;
         if ready == 0 {
             return;
         }
         let bit = ready.trailing_zeros() as u16;
-        self.irq_busy = 1;
-        self.irq_cause = bit + 1;
-        self.irq_status &= !(1 << bit);
-        self.irq_acknowledged = false;
-        self.irq_frame = Some(interrupts::TrapFrame {
+        self.irq.busy = 1;
+        self.irq.cause = bit + 1;
+        self.irq.status &= !(1 << bit);
+        self.irq.acknowledged = false;
+        self.irq.frame = Some(interrupts::TrapFrame {
             pc: self.registers[Register::Pc as usize],
             pcb: self.registers[Register::Pcb as usize],
-            enable: self.irq_enable,
+            enable: self.irq.enable,
             sb: self.registers[Register::Sb as usize],
             sp: self.registers[Register::Sp as usize],
             fp: self.registers[Register::Fp as usize],
@@ -651,23 +647,23 @@ impl VM {
         self.mmu.cause = 0;
         self.sync_irq_memory();
 
-        if self.irq_stack_top != 0 {
-            self.registers[Register::Sb as usize] = self.irq_stack_bank;
-            self.registers[Register::Sp as usize] = self.irq_stack_top;
-            self.registers[Register::Fp as usize] = self.irq_stack_top;
+        if self.irq.stack_top != 0 {
+            self.registers[Register::Sb as usize] = self.irq.stack_bank;
+            self.registers[Register::Sp as usize] = self.irq.stack_top;
+            self.registers[Register::Fp as usize] = self.irq.stack_top;
         }
-        self.registers[Register::Pcb as usize] = self.irq_vector_bank;
-        self.registers[Register::Pc as usize] = self.irq_vector_off;
+        self.registers[Register::Pcb as usize] = self.irq.vector_bank;
+        self.registers[Register::Pc as usize] = self.irq.vector_off;
     }
 
     fn sync_irq_memory(&mut self) {
         if self.memory.len() > HDR_IRQ_CAUSE {
-            self.memory[HDR_IRQ_STATUS] = self.irq_status;
-            self.memory[HDR_IRQ_ENABLE] = self.irq_enable;
-            self.memory[HDR_IRQ_BUSY] = self.irq_busy;
-            self.memory[HDR_IRQ_VECTOR_BANK] = self.irq_vector_bank;
-            self.memory[HDR_IRQ_VECTOR_OFF] = self.irq_vector_off;
-            self.memory[HDR_IRQ_CAUSE] = self.irq_cause;
+            self.memory[HDR_IRQ_STATUS] = self.irq.status;
+            self.memory[HDR_IRQ_ENABLE] = self.irq.enable;
+            self.memory[HDR_IRQ_BUSY] = self.irq.busy;
+            self.memory[HDR_IRQ_VECTOR_BANK] = self.irq.vector_bank;
+            self.memory[HDR_IRQ_VECTOR_OFF] = self.irq.vector_off;
+            self.memory[HDR_IRQ_CAUSE] = self.irq.cause;
         }
     }
 
@@ -702,11 +698,17 @@ impl VM {
     }
 
     pub fn reset(&mut self) {
+        self.reset_machine_state();
+        self.executed_instructions = 0;
+        self.presented_frames = 0;
+        self.memory.fill(0);
+        self.panel = None;
+    }
+
+    fn reset_machine_state(&mut self) {
         self.devices.reset();
         self.mmu = crate::mmu::Mmu::default();
         self.mmu_pending = None;
-        self.executed_instructions = 0;
-        self.presented_frames = 0;
         self.device_error = None;
         // Clear registers but preserve bank size
         self.registers = [0; 32];
@@ -749,26 +751,10 @@ impl VM {
         self.display_flush_done = true;
         self.display_resolution = 0;
 
-        self.irq_status = 0;
-        self.irq_enable = 0;
-        self.irq_busy = 0;
-        self.irq_vector_bank = 0;
-        self.irq_vector_off = 0;
-        self.irq_cause = 0;
-        self.irq_frame = None;
-        self.irq_acknowledged = false;
-        self.irq_stack_bank = 0;
-        self.irq_stack_top = 0;
-        self.irq_timer_period = 0;
-        self.irq_timer_deadline = None;
+        self.irq = Default::default();
         self.jit_budget = 0;
         self.jit_depth = 0;
         self.jit_fault = None;
-
-        // Clear all memory (reset to zeros)
-        self.memory.fill(0);
-
-        // Note: We keep the loaded instructions, data, debug symbols, and storage intact
     }
 }
 

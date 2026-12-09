@@ -15,6 +15,22 @@ pub(super) struct TrapFrame {
     pub exception: bool,
 }
 
+#[derive(Default)]
+pub(super) struct IrqController {
+    pub status: u16,
+    pub enable: u16,
+    pub busy: u16,
+    pub vector_bank: u16,
+    pub vector_off: u16,
+    pub cause: u16,
+    pub frame: Option<TrapFrame>,
+    pub acknowledged: bool,
+    pub stack_bank: u16,
+    pub stack_top: u16,
+    pub timer_period: u32,
+    pub timer_deadline: Option<u64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -28,9 +44,9 @@ mod tests {
         vm.instructions = vec![i(0x42, 0, 0, 0); 128];
         vm.state = VMState::Running;
         vm.host_input_enabled = false;
-        vm.irq_vector_bank = 1;
-        vm.irq_vector_off = 0;
-        vm.irq_enable = 5;
+        vm.irq.vector_bank = 1;
+        vm.irq.vector_off = 0;
+        vm.irq.enable = 5;
         vm
     }
 
@@ -45,51 +61,51 @@ mod tests {
         vm.write_csr(CSR_IRQ_SB, 3).unwrap();
         vm.write_csr(CSR_IRQ_SP, 1).unwrap();
         let before = vm.registers;
-        vm.irq_status = IRQ_SW;
+        vm.irq.status = IRQ_SW;
         vm.step().unwrap();
         assert_eq!(vm.registers[Register::Ra as usize], before[3]);
         assert_eq!(vm.registers[Register::Rab as usize], before[4]);
         assert_eq!(vm.registers[Register::Sb as usize], 3);
         assert_eq!(vm.registers[Register::Sp as usize], 1);
         assert_eq!(vm.read_csr(CSR_SAVED_SP).unwrap(), 63);
-        vm.irq_enable = 0;
+        vm.irq.enable = 0;
         vm.handle_mmio_write(HDR_IRQ_BUSY, 1);
         vm.instructions[65] = i(0x22, 0, 0, 0);
         vm.step().unwrap();
         assert_eq!(vm.registers, before);
-        assert_eq!(vm.irq_enable, 5);
-        assert_eq!(vm.irq_busy, 0);
+        assert_eq!(vm.irq.enable, 5);
+        assert_eq!(vm.irq.busy, 0);
     }
 
     #[test]
     fn ack_cannot_interrupt_restoration_or_lose_a_reasserted_source() {
         let mut vm = vm();
-        vm.irq_status = IRQ_SW;
+        vm.irq.status = IRQ_SW;
         vm.step().unwrap();
         vm.handle_mmio_write(HDR_IRQ_STATUS, IRQ_SW | 4);
         vm.handle_mmio_write(HDR_IRQ_BUSY, 1);
         vm.step().unwrap();
         assert_eq!(vm.registers[Register::Pc as usize], 2);
         assert_eq!(vm.registers[Register::Pcb as usize], 1);
-        assert_eq!(vm.irq_status, IRQ_SW | 4);
+        assert_eq!(vm.irq.status, IRQ_SW | 4);
         vm.interrupt_return().unwrap();
         vm.step().unwrap();
-        assert_eq!(vm.irq_cause, 1);
-        assert_eq!(vm.irq_status, 4);
+        assert_eq!(vm.irq.cause, 1);
+        assert_eq!(vm.irq.status, 4);
     }
 
     #[test]
     fn unacknowledged_source_is_retried_and_saved_context_is_editable() {
         let mut vm = vm();
-        vm.irq_status = IRQ_SW;
+        vm.irq.status = IRQ_SW;
         vm.step().unwrap();
         vm.write_csr(CSR_EPC, 9).unwrap();
         vm.write_csr(CSR_EPCB, 0).unwrap();
         vm.write_csr(CSR_SAVED_ENABLE, 0).unwrap();
         vm.interrupt_return().unwrap();
         assert_eq!(vm.registers[Register::Pc as usize], 9);
-        assert_eq!(vm.irq_status, IRQ_SW);
-        assert_eq!(vm.irq_enable, 0);
+        assert_eq!(vm.irq.status, IRQ_SW);
+        assert_eq!(vm.irq.enable, 0);
         assert!(vm.interrupt_return().is_err());
         assert!(vm.write_csr(CSR_EPC, 0).is_err());
         assert!(vm.write_csr(CSR_IRQ_SB, 0).is_err());
@@ -99,14 +115,14 @@ mod tests {
     #[test]
     fn stopped_batches_do_not_advance_pending_timer_state() {
         let mut vm = vm();
-        vm.irq_timer_period = 97;
-        vm.irq_timer_deadline = Some(97);
+        vm.irq.timer_period = 97;
+        vm.irq.timer_deadline = Some(97);
         vm.executed_instructions = 97;
         for state in [VMState::Halted, VMState::Breakpoint] {
             vm.state = state;
             assert_eq!(vm.run_batch(1024).unwrap(), 0);
-            assert_eq!(vm.irq_status, 0);
-            assert_eq!(vm.irq_timer_deadline, Some(97));
+            assert_eq!(vm.irq.status, 0);
+            assert_eq!(vm.irq.timer_deadline, Some(97));
         }
     }
 
@@ -115,9 +131,9 @@ mod tests {
         let make = |jit| {
             let mut vm = vm();
             vm.jit_enabled = jit;
-            vm.irq_enable = IRQ_TIMER;
-            vm.irq_timer_period = 97;
-            vm.irq_timer_deadline = Some(97);
+            vm.irq.enable = IRQ_TIMER;
+            vm.irq.timer_period = 97;
+            vm.irq.timer_deadline = Some(97);
             vm.registers[15] = 20000;
             vm.registers[16] = 23;
             vm.registers[17] = 1;
@@ -142,8 +158,8 @@ mod tests {
                 assert_eq!(batch.registers, other.registers);
                 assert_eq!(batch.memory, other.memory);
                 assert_eq!(batch.executed_instructions, other.executed_instructions);
-                assert_eq!(batch.irq_status, other.irq_status);
-                assert_eq!(batch.irq_busy, other.irq_busy);
+                assert_eq!(batch.irq.status, other.irq.status);
+                assert_eq!(batch.irq.busy, other.irq.busy);
             }
             if matches!(batch.state, VMState::Halted) {
                 break;
@@ -157,12 +173,12 @@ mod tests {
 
 impl VM {
     pub(super) fn update_irq_timer(&mut self) {
-        if let Some(deadline) = self.irq_timer_deadline {
+        if let Some(deadline) = self.irq.timer_deadline {
             if self.executed_instructions >= deadline {
-                self.irq_status |= IRQ_TIMER;
-                let period = u64::from(self.irq_timer_period);
+                self.irq.status |= IRQ_TIMER;
+                let period = u64::from(self.irq.timer_period);
                 let elapsed = self.executed_instructions - deadline;
-                self.irq_timer_deadline = self
+                self.irq.timer_deadline = self
                     .executed_instructions
                     .checked_add(period - elapsed % period);
                 self.sync_irq_memory();
@@ -171,13 +187,13 @@ impl VM {
     }
 
     pub(super) fn interrupt_budget(&self, budget: u64) -> u64 {
-        self.irq_timer_deadline.map_or(budget, |deadline| {
+        self.irq.timer_deadline.map_or(budget, |deadline| {
             budget.min(deadline.saturating_sub(self.executed_instructions).max(1))
         })
     }
 
     pub(super) fn read_csr(&self, csr: u16) -> Result<u16, String> {
-        let frame = self.irq_frame;
+        let frame = self.irq.frame;
         Ok(match csr {
             CSR_MMU_VERSION => 1,
             CSR_MMU_FEATURES => 3 | MMU_FEATURE_STACK_MATH,
@@ -199,14 +215,14 @@ impl VM {
             CSR_EPC => frame.map_or(0, |f| f.pc),
             CSR_EPCB => frame.map_or(0, |f| f.pcb),
             CSR_SAVED_ENABLE => frame.map_or(0, |f| f.enable),
-            CSR_TIMER_LO => self.irq_timer_period as u16,
-            CSR_TIMER_HI => (self.irq_timer_period >> 16) as u16,
-            CSR_IRQ_SB => self.irq_stack_bank,
-            CSR_IRQ_SP => self.irq_stack_top,
+            CSR_TIMER_LO => self.irq.timer_period as u16,
+            CSR_TIMER_HI => (self.irq.timer_period >> 16) as u16,
+            CSR_IRQ_SB => self.irq.stack_bank,
+            CSR_IRQ_SP => self.irq.stack_top,
             CSR_SAVED_SB => frame.map_or(0, |f| f.sb),
             CSR_SAVED_SP => frame.map_or(0, |f| f.sp),
             CSR_SAVED_FP => frame.map_or(0, |f| f.fp),
-            CSR_PENDING => self.irq_status,
+            CSR_PENDING => self.irq.status,
             CSR_IRQ_VERSION => 2,
             _ => return Err(format!("unknown CPU control register {csr}")),
         })
@@ -241,7 +257,7 @@ impl VM {
                 if value > 1 || (value == 1 && !self.mmu.enabled) {
                     return Err("invalid saved CPU mode".into());
                 }
-                self.irq_frame
+                self.irq.frame
                     .as_mut()
                     .ok_or("saved mode outside trap")?
                     .user = value == 1;
@@ -259,7 +275,7 @@ impl VM {
             }
             CSR_EPC | CSR_EPCB | CSR_SAVED_ENABLE | CSR_SAVED_SB | CSR_SAVED_SP | CSR_SAVED_FP => {
                 let frame = self
-                    .irq_frame
+                    .irq.frame
                     .as_mut()
                     .ok_or("trap state write outside an interrupt")?;
                 match csr {
@@ -273,15 +289,15 @@ impl VM {
                 }
             }
             CSR_TIMER_LO | CSR_TIMER_HI => {
-                self.irq_timer_period = if csr == CSR_TIMER_LO {
-                    (self.irq_timer_period & 0xffff0000) | u32::from(value)
+                self.irq.timer_period = if csr == CSR_TIMER_LO {
+                    (self.irq.timer_period & 0xffff0000) | u32::from(value)
                 } else {
-                    (self.irq_timer_period & 0xffff) | (u32::from(value) << 16)
+                    (self.irq.timer_period & 0xffff) | (u32::from(value) << 16)
                 };
                 // The configuration instruction itself is not a timer tick.
-                self.irq_timer_deadline = (self.irq_timer_period != 0).then(|| {
+                self.irq.timer_deadline = (self.irq.timer_period != 0).then(|| {
                     self.executed_instructions
-                        .saturating_add(1 + u64::from(self.irq_timer_period))
+                        .saturating_add(1 + u64::from(self.irq.timer_period))
                 });
             }
             CSR_IRQ_SB => {
@@ -290,22 +306,22 @@ impl VM {
                 {
                     return Err("interrupt stack bank is not usable RAM".into());
                 }
-                self.irq_stack_bank = value;
+                self.irq.stack_bank = value;
             }
             CSR_IRQ_SP => {
                 if value != 0
                     && (value >= self.bank_size
-                        || self.irq_stack_bank == 0
-                        || usize::from(self.irq_stack_bank) * usize::from(self.bank_size)
+                        || self.irq.stack_bank == 0
+                        || usize::from(self.irq.stack_bank) * usize::from(self.bank_size)
                             + usize::from(value)
                             >= self.memory.len())
                 {
                     return Err("interrupt stack top is outside its RAM bank".into());
                 }
-                self.irq_stack_top = value;
+                self.irq.stack_top = value;
             }
             CSR_PENDING => {
-                self.irq_status &= !value;
+                self.irq.status &= !value;
                 self.sync_irq_memory();
             }
             CSR_IRQ_VERSION => return Err("IRQ version is read-only".into()),
@@ -315,25 +331,25 @@ impl VM {
     }
 
     pub(super) fn interrupt_return(&mut self) -> Result<(), String> {
-        let frame = self.irq_frame.ok_or("IRET outside an interrupt")?;
+        let frame = self.irq.frame.ok_or("IRET outside an interrupt")?;
         if frame.user && !self.mmu.enabled {
             return Err(self.trap_error("IRET to user mode requires the MMU".into()));
         }
-        self.irq_frame = None;
-        if !frame.exception && !self.irq_acknowledged {
-            self.irq_status |= 1 << (self.irq_cause - 1);
+        self.irq.frame = None;
+        if !frame.exception && !self.irq.acknowledged {
+            self.irq.status |= 1 << (self.irq.cause - 1);
         }
         self.registers[Register::Pc as usize] = frame.pc;
         self.registers[Register::Pcb as usize] = frame.pcb;
         self.registers[Register::Sb as usize] = frame.sb;
         self.registers[Register::Sp as usize] = frame.sp;
         self.registers[Register::Fp as usize] = frame.fp;
-        self.irq_enable = frame.enable;
+        self.irq.enable = frame.enable;
         self.mmu.user = frame.user;
         self.mmu.cause = 0;
-        self.irq_busy = 0;
-        self.irq_cause = 0;
-        self.irq_acknowledged = false;
+        self.irq.busy = 0;
+        self.irq.cause = 0;
+        self.irq.acknowledged = false;
         self.skip_pc_increment = true;
         self.sync_irq_memory();
         Ok(())

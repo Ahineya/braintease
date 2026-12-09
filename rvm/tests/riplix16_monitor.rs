@@ -19,7 +19,7 @@ fn boot(console: &str) -> (VM, u32) {
     let mut vm = VM::with_options(4096, 16384, None);
     vm.host_input_enabled = false;
     vm.set_code_memory_limit(8192).unwrap();
-    vm.load_binary(&image.to_binary()).unwrap();
+    vm.load_panel_image(&image.to_binary()).unwrap();
 
     (vm, waiting)
 }
@@ -175,4 +175,111 @@ fn addresses_follow_the_prompt_across_memory_spaces() {
     }
     assert!(console.contains("[D 3:0002] G 1:0200\nK\nReturned to monitor.\n[I 1:0200] B 2"));
     assert!(console.ends_with("Offset 0000-0FFF.\n[I 1:0200] Q\n"));
+}
+
+fn until(vm: &mut VM, bank: u16, pc: u16) {
+    for _ in 0..500_000 {
+        vm.step().unwrap();
+        if vm.registers[2] == bank && vm.registers[1] == pc && vm.input_buffer.is_empty() {
+            return;
+        }
+    }
+    panic!(
+        "did not reach {bank}:{pc:04X}, last PC {:?}",
+        &vm.registers[1..3]
+    );
+}
+
+fn serial_output(vm: &VM) -> String {
+    String::from_utf8(vm.output_buffer.iter().copied().collect()).unwrap()
+}
+
+#[test]
+fn stop_patch_and_continue_inside_an_irq_handler() {
+    use rvm::constants::{HDR_IRQ_BUSY, HDR_IRQ_ENABLE, HDR_IRQ_STATUS, IRQ_SW, IRQ_TIMER};
+    let (mut vm, waiting) = boot(include_str!("../examples/riplix16/tty.asm"));
+    until(&mut vm, 0, waiting as u16);
+    assert_eq!(vm.memory[HDR_IRQ_ENABLE], IRQ_SW | IRQ_TIMER);
+    vm.push_input_string(concat!(
+        // Install a spinning handler followed by acknowledge and IRET.
+        "I 1:0300\rW 13 0 1 0300\rW E 12 17\rW 12 12 0 12\rW 22\r",
+        "D 0:18\rW 1\rW 300\r",
+        // Raise the software IRQ, then print K upon returning from it.
+        "I 1:0200\rW E F 15\rW E 10 1\rW 12 10 0 F\r",
+        "W E 10 4B\rW 12 10 0 0\rW 14 0 4 3\rG 0200\r",
+    ));
+    until(&mut vm, 1, 0x300);
+    assert_ne!(vm.memory[HDR_IRQ_BUSY], 0);
+    let interrupted = vm.registers;
+    vm.request_panel_stop();
+    until(&mut vm, 0, waiting as u16);
+    assert_eq!(&vm.memory[0x3100..0x3120], &interrupted);
+    assert_eq!(vm.memory[HDR_IRQ_BUSY], 0);
+    assert!(serial_output(&vm).ends_with("[I 1:0300] "));
+    vm.push_input_string("REGS\rD 3:010F\rPC\rW 42\rC\r");
+    until(&mut vm, 0, waiting as u16);
+    let out = serial_output(&vm);
+    assert!(out.contains("PC=0300"));
+    assert!(out.ends_with("K\nReturned to monitor.\n[I 1:0200] "));
+    assert_eq!(vm.memory[HDR_IRQ_ENABLE], IRQ_SW | IRQ_TIMER);
+    assert_eq!(vm.memory[HDR_IRQ_BUSY] | vm.memory[HDR_IRQ_STATUS], 0);
+}
+
+#[test]
+fn break_keeps_site_and_editable_continuation_separate() {
+    let (vm, console) = run_serial(concat!(
+        "I 1:0200\rW 19\rW 12 F 0 0\rW 14 0 4 3\rG 0200\r",
+        "REGS\rD 3:010F\rW 5A\rPC\rC\rC\rQ\r"
+    ));
+    assert!(console.contains("BRK."));
+    assert!(console.contains("PC=0201"));
+    assert!(console.contains("[I 1:0200] C\nZ\nReturned to monitor."));
+    assert!(console.contains("No stopped program."));
+    assert_eq!(&vm.memory[0x3120..0x3122], &[0x200, 1]);
+}
+
+#[test]
+fn warm_reset_repairs_resident_code_and_data_and_keeps_workbench() {
+    use rvm::constants::DATA_SECTION_OFFSET;
+    let (mut vm, waiting) = boot(include_str!("../examples/riplix16/tty.asm"));
+    vm.push_input_string("W E F 21\rD 1:AB\rW CAFE\rI 1:0200\rW 13 0 1 0200\rG 0200\r");
+    until(&mut vm, 1, 0x200);
+    vm.instructions[2] = vm.instructions[0x1200];
+    vm.memory[DATA_SECTION_OFFSET] = 0xdead;
+    vm.state = VMState::Halted;
+    vm.request_panel_reset();
+    until(&mut vm, 0, waiting as u16);
+    assert_eq!(vm.memory[DATA_SECTION_OFFSET], 82);
+    assert_eq!(vm.memory[0x10ab], 0xcafe);
+    assert_eq!(vm.instructions[0x1200].word3, 0x200);
+    vm.push_input_string("C\rG\r");
+    until(&mut vm, 0, waiting as u16);
+    let out = serial_output(&vm);
+    assert!(out.contains("Warm RESET."));
+    assert!(out.contains("No stopped program."));
+    assert!(out.ends_with("B\nReturned to monitor.\n[I 1:0000] "));
+}
+
+#[test]
+fn text40_stop_and_reset_work_even_with_the_guest_irq_mask_cleared() {
+    let (mut vm, waiting) = boot(include_str!("../examples/riplix16/text40.asm"));
+    vm.push_input_string("D 0:16\rW 0\rI 1:0200\rW 13 0 1 0200\rG 0200\r");
+    until(&mut vm, 1, 0x200);
+    assert_eq!(vm.memory[rvm::constants::HDR_IRQ_ENABLE], 0);
+    vm.request_panel_stop();
+    until(&mut vm, 0, waiting as u16);
+    let row = |vm: &VM| -> String {
+        vm.memory[TEXT40_BASE_WORD + 22 * 40..TEXT40_BASE_WORD + 23 * 40]
+            .iter()
+            .map(|&cell| char::from(cell as u8))
+            .collect()
+    };
+    assert!(row(&vm).starts_with("[I 1:0200]"));
+    vm.push_input_string("C\r");
+    until(&mut vm, 1, 0x200);
+    assert_eq!(vm.memory[rvm::constants::HDR_IRQ_ENABLE], 0);
+    vm.request_panel_reset();
+    until(&mut vm, 0, waiting as u16);
+    assert!(row(&vm).starts_with("[I 1:0000]"));
+    assert_eq!(vm.memory[rvm::constants::HDR_IRQ_ENABLE], 3);
 }

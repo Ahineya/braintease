@@ -64,10 +64,15 @@ when the program returns.
 | `N` or an empty Return | Examine the next location in the same bank. |
 | `W value` | Write one 16-bit data cell and select the next cell. |
 | `W opcode [fields]` | Write one instruction and select the next instruction. Trailing fields the opcode ignores default to zero. The full four-field encoding still works. Unknown opcodes require all four fields. |
-| `G [address]` | Call the instruction at the displayed bank and offset, or supply an address. From a data prompt, `G` uses the matching instruction address. On `RET` the prompt shows the instruction you called. `HALT` stops RVM. |
+| `G [address]` | Call the instruction at the displayed bank and offset, or supply an address. From a data prompt, `G` uses the matching instruction address. On `RET` the prompt shows the instruction you called. Starting another call discards any suspended call. |
 | `?` / `Q` | Show help / quit. |
 | Backspace / Escape | Erase one character / clear the input line. |
-| Ctrl+C | Stop RVM even if a guest program loops. Relaunch for a fresh machine. |
+| Ctrl+] or F5 | Press STOP while visitor code is running. The prompt selects the suspended instruction. |
+| `REGS` | Display all 32 saved registers. |
+| `PC` | Return the selection to the instruction where STOP or BRK occurred. |
+| `C` | Continue the suspended program using its saved registers and current instructions in RAM. |
+| F6 or `RESET` | Warm reset. F6 also works during a loop, at HALT, or after a guest instruction fault. |
+| Ctrl+C | Exit the default launcher. Relaunch for a fresh machine. |
 
 For example, at `[D 0:0000]`, type `B 1` to get `[D 1:0000]`, then
 `I 0200` to examine `[I 1:0200]`. The full `bank:offset` form works
@@ -80,6 +85,39 @@ A syntax error also leaves the selection in place. On an automatic advance
 into a device register, the prompt shows the new address. Use `D` to read
 that register explicitly, since reading the keyboard data register consumes a key.
 
+## Catch and repair a runaway loop
+
+At the local monitor, enter each line and press Return. The second line
+deposits a jump back to itself. A write advances the selection, so give
+`G` the address of the jump explicitly.
+
+```text
+I 1:0200
+W 13 0 1 0200
+G 0200
+```
+
+Press **Ctrl+]** (or **F5**). The prompt shows `[I 1:0200]` and the monitor
+decodes the jump. Type `REGS` to see the suspended CPU. You can browse data,
+then type `PC` to select the jump again. Enter these two commands to repair and continue.
+
+```text
+W 14 0 4 3
+C
+```
+
+The replacement instruction is `RET`. Continuing executes it, follows the
+original return address, and prints **Returned to monitor**. To try a software
+breakpoint, deposit `W 19` followed by `W 14 0 4 3` starting at `I 1:0200`.
+Run `G 0200`. The monitor selects the `BRK` at 0200. `REGS` shows the saved
+continuation PC of 0201. Type `C` to execute the return.
+
+**F6** restores the resident monitor even if its instructions were overwritten.
+It discards the stopped context, resets the CPU and devices, and returns to
+`[I 1:0000]`. Visitor instruction and data banks keep their contents, including
+edits to the addition demo. The typed command `RESET` does the same thing at
+a working prompt. On a Mac keyboard with media keys, use **Fn+F5** or **Fn+F6**.
+
 ## Machine map
 
 Each bank spans offsets 0000–0FFF. Instruction bank 0 holds the resident
@@ -87,8 +125,25 @@ monitor. Instruction bank 1 holds the editable sample and space for new code.
 Data bank 0 contains MMIO, TEXT40 video RAM at 0020–0407, and the monitor’s
 strings and working buffers starting at 0408. Data banks 1 and 2 are available for experiments.
 The monitor uses D 3:0000–0003 to save its selection and screen position across
-a call. Direct memory access includes real device registers and writable
-monitor code.
+a call. The default IRQ handler uses D3:0040 as scratch, or D3:0041 while
+a visitor is suspended. D3:0100–011F hold the suspended register file in
+architectural order (PC 0101, PCB 0102,
+T0 010F). Change a saved register using `D` and `W` before `C`. R0 always
+reads zero. D3:0120 and 0121 hold the stop-site offset and bank used by
+`PC`. Direct memory access includes real device registers and writable monitor code.
+
+The monitor installs an acknowledging IRQ handler and enables both software
+and timer IRQs at startup. The timer runs when a program sets a period.
+Programs can install their own vector and mask. The host STOP signal works
+inside a handler as well as in ordinary code. The visitor’s IRQ frame, timer
+and address mappings are suspended while the monitor runs and restored by `C`.
+
+The launcher selects this machine with `--riplix16-panel`. The profile expects
+three resident entry jumps in I0 (cold, stop, warm) and the four ABI words
+`52 31 36 01` at D0:0408. D0:000B reads 0 for running, 1 for STOP, or 2 for
+BRK. The monitor writes 1 to arm a call, 2 on return, 3 to continue, 4 to
+warm reset, and 5 before quitting. Other RVM images keep their usual BRK
+debugger and batch behavior.
 
 Both consoles read keyboard bytes from device cells 3 (status) and 2 (data).
 The default mode emits the prompt, command echo, replies and program output

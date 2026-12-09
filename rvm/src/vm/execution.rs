@@ -342,19 +342,7 @@ impl VM {
             }
 
             0x19 => {
-                // BRK - debugger breakpoint
-                if self.debug_mode {
-                    // In debug mode, just pause execution
-                    self.state = VMState::Breakpoint;
-                    // Don't print here - the debugger_ui will handle it
-                } else {
-                    // In normal mode, dump state and halt
-                    self.dump_vm_state();
-
-                    // Halt execution
-                    self.state = VMState::Halted;
-                    return Ok(());
-                }
+                self.guest_brk();
             }
 
             // Multiplication and division
@@ -471,8 +459,10 @@ impl VM {
         self.state = VMState::Halted;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn guest_brk(&mut self) {
+        if self.queue_panel_break() {
+            return;
+        }
         if self.debug_mode {
             self.state = VMState::Breakpoint;
         } else {

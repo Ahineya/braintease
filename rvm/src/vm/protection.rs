@@ -21,7 +21,7 @@ impl VM {
             })
     }
     pub(super) fn exception(&mut self, fault: Fault, next: bool) -> Result<(), String> {
-        if !self.mmu.enabled || self.irq_busy != 0 || self.irq_stack_top == 0 {
+        if !self.mmu.enabled || self.irq.busy != 0 || self.irq.stack_top == 0 {
             return Err(self.trap_error(format!("unhandled/double CPU fault: {fault:?}")));
         }
         let mut pc = self.registers[Register::Pc as usize];
@@ -34,10 +34,10 @@ impl VM {
                 pc += 1;
             }
         }
-        self.irq_frame = Some(TrapFrame {
+        self.irq.frame = Some(TrapFrame {
             pc,
             pcb,
-            enable: self.irq_enable,
+            enable: self.irq.enable,
             sb: self.registers[Register::Sb as usize],
             sp: self.registers[Register::Sp as usize],
             fp: self.registers[Register::Fp as usize],
@@ -47,12 +47,12 @@ impl VM {
         self.mmu.user = false;
         self.mmu.cause = fault.cause;
         self.mmu.address = (fault.bank, fault.offset);
-        self.irq_busy = 1;
-        self.irq_cause = 0;
-        self.irq_acknowledged = true;
-        self.registers[Register::Sb as usize] = self.irq_stack_bank;
-        self.registers[Register::Sp as usize] = self.irq_stack_top;
-        self.registers[Register::Fp as usize] = self.irq_stack_top;
+        self.irq.busy = 1;
+        self.irq.cause = 0;
+        self.irq.acknowledged = true;
+        self.registers[Register::Sb as usize] = self.irq.stack_bank;
+        self.registers[Register::Sp as usize] = self.irq.stack_top;
+        self.registers[Register::Fp as usize] = self.irq.stack_top;
         self.registers[Register::Pcb as usize] = self.mmu.vector.0;
         self.registers[Register::Pc as usize] = self.mmu.vector.1;
         self.skip_pc_increment = true;

@@ -102,6 +102,7 @@ impl VM {
                 Some(value)
             }
             HDR_DISP_FLUSH => Some(0), // Write-only, return 0
+            11 if self.panel.is_some() => Some(self.panel_status()),
             10..=15 => Some(0),        // Reserved; input uses DEVICE_* events.
             HDR_DISP_RESOLUTION => {
                 self.memory[HDR_DISP_RESOLUTION] = self.display_resolution;
@@ -143,12 +144,12 @@ impl VM {
                     Some(0) // No storage available
                 }
             }
-            HDR_IRQ_STATUS => Some(self.irq_status),
-            HDR_IRQ_ENABLE => Some(self.irq_enable),
-            HDR_IRQ_BUSY => Some(self.irq_busy),
-            HDR_IRQ_VECTOR_BANK => Some(self.irq_vector_bank),
-            HDR_IRQ_VECTOR_OFF => Some(self.irq_vector_off),
-            HDR_IRQ_CAUSE => Some(self.irq_cause),
+            HDR_IRQ_STATUS => Some(self.irq.status),
+            HDR_IRQ_ENABLE => Some(self.irq.enable),
+            HDR_IRQ_BUSY => Some(self.irq.busy),
+            HDR_IRQ_VECTOR_BANK => Some(self.irq.vector_bank),
+            HDR_IRQ_VECTOR_OFF => Some(self.irq.vector_off),
+            HDR_IRQ_CAUSE => Some(self.irq.cause),
             27..=31 => self.devices.read_register(addr),
             _ => None, // Not an MMIO address
         }
@@ -239,6 +240,10 @@ impl VM {
                 }
                 true
             }
+            11 if self.panel.is_some() => {
+                self.panel_command(value);
+                true
+            }
             10..=15 => {
                 true // Reserved, ignore writes
             }
@@ -280,28 +285,28 @@ impl VM {
                 true
             }
             HDR_IRQ_STATUS => {
-                self.irq_status |= value;
+                self.irq.status |= value;
                 self.sync_irq_memory();
                 true
             }
             HDR_IRQ_ENABLE => {
-                self.irq_enable = value;
+                self.irq.enable = value;
                 self.sync_irq_memory();
                 true
             }
             HDR_IRQ_BUSY => {
-                if value != 0 && self.irq_busy != 0 {
-                    self.irq_acknowledged = true;
+                if value != 0 && self.irq.busy != 0 {
+                    self.irq.acknowledged = true;
                 }
                 true
             }
             HDR_IRQ_VECTOR_BANK => {
-                self.irq_vector_bank = value;
+                self.irq.vector_bank = value;
                 self.sync_irq_memory();
                 true
             }
             HDR_IRQ_VECTOR_OFF => {
-                self.irq_vector_off = value;
+                self.irq.vector_off = value;
                 self.sync_irq_memory();
                 true
             }

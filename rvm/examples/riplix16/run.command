@@ -43,4 +43,4 @@ cat "$here/monitor.asm" "$here/$mode.asm" > "$run_dir/source.asm"
 "$rasm" assemble "$run_dir/source.asm" --bank-size 4096 --memory-offset 1032 -o "$run_dir/monitor.pobj" > /dev/null
 "$rlink" "$run_dir/monitor.pobj" --bank-size 4096 -f binary -o "$run_dir/monitor.bin" > /dev/null
 "$rvm" "$run_dir/monitor.bin" --memory 16384 --code-memory 8192 \
-    --disk "$run_dir/scratch.disk" --net off --audio off
+    --riplix16-panel --disk "$run_dir/scratch.disk" --net off --audio off

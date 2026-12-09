@@ -163,7 +163,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Load the binary
-    if let Err(e) = vm.load_binary(&binary) {
+    let loaded = if cli.riplix16_panel {
+        vm.load_panel_image(&binary)
+    } else {
+        vm.load_binary(&binary)
+    };
+    if let Err(e) = loaded {
         eprintln!("Error loading binary: {e}");
         process::exit(1);
     }

@@ -2,7 +2,12 @@
 ; S0/S1/S2 = selected space, bank, offset. S3 = TEXT40 history position.
 ; A1 = reply write pointer, T6 = edit cursor, T7 = parse pointer.
 .code
+; Fixed vectors used by the RVM front panel. All targets are in bank zero.
 _start:
+    JAL R0, 0, cold_start
+    JAL R0, 0, stopped
+    JAL R0, 0, warm_start
+cold_start:
     LI S0, 73
     LI S1, 1
     LI S2, 0
@@ -22,13 +27,57 @@ seed_demo:
     LI T2, 0x0FFF
     STORC R0, S1, T2
 
+    LI T7, 0
+    JAL R0, 0, start_console
+warm_start:
+    LI S0, 73
+    LI S1, 1
+    LI S2, 0
+    LI S3, 192
+    LI T7, 1
+start_console:
+    CALL init_irq
     JAL R0, 0, display_init
 display_init_done:
+    BNE T7, R0, warm_message
     LI A0, %data_offset(welcome)
     CALL history_text
     LI A0, %data_offset(try_run)
     CALL history_text
     JAL R0, 0, show_cell
+
+warm_message:
+    LI A0, %data_offset(reset_text)
+    CALL history_text
+    JAL R0, 0, show_cell
+
+; Set the vector before enabling both native IRQ sources. Hardware switches to
+; D3:0040 on entry, and IRET restores the visitor's interrupted stack and PC.
+init_irq:
+    LI T0, 24
+    STORE R0, R0, T0
+    INC T0
+    LI T1, default_irq
+    STORE T1, R0, T0
+    LI T1, 3
+    CSRW T1, 5
+    LI T0, 11
+    LOAD T2, R0, T0
+    LI T0, 64
+    BEQ T2, R0, irq_stack_ready
+    ; A STOP may suspend the default handler with its T0 still on the stack.
+    INC T0
+irq_stack_ready:
+    CSRW T0, 6
+    LI T0, 22
+    STORE T1, R0, T0
+    RET
+default_irq:
+    STORE T0, SB, SP
+    LI T0, 23
+    STORE T0, R0, T0
+    LOAD T0, SB, SP
+    IRET
 
 prompt:
     LI T6, %data_offset(command_buffer)
@@ -105,6 +154,12 @@ parse_input:
     BEQ T0, T1, deposit
     LI T1, 71
     BEQ T0, T1, go
+    LI T1, 80
+    BEQ T0, T1, pc_command
+    LI T1, 82
+    BEQ T0, T1, register_or_reset
+    LI T1, 67
+    BEQ T0, T1, continue_command
     LI T1, 81
     BEQ T0, T1, quit
 syntax:
@@ -128,6 +183,10 @@ help:
     LI A0, %data_offset(help_g)
     CALL history_text
     LI A0, %data_offset(help_addr)
+    CALL history_text
+    LI A0, %data_offset(help_debug)
+    CALL history_text
+    LI A0, %data_offset(help_panel)
     CALL history_text
     LI A0, %data_offset(help_patch)
     CALL history_text
@@ -196,7 +255,13 @@ select_valid:
     STORE S2, T0, T1
     INC T1
     STORE S3, T0, T1
+    LI T0, 11
+    LI T1, 1
+    STORE T1, R0, T0
     JALR RA, S1, S2
+    LI T0, 11
+    LI T1, 2
+    STORE T1, R0, T0
     LI T0, 3
     LI T1, 0
     LOAD S0, T0, T1
@@ -209,6 +274,113 @@ select_valid:
     CALL display_return
     LI A0, %data_offset(returned)
     JAL R0, 0, message
+
+stopped:
+    LI T0, 3
+    LI T1, 3
+    LOAD S3, T0, T1
+    CALL init_irq
+    CALL display_return
+    LI T0, 11
+    LOAD T1, R0, T0
+    LI T0, 2
+    LI A0, %data_offset(stop_text)
+    BNE T0, T1, stop_message
+    LI A0, %data_offset(break_text)
+stop_message:
+    CALL history_text
+    JAL R0, 0, recall_pc
+pc_command:
+    LI A0, %data_offset(pc_suffix)
+    CALL match_suffix
+    BEQ RV0, R0, syntax
+    CALL end_line
+    CALL require_snapshot
+recall_pc:
+    LI S0, 73
+    LI T0, 3
+    LI T1, 0x120
+    LOAD S2, T0, T1
+    INC T1
+    LOAD S1, T0, T1
+    JAL R0, 0, show_cell
+
+continue_command:
+    CALL end_line
+    CALL require_snapshot
+    LI T0, 3
+    LI T1, 3
+    STORE S3, T0, T1
+    LI T0, 11
+    LI T1, 3
+    STORE T1, R0, T0
+    JAL R0, 0, prompt
+
+register_or_reset:
+    LI A0, %data_offset(regs_suffix)
+    CALL match_suffix
+    BNE RV0, R0, list_regs
+    LI A0, %data_offset(reset_suffix)
+    CALL match_suffix
+    BEQ RV0, R0, syntax
+    CALL end_line
+    LI T0, 11
+    LI T1, 4
+    STORE T1, R0, T0
+    JAL R0, 0, prompt
+list_regs:
+    CALL end_line
+    CALL require_snapshot
+    LI T6, 0
+register_row:
+    CALL open_line
+register_cell:
+    MOVE A0, T6
+    CALL reg_name
+    LI T0, 0x0b3d
+    STORE T0, R0, A1
+    INC A1
+    LI T0, 3
+    ADDI T1, T6, 0x100
+    LOAD A0, T0, T1
+    CALL print_hex
+    INC T6
+    ANDI T0, T6, 3
+    BEQ T0, R0, register_row_done
+    INC A1
+    JAL R0, 0, register_cell
+register_row_done:
+    CALL finish_line
+    LI T0, 32
+    BLT T6, T0, register_row
+    JAL R0, 0, prompt
+require_snapshot:
+    LI T0, 11
+    LOAD T0, R0, T0
+    BNE T0, R0, snapshot_ready
+    LI A0, %data_offset(no_snapshot)
+    JAL R0, 0, message
+snapshot_ready:
+    RET
+
+; Match a multi-letter command without consuming input on a mismatch.
+match_suffix:
+    MOVE T0, T7
+match_char:
+    LOAD T1, R0, A0
+    BEQ T1, R0, match_done
+    LOAD T2, R0, T0
+    BNE T1, T2, no_match
+    INC T0
+    INC A0
+    JAL R0, 0, match_char
+match_done:
+    MOVE T7, T0
+    LI RV0, 1
+    RET
+no_match:
+    LI RV0, 0
+    RET
 
 ; Check candidate bank T4 against the destination space A2 before committing.
 validate_bank:
@@ -377,6 +549,9 @@ cell_ready:
     JAL R0, 0, prompt
 quit:
     CALL end_line
+    LI T0, 11
+    LI T1, 5
+    STORE T1, R0, T0
     LI T0, 6
     STORE R0, R0, T0
     HALT
@@ -515,9 +690,10 @@ history_text:
     CALL finish_line
     JALR R0, R0, T3
 .data
+panel_abi:      .byte 82, 49, 54, 1
 title:          .asciiz "RIPLIX16  /  RESIDENT MONITOR"
 command_buffer: .space 38
-footer:         .asciiz "? Help     Enter Next     Q Quit"
+footer:         .asciiz "? Help   Ctrl+] Stop   F6 Reset   Q Quit"
 welcome:        .asciiz "21 + 21 is loaded at I 1:0000."
 try_run:        .asciiz "G runs it. D 2:0 shows the sum."
 bad_input:      .asciiz "Syntax? Type ? for commands."
@@ -532,6 +708,15 @@ help_g:         .asciiz "G [addr]        Call code (RET returns)"
 help_addr:      .asciiz "addr = offset or bank:offset, in hex."
 help_patch:     .asciiz "Try I 1:0 then W E F 21"
 help_value:     .asciiz "G 0 runs the patch and prints B."
+stop_text:      .asciiz "STOP. REGS, PC, or C to continue."
+break_text:     .asciiz "BRK. C continues after this instruction."
+reset_text:     .asciiz "Warm RESET. Workbench memory retained."
+no_snapshot:    .asciiz "No stopped program."
+help_debug:     .asciiz "REGS registers / PC stop site / C resume"
+help_panel:     .asciiz "Ctrl+] or F5 STOP / F6 or RESET restart"
+pc_suffix:      .asciiz "C"
+regs_suffix:    .asciiz "EGS"
+reset_suffix:   .asciiz "ESET"
 nop_name:       .asciiz "NOP"
 unknown_name:   .asciiz "Unknown opcode"
 idle_packet:    .byte 1, 4, 8, 0

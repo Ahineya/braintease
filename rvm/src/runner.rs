@@ -251,11 +251,24 @@ fn run_with_execution(vm: &mut VM, options: &RunOptions, batched: bool) -> Resul
         Ok(vm.poll_host_terminal() || vm.window_closed())
     };
     loop {
+        if vm.panel_faulted() {
+            if check_host(vm)? {
+                return Ok("host_stop".into());
+            }
+            vm.service_panel()?;
+            if vm.panel_faulted() {
+                thread::sleep(Duration::from_millis(8));
+            }
+            continue;
+        }
         if let Some(error) = vm.devices.audio.error() {
             return Err(format!("Audio output: {error}"));
         }
-        if let Some(error) = vm.device_error.as_ref() {
-            return Err(error.clone());
+        if let Some(error) = vm.device_error.clone() {
+            if vm.hold_panel_fault(&error) {
+                continue;
+            }
+            return Err(error);
         }
         if options.deterministic && vm.devices.overflow_seen() {
             return Err("Input queue overflow during deterministic execution".into());
@@ -286,6 +299,9 @@ fn run_with_execution(vm: &mut VM, options: &RunOptions, batched: bool) -> Resul
                 }
             }
             return Ok("captured_frame".into());
+        }
+        if matches!(vm.state, VMState::Halted) && vm.hold_panel_fault("HALT") {
+            continue;
         }
         if !matches!(vm.state, VMState::Running) {
             if capture_requested {
@@ -362,7 +378,7 @@ fn run_with_execution(vm: &mut VM, options: &RunOptions, batched: bool) -> Resul
             next_tick = Instant::now() + tick_period;
             continue;
         }
-        if batched && !vm.debug_mode && !vm.verbose && options.frequency.is_none() {
+        let execution = if batched && !vm.debug_mode && !vm.verbose && options.frequency.is_none() {
             // The interpreter polls every 1024 instructions. A compiled guest
             // stays native across that gap; header stores, halt, and ticks
             // still end the batch. Quit and window checks run on the coarser
@@ -372,9 +388,15 @@ fn run_with_execution(vm: &mut VM, options: &RunOptions, batched: bool) -> Resul
             if let Some(limit) = options.max_instructions {
                 budget = budget.min(limit - vm.executed_instructions);
             }
-            vm.run_batch(budget)?;
+            vm.run_batch(budget).map(|_| ())
         } else {
-            vm.step()?;
+            vm.step()
+        };
+        if let Err(error) = execution {
+            if vm.hold_panel_fault(&error) {
+                continue;
+            }
+            return Err(error);
         }
         if let Some(frequency) = options.frequency {
             frequency_count += 1;
