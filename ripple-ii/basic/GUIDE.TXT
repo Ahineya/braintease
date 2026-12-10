@@ -1,0 +1,74 @@
+AhiBasic for Ripple II
+=====================
+
+Type BASIC at the DOS prompt. Try this at READY:
+
+  PRINT 21+21
+  10 FOR I=1 TO 5
+  20 PRINT I;I*I
+  30 NEXT I
+  RUN
+  SAVE "SQUARES.BAS"
+  BYE
+
+At DOS, SQUARES runs the saved file. RIFT SQUARES.BAS edits the
+same plain text. In BASIC, LOAD "SQUARES.BAS" and LIST show it again.
+Retype a numbered line to replace it. Type just its number to delete
+it. NEW clears the program. Ctrl+C interrupts a running program.
+
+From C:\> try:
+
+  \BASIC\SORT                The AIM-65 export of AhiBasic bubble sort.
+  \BASIC\LOUT                Lights Out from the Rockwell paper transcript.
+  \BASIC\LOUTNUM             The original numbered AhiBasic Lights Out.
+  \BASIC\SHELF \APPS         A BASIC script with one DOS argument.
+
+From BASIC you can also LOAD "\BASIC\LOUT.BAS", LIST and RUN.
+The interpreter runs in the guest. A BASIC error reports its line.
+
+Script commands
+---------------
+ARGC counts script arguments. ARG$(1) is the first, ARG$(0) names the
+script. DOS preserves quoted arguments containing spaces. FILES lists
+the current directory; FILES path$ lists another. MKDIR path$ creates a
+folder. COPY src$,dst$ copies a file to a new filename. Paths use the
+calling directory. For example, save this in a file called BACKUP.BAS:
+
+  10 IF ARGC<>2 THEN 50
+  20 COPY ARG$(1),ARG$(2)
+  30 PRINT "Copied ";ARG$(1);" to ";ARG$(2)
+  40 END
+  50 PRINT "Usage: BACKUP source destination"
+
+Try BACKUP SQUARES.BAS SQUARES.BAK at the DOS prompt.
+
+Rebuild the interpreter from DOS
+-------------------------------
+The source files are ordinary RedAs assembly. Assemble each to get
+an object and a listing. LINK supplies the rOS startup object.
+
+  CD \BASIC
+  REDAS BASIC.ASM
+  REDAS FLOW.ASM
+  REDAS EVAL.ASM
+  REDAS NUMBERS.ASM
+  REDAS DISK.ASM
+  REDAS STRINGS.ASM
+  REDAS MATH.ASM
+  LINK BASIC.RPO FLOW.RPO EVAL.RPO NUMBERS.RPO DISK.RPO STRINGS.RPO MATH.RPO
+  BASIC
+
+This produces C:\BASIC\BASIC.RXE. Try changing your own READY prompt:
+RIFT BASIC.ASM, search for 82,69,65,68,89,10,0 and insert 63, before 82.
+Save, run REDAS BASIC.ASM, repeat LINK, and launch BASIC here. You will
+see ?READY. DOS keeps the distribution interpreter in \APPS\LANG.
+
+This edition accepts numbered programs and the core vocabulary emitted
+by the AIM-65 translator. Numeric arithmetic is signed 16.16 fixed point.
+Its range is -32768 to just below 32768; the smallest positive step is
+1/65536. Choose values in range, including intermediate results. Integer
+and bitwise operations use 16-bit words. The math functions approximate
+real results within that representation. Programs can contain 239 lines,
+numbered 0 through 63999, with up to 254 input characters per line.
+Names are case-insensitive; up to 30 letters, digits or underscores
+are significant. Strings end at a zero byte and hold up to 254 characters.

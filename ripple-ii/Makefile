@@ -80,12 +80,18 @@ $(BUILD)/common/malloc.asm: COMMON_FLAGS := -D HEAP_START_BANK=34 -D HEAP_END_BA
 $(BUILD)/ros/shell.asm: APP_FLAGS := -I $(INI)
 $(BUILD)/ros/shell.asm: $(INI)/ini.h
 FILES := $(SYSTEM) $(PROGRAMS)
+BASIC_MODULES := BASIC FLOW EVAL NUMBERS DISK STRINGS MATH
+BASIC_SOURCES := $(addprefix basic/,$(addsuffix .ASM,$(BASIC_MODULES)))
+BASIC_FILES := basic/GUIDE.TXT $(BASIC_SOURCES) $(wildcard basic/examples/*.BAS)
+$(BUILD)/BASIC.RXE: $(BASIC_SOURCES) tools/build_basic.py tools/fat_image.py tools/mkfat16.mjs $(RVM) $(addprefix $(BUILD)/,bios.bin $(SYSTEM) REDAS.RXE LINK.RXE ENTRY.RPO)
+	python3 tools/build_basic.py "$(RVM)" "$(BUILD)" $(BASIC_SOURCES)
+
 .PHONY: disk images tools test
 .PRECIOUS: $(BUILD)/%.asm
 .DELETE_ON_ERROR:
 
 disk: $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file)))
 
 test: images $(BUILD)/FSCHECK.RXE $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs
@@ -150,5 +156,5 @@ $(BUILD)/apps.par: $(FORMAT) $(addprefix $(BUILD)/common/,$(addsuffix .pobj,$(LI
 
 $(BUILD)/FSCHECK.RXE: $(BUILD)/tools/filecheck.pobj
 
-$(BUILD)/FSCHECK.RXE $(addprefix $(BUILD)/,$(PROGRAMS)): $(BUILD)/sdk/crt0_ros.pobj $(BUILD)/sdk/start.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
+$(BUILD)/FSCHECK.RXE $(addprefix $(BUILD)/,$(filter-out BASIC.RXE,$(PROGRAMS))): $(BUILD)/sdk/crt0_ros.pobj $(BUILD)/sdk/start.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
 	$(RLINK) $(BUILD)/sdk/crt0_ros.pobj $(filter-out $(BUILD)/sdk/crt0_ros.pobj,$(filter %.pobj,$^)) $(BUILD)/apps.par -f rxe $(LDFLAGS) -o "$@"

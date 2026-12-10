@@ -112,6 +112,7 @@ static void help(void) {
     puts("REN src name        Rename in place; MOVE src dst moves to a folder or path");
     puts("MD path / RD path   Create or remove an empty directory");
     puts("DEL path            Delete a file");
+    puts("BASIC [file [args]] Start BASIC. A .BAS file also runs by name.");
     puts("NC                  Open the two-panel file manager");
     puts("CLS                 Clear the screen");
     puts("TAPE GET name       Copy next Ripple I record to a new file");
@@ -510,8 +511,31 @@ static void mutate(int op, int rename, char **args, int n) {
     puts(ros_file_error(rc));
 }
 
-/* Resolve against the shell's working directory. The kernel's existing EXEC
- * takes a root-relative path, so pass it the fully qualified candidate. */
+/* The interpreter receives the resolved script path before the typed arguments. */
+static int launch_script(char *file, char *cwd, RosArguments *args) {
+    RosArguments child;
+    unsigned used = strlen(file) + 1;
+    unsigned i, n, pos = 0;
+    if (args->count + 1 >= ROS_MAX_ARGS || used > ROS_ARG_BYTES) {
+        puts("Script arguments too long");
+        return FS_RANGE;
+    }
+    strcpy(child.strings, file);
+    for (i = 0; i < args->count; ++i) {
+        n = strlen(args->strings + pos) + 1;
+        if (n > ROS_ARG_BYTES - used) {
+            puts("Script arguments too long");
+            return FS_RANGE;
+        }
+        memcpy(child.strings + used, args->strings + pos, n);
+        used += n;
+        pos += n;
+    }
+    child.count = args->count + 1;
+    return launch("\\APPS\\LANG\\BASIC.RXE", cwd, 0, &child);
+}
+
+/* Resolve in the current directory or PATH before invoking an image or script. */
 static int try_program(const char *directory, const char *command, RosArguments *args) {
     char file[2 * LINE_SIZE + PATH_PARTS * 13 + 8];
     const char *dir = drive_path(directory);
@@ -538,14 +562,17 @@ static int try_program(const char *directory, const char *command, RosArguments 
     if (!is_path_sep(*command) && (!*file || !is_path_sep(file[strlen(file)-1]))) strcat(file, "\\");
     strcat(file, command);
     suffix = file + strlen(file);
-    for (i = 0; i < (dot ? 1 : 3); ++i) {
+    for (i = 0; i < (dot ? 1 : 4); ++i) {
         if (i == 1) strcpy(suffix, ".RXE");
         if (i == 2) strcpy(suffix, ".COM");
+        if (i == 3) strcpy(suffix, ".BAS");
         if (fat16_resolve(&g_fs, 0, file, &ent) == FAT16_OK && !(ent.attr & FAT16_ATTR_DIR)) {
             RosContext empty;
             char cwd[ROS_PATH];
             cwd_path(cwd);
-            if (launch(file, cwd, 0, args) == FAT16_ERR) puts("Cannot execute file");
+            int script = (dot && str_eq_i(dot, ".BAS")) || i == 3;
+            int rc = script ? launch_script(file, cwd, args) : launch(file, cwd, 0, args);
+            if (rc == FAT16_ERR) puts("Cannot execute file");
             memset(&empty, 0, sizeof(empty));
             empty.op = FS_CONTEXT_SET;
             ros_context(&empty);

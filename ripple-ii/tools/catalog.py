@@ -34,6 +34,8 @@ def makefile(rows):
     print("APP_FILES :=", " ".join(disk_files))
     for row in rows:
         name, source, group = row["DOS"], row["Source"], row["Group"]
+        if source.endswith(".ASM"):
+            continue  # Built by the guest assembler and linker.
         # Local editions take precedence. Other examples build from the archive.
         local = ROOT / "apps" / (source + ".c")
         prefix = "apps" if local.is_file() else "examples"

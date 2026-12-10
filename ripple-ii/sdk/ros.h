@@ -1,6 +1,7 @@
 #ifndef ROS_H
 #define ROS_H
 
+#define INT21_BREAK   0x0B  /* Poll for Ctrl-C, retaining ordinary input. */
 #define INT21_GETCHAR 0x01
 #define INT21_PUTCHAR 0x02
 #define INT21_PUTS    0x09

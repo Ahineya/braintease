@@ -8,34 +8,12 @@ import sys
 import tempfile
 import wave
 
+from fat_image import file_bytes
+
 HERE = Path(__file__).resolve().parents[1]
 REFERENCE = HERE.parent / "rvm/examples/riplix16/first-42.wav"
 FIRST = bytes.fromhex("5249543100000100000203001a7c00000e00070015000000"
                       "0100050007000700190000000000000094ed")
-
-
-def file_bytes(image, name):
-    bps, spc, reserved, fats, entries = struct.unpack_from("<HBHBH", image, 11)
-    fat_size = struct.unpack_from("<H", image, 22)[0] * bps
-    fat = image[reserved * bps:reserved * bps + fat_size]
-    root = reserved * bps + fats * fat_size
-    assert fat == image[root - fat_size:root]
-    data = root + ((entries * 32 + bps - 1) // bps) * bps
-    for pos in range(root, root + entries * 32, 32):
-        if image[pos] == 0:
-            break
-        if image[pos:pos + 11] != name:
-            continue
-        cluster, size = struct.unpack_from("<HI", image, pos + 26)
-        raw = bytearray()
-        while 2 <= cluster < 0xfff0:
-            offset = data + (cluster - 2) * bps * spc
-            raw.extend(image[offset:offset + bps * spc])
-            cluster = struct.unpack_from("<H", fat, cluster * 2)[0]
-            assert len(raw) < size + bps * spc
-        assert cluster >= 0xfff8 and len(raw) >= size
-        return raw[:size]
-    return None
 
 
 def packet(data):
@@ -92,6 +70,9 @@ def check(vm, build, temp):
     assert re.search(r"FIRST42\s+RIT\s+42", text) and "Recorder is empty" in text
     assert "42  ok" in text and "Hello from RXE" in text
     assert file_bytes(disk.read_bytes(), b"FIRST42 RIT") == FIRST
+
+    from test_basic import check as check_basic
+    check_basic(vm, build, temp, disk)
 
     from test_devtools import check as check_devtools
     check_devtools(vm, build, temp, disk)

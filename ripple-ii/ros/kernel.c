@@ -8,6 +8,8 @@
 #include "bootmsg.h"
 
 static Fat16Fs g_kfs;
+/* A break poll preserves ordinary input for the next console reader. */
+static unsigned buffered_char;
 
 void io_putchar(int c);
 int io_getchar(void);
@@ -21,7 +23,19 @@ unsigned int21_dispatch(unsigned ah, unsigned a1, unsigned a2, unsigned a3) {
     unsigned bank;
 
     if (ah == 0x60) return fs_from_words(a1, a2);
+    if (ah == INT21_BREAK) {
+        if (buffered_char || !(mmio_read(MMIO_TTY_IN_STATUS) & TTY_STATUS_HAS_BYTE)) return 0;
+        c = (unsigned)io_getchar();
+        if (c == 3) return 1;
+        buffered_char = c + 1;
+        return 0;
+    }
     if (ah == INT21_GETCHAR) {
+        if (buffered_char) {
+            c = buffered_char - 1;
+            buffered_char = 0;
+            return c;
+        }
         return (unsigned)io_getchar();
     }
     if (ah == INT21_PUTCHAR) {

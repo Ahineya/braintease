@@ -134,6 +134,23 @@ end your routine with RET. LINK includes `\SDK\ENTRY.RPO`, which calls
 `start` and returns to DOS through INT21. Save RA and RAB around nested CALLs.
 Both tools run as guest RXEs using the portable toolchain and the rOS file API.
 
+### AhiBasic in the guest
+
+Run `BASIC` for immediate commands and numbered program entry. `LIST`,
+`RUN`, `NEW`, `LOAD`, and `SAVE` operate on ordinary text listings.
+A saved program also runs from DOS by name or through PATH. DOS looks
+for an extensionless executable, RXE, COM, then BAS within each directory.
+A script can read arguments with `ARGC` and `ARG$(n)`, enumerate a folder
+with `FILES`, and call the rOS file services with `MKDIR` and `COPY`.
+
+The installed BASIC.RXE is itself assembled and linked by **guest RedAs and
+LINK** on a disposable boot volume. The editable modules ship in `\BASIC`.
+[The guest guide](basic/GUIDE.TXT) includes the complete rebuild, the
+fixed-point numeric limits, and an exercise changing the READY prompt.
+The sample listings in [basic/examples](basic/examples) include the
+AIM-65 export of bubble sort, the restored Rockwell Lights Out program,
+its numbered AhiBasic counterpart, and a DOS directory-listing script.
+
 ### Guest command-line arguments
 
 RXEs may define `int main(int argc, char **argv)`. The resolved executable
