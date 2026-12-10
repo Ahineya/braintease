@@ -595,7 +595,7 @@ We did say. Memory forgets everything when the power goes. But it's one thing to
 
 In the box there is a tape recorder, with one blank cassette. Plug it in. From now on, what you type in can stay typed in.
 
-> If your Ripple Machine lives inside another computer, it may have come without a recorder. Then everything in this chapter will answer `0001`, which means that there is nobody there. The disk in Chapter 19 and the tools in Chapter 28 will look after your programs instead.
+> If your Ripple Machine lives inside another computer, a cassette is a sound file there, and you choose it when you switch on. `run.command --record-tape "My first 42.wav"` puts in a new cassette, with RECORD already pressed. `run.command --tape "My first 42.wav"` puts in one that you made earlier, with PLAY already pressed. The buttons are keys: F8 is REWIND, F9 is PLAY, F10 is STOP and F11 is RECORD.
 
 ## deck | Who Does What
 
@@ -638,19 +638,15 @@ W 1
 W 200
 W 3
 G 0:3
-D 3:84
-
 ```
 @deck first-42
-@expect Returned to monitor.
-@expect D 3:0084  0000
-@expect D 3:0085  0003
+@expect Tape OK.
 
-The tape moves for a little over two seconds, and stops.
+The tape moves for a little over two seconds, and stops, and the monitor says `Tape OK.` If it says anything else, there is a section about that at the end of the chapter.
 
-Always look at `3:0084` afterwards. That is where the answer is, and `0000` means that all is well. The next cell says how many instructions were saved, and there are three. Press STOP on the recorder, and write on the label what it is. You will not remember.
+Press STOP on the recorder, and write on the label what it is. You will not remember.
 
-You can do the same from the front panel, of course:
+You can do the same from the front panel, of course. The panel can't say `Tape OK.`, so there you have to go and look. The result is left in `3:0084`, and `0000` means that all is well:
 
 ```panel | The same, the long way
 CASSETTE                                    ; a new cassette
@@ -664,7 +660,7 @@ RECORD                                      ; on the recorder
 @presses 169
 @expect data at=3:0084 contents=0000
 
-You are hoping for no lamps at all in Contents. It's a strange way to celebrate, but there it is.
+So you are hoping for no lamps at all in Contents. It's a strange way to celebrate, but there it is. If you press Enter, the next cell says how many instructions were saved: 3.
 
 ## loading | Loading
 
@@ -686,6 +682,7 @@ D 3:0105
 ```
 @deck
 @continue
+@expect Tape OK.
 @expect NOP
 @expect LI A0 0015
 @expect 002A
@@ -703,6 +700,8 @@ From the front panel, loading takes sixteen presses: `1100` Enter, `10` `100` En
 Turn up the volume on the recorder while it plays. This is the first sum:
 
 @recording The first sum, all 2.4 seconds of it. The tall lines are ones and the short lines are zeros
+
+> The recorder that comes with `run.command` works in silence. But the cassette is an ordinary sound file, so you can play it with anything that plays music.
 
 It begins with one second of a steady high note. This is there so that the machine can find the beginning, and so that you can find the volume. Then comes the label, and then the program, with some extra numbers for checking.
 
@@ -741,28 +740,26 @@ The tape has no list of what is on it. The recorder has a counter, and you have 
 
 >! A recording goes over whatever was there before. If you rewind and then record, the new program lands on top of the first one, and if it is longer, on the beginning of the second as well. When a cassette holds something you can't bear to lose, break off the little tab at the back. The recorder will then refuse, however nicely you ask.
 
+> Inside another computer, a cassette that you put in with `--tape` has its tab broken off already. To record a second program after the first, do it before you switch off.
+
 ## tape-trouble | When It Doesn't Work
 
-Nothing here can hurt your machine. If something is wrong, the routine stops the tape, comes back to the monitor, and leaves a number in `3:0084`. Here are the three mistakes that everybody makes. We forgot the cassette. Then we forgot to press PLAY. Then we tried to load from a tape with nothing on it:
+Nothing here can hurt your machine. If something is wrong, the tape stops, and the monitor gives you a number. It is the same number that is left in `3:0084`, for people at the front panel. Here are the three mistakes that everybody makes. We forgot the cassette. Then we forgot to press PLAY. Then we tried to load from a tape with nothing on it:
 
 ```session | Three ways to load nothing
 G 0:4
-D 3:84
  ^CASSETTE
 G 0:4
-D 3:84
  ^PLAY
 G 0:4
-D 3:84
 ```
 @deck
-@expect 000B
-@expect 000C
-@expect 000E
+@expect Tape error 000B.
+@expect Tape error 000C.
+@expect Tape error 000E.
 
 | Number | What it means |
 | --- | --- |
-| `0000` | all is well |
 | `0001` | there is no recorder |
 | `000A` | the recorder itself failed |
 | `000B` | there is no cassette in it |
@@ -773,7 +770,7 @@ D 3:84
 | `0010` | this is not the beginning of a recording, or a piece is missing |
 | `0011` | it was heard, but the sums don't agree |
 | `0012` | it won't fit there, or there is nothing to save |
-| `FFFF` | it is not finished, or was interrupted |
+| `FFFF` | it is not finished, or was interrupted. You will only see this one in `3:0084` |
 
 The numbers are checked as they arrive, sixteen instructions at a time, and nothing is put in memory until its sums agree. So if the tape is damaged in the middle, the beginning of your program is there and can be trusted. `3:0085` tells you how much of it arrived.
 
