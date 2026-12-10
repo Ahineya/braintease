@@ -23,9 +23,25 @@ shows the words RedAs encoded. Edit the .MOD files: OBC overwrites their
 sibling .ASM files on a successful translation. A compile error prints
 the source path and line; BUILD stops and the last runnable ANSWER stays.
 
-The language in this first edition
-----------------------------------
-MODULE Name; [IMPORT A, B;] procedures [BEGIN calls] END Name.
+Walking into a wall
+-------------------
+In C:\OBERON, type BLDWALK, then WALK. The @ starts in the upper left
+floor square. Press W to bump the wall, D to walk right, then S to bump
+the center pillar. A single key moves one square. Q returns to DOS.
+BLDWALK uses the installed OBC so an older compiler built in the current
+directory cannot shadow it. BUILDOB rebuilds your local compiler.
+
+RIFT ROOM.MOD opens CanMove. It takes a tile number, counting across
+five columns from 0, and returns 1 for floor or 0 for a wall. Change
+"ELSIF tile = 12 THEN open := 0" to "ELSIF tile = 12 THEN open := 1",
+save, then BLDWALK and WALK again. D then S now walks onto the former
+pillar. WALK.MOD draws the room and reads the keys using the same rule.
+TYPE ROOM.ASM shows the frame slots, comparisons and branches. For
+the encoded instructions, open ROOM.LST in Rift.
+
+The language
+------------
+MODULE Name; [IMPORT A, B;] procedures [BEGIN statements] END Name.
 The module with a BEGIN body supplies the DOS entry point. Build exactly
 one such module per executable. Library modules end after their procedures.
 Uppercase keywords and the spelling of every identifier matter. Nested
@@ -37,12 +53,22 @@ with * and call them from another module as Module.Procedure(...).
 Use parentheses on every call and declaration. A procedure takes zero
 arguments or one INTEGER by value, and may return an INTEGER. A function
 ends with RETURN expression, immediately followed by END and its name.
-A procedure body may call other procedures, separated by semicolons.
-An expression may use a parameter, function calls, decimal literals
+A procedure may declare up to 32 local INTEGER words after its header:
+  VAR x, y: INTEGER; steps: INTEGER;
+Each call gets its own locals. Assign a value before reading a local.
+Use x := expression for a local or value parameter. A change to a value
+parameter lasts for that call. Separate statements with semicolons.
+An integer expression may use a parameter, local, function calls, literals
 0..32767, parentheses, a leading + or -, and the operators +, - and *.
 Multiplication binds first. Arithmetic wraps to a signed 16-bit word.
-Console.Int(n) prints a signed word; Console.Ln() prints a newline.
-Variables, assignments, and control flow are future language work.
+IF condition THEN statements [ELSIF condition THEN statements] [ELSE
+statements] END selects one arm. WHILE condition DO statements END
+retests before every iteration. Conditions may compare two integer
+expressions with =, #, <, <=, >, or >=, or use TRUE or FALSE.
+Use parentheses to group an expression or comparison. Comparisons bind
+after arithmetic. Conditions and integers are distinct.
+Console.Int(n) prints a signed word, Console.Ln() prints a newline,
+Console.Char(n) writes one character, and Console.Key() reads one key.
 
 Example procedure:
   PROCEDURE Twice*(n: INTEGER): INTEGER;
@@ -51,7 +77,8 @@ Example procedure:
 Rebuild the compiler
 --------------------
 BUILDOB.BAS assembles OBC.ASM (DOS input/output), OBLEX.ASM (tokens),
-OBPARSE.ASM (grammar), and OBEMIT.ASM (code generation), then links
+OBPARSE.ASM (grammar), OBEMIT.ASM (code generation), and OBFLOW.ASM
+(locals, assignment, and control flow), then links
 OBC.RXE in this directory. Type BUILD again to try the locally built OBC.
 The installed OBC in \APPS\LANG is available from other directories.
 

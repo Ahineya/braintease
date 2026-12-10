@@ -33,4 +33,5 @@ Escape returns from graphics and network programs to DOS.
   TYPE \BASIC\GUIDE.TXT   Edit, run, save, or rebuild BASIC inside rOS.
 
   CD \OBERON, then BUILD and ANSWER   Compile Arith.Twice(21) and print 42.
+  In \OBERON, BLDWALK then WALK       Try the Sokoban wall test. Q quits.
   TYPE \OBERON\GUIDE.TXT   Edit the example or assemble the compiler.

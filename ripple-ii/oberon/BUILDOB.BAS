@@ -1,7 +1,8 @@
-10 REM Assemble the bootstrap compiler itself from its four RedAs sources.
+10 REM Assemble the bootstrap compiler itself from its five RedAs sources.
 20 EXEC "REDAS OBC.ASM"
 30 EXEC "REDAS OBLEX.ASM"
 40 EXEC "REDAS OBPARSE.ASM"
 50 EXEC "REDAS OBEMIT.ASM"
-60 EXEC "LINK OBC.RPO OBLEX.RPO OBPARSE.RPO OBEMIT.RPO"
+55 EXEC "REDAS OBFLOW.ASM"
+60 EXEC "LINK OBC.RPO OBLEX.RPO OBPARSE.RPO OBEMIT.RPO OBFLOW.RPO"
 70 PRINT "Built OBC.RXE"

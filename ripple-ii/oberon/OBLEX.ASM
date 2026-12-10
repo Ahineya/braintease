@@ -79,6 +79,23 @@ lex_start:
     CALL is_digit
     BNE RV0, R0, lex_number
     ADDI S0, S0, 1
+    ; Two-character punctuation must be contiguous. Tokens 300..302
+    ; are outside the keyword range.
+    LOAD T0, GP, S0
+    LI T1, 61                  ; =
+    BNE T0, T1, lex_done
+    LI T0, 58                  ; :=
+    LI T1, 300
+    BEQ S1, T0, lex_pair
+    LI T0, 60                  ; <=
+    LI T1, 301
+    BEQ S1, T0, lex_pair
+    LI T0, 62                  ; >=
+    LI T1, 302
+    BNE S1, T0, lex_done
+lex_pair:
+    MOVE S1, T1
+    ADDI S0, S0, 1
     BEQ R0, R0, lex_done
 
 lex_name:

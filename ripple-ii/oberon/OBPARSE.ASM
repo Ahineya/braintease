@@ -42,6 +42,8 @@ module_body:
     BNE S1, T0, module_end
     LI T7, parameter_name
     STORE R0, GP, T7
+    LI T7, local_count
+    STORE R0, GP, T7
     LI A0, obparse_str_2
     CALL emit_text
     CALL emit_prologue
@@ -197,6 +199,7 @@ parameter_end:
 header_end:
     LI A0, 59  ; ;
     CALL expect_token
+    CALL read_locals
     LI T7, is_public
     LOAD T0, GP, T7
     BEQ T0, R0, private_entry
@@ -206,6 +209,7 @@ private_entry:
     LI A0, obparse_str_9
     CALL definition_label
     CALL emit_prologue
+    CALL allocate_locals
     LI T0, 262                  ; the BEGIN is optional before a RETURN
     BNE S1, T0, procedure_return
     CALL next_token
@@ -216,7 +220,7 @@ procedure_return:
     BEQ T0, R0, procedure_end
     LI A0, 263  ; RETURN
     CALL expect_token
-    CALL expression
+    CALL integer_expression
 procedure_end:
     CALL emit_epilogue
     LI A0, 264  ; END
@@ -260,30 +264,6 @@ definition_label:
     LOAD RA, SB, SP
     RET
 
-; A statement is a procedure call; function results must be used in expressions.
-statements:
-    STORE RA, SB, SP
-    ADDI SP, SP, 1
-    STORE RAB, SB, SP
-    ADDI SP, SP, 1
-statement_loop:
-    LI T0, 256
-    BNE S1, T0, statements_done
-    CALL take_name
-    MOVE A0, RV0
-    LI A1, 0
-    CALL parse_call
-    LI T0, 59
-    BNE S1, T0, statements_done
-    CALL next_token
-    BEQ R0, R0, statement_loop
-statements_done:
-    ADDI SP, SP, -1
-    LOAD RAB, SB, SP
-    ADDI SP, SP, -1
-    LOAD RA, SB, SP
-    RET
-
 ; parse_call gets the first name in A0 and requested result class in A1.
 ; Save name components on the compiler stack while recursively parsing arguments.
 parse_call:
@@ -291,9 +271,10 @@ parse_call:
     ADDI SP, SP, 1
     STORE RAB, SB, SP
     ADDI SP, SP, 1
-    LI T7, parameter_name
-    LOAD T0, GP, T7
-    BEQ T0, A0, not_callable
+    MOVE A2, A0
+    CALL variable_slot
+    BGE RV0, R0, not_callable
+    MOVE A0, A2
     STORE A1, SB, SP
     ADDI SP, SP, 1
     LI T0, 46
@@ -336,7 +317,7 @@ arguments:
     LI S3, 0
     LI T0, 41
     BEQ S1, T0, arguments_end
-    CALL expression
+    CALL integer_expression
     LI A0, obparse_str_11
     CALL emit_text
     LI S3, 1
@@ -388,43 +369,28 @@ expression:
     STORE T0, GP, T7
     LI T1, 96
     BLT T1, T0, too_deep
-    LI T0, 45
-    BEQ S1, T0, negative
-    LI T0, 43
-    BNE S1, T0, first_term
-    CALL next_token
-first_term:
-    CALL term
-    BEQ R0, R0, sum_loop
-negative:
-    CALL next_token
-    CALL term
-    LI A0, obparse_str_17
-    CALL emit_text
-sum_loop:
-    LI T0, 43
-    BEQ S1, T0, sum_op
-    LI T0, 45
-    BNE S1, T0, sum_done
-sum_op:
-    STORE S1, SB, SP
+    CALL simple_expr
+    ; A relation is optional. Comparisons bind after all arithmetic.
+    ; RV0 is the compile-time type (0 INTEGER, 1 truth value).
+    MOVE A1, RV0
+    CALL relation_code
+    BNE RV0, R0, expr_compare
+    MOVE RV0, A1
+    BEQ R0, R0, expr_done
+expr_compare:
+    BNE A1, R0, need_integer
+    STORE RV0, SB, SP
     ADDI SP, SP, 1
     CALL next_token
     CALL save_operand
-    CALL term
+    CALL simple_expr
+    CALL require_integer
     CALL load_operand
     ADDI SP, SP, -1
-    LOAD T0, SB, SP
-    LI T1, 43
-    BNE T0, T1, subtract
-    LI A0, obparse_str_18
+    LOAD A0, SB, SP
     CALL emit_text
-    BEQ R0, R0, sum_loop
-subtract:
-    LI A0, obparse_str_19
-    CALL emit_text
-    BEQ R0, R0, sum_loop
-sum_done:
+    LI RV0, 1
+expr_done:
     LI T7, expr_depth
     LOAD T0, GP, T7
     ADDI T0, T0, -1
@@ -438,6 +404,79 @@ sum_done:
 too_deep:
     LI A0, obparse_str_20
     BEQ R0, R0, compile_error
+
+integer_expression:
+    STORE RA, SB, SP
+    ADDI SP, SP, 1
+    STORE RAB, SB, SP
+    ADDI SP, SP, 1
+    CALL expression
+    CALL require_integer
+    ADDI SP, SP, -1
+    LOAD RAB, SB, SP
+    ADDI SP, SP, -1
+    LOAD RA, SB, SP
+    RET
+require_integer:
+    BNE RV0, R0, need_integer
+    RET
+need_integer:
+    LI A0, int_required
+    BEQ R0, R0, compile_error
+
+simple_expr:
+    STORE RA, SB, SP
+    ADDI SP, SP, 1
+    STORE RAB, SB, SP
+    ADDI SP, SP, 1
+    LI T0, 45
+    BEQ S1, T0, negative
+    LI T0, 43
+    BNE S1, T0, first_term
+    CALL next_token
+    CALL term
+    CALL require_integer
+    BEQ R0, R0, sum_loop
+first_term:
+    CALL term
+    BEQ R0, R0, sum_loop
+negative:
+    CALL next_token
+    CALL term
+    CALL require_integer
+    LI A0, obparse_str_17
+    CALL emit_text
+    LI RV0, 0
+sum_loop:
+    LI T0, 43
+    BEQ S1, T0, sum_op
+    LI T0, 45
+    BNE S1, T0, sum_done
+sum_op:
+    CALL require_integer
+    STORE S1, SB, SP
+    ADDI SP, SP, 1
+    CALL next_token
+    CALL save_operand
+    CALL term
+    CALL require_integer
+    CALL load_operand
+    ADDI SP, SP, -1
+    LOAD T0, SB, SP
+    LI T1, 43
+    LI A0, obparse_str_18
+    BEQ T0, T1, emit_sum
+    LI A0, obparse_str_19
+emit_sum:
+    CALL emit_text
+    LI RV0, 0
+    BEQ R0, R0, sum_loop
+sum_done:
+    ADDI SP, SP, -1
+    LOAD RAB, SB, SP
+    ADDI SP, SP, -1
+    LOAD RA, SB, SP
+    RET
 term:
     STORE RA, SB, SP
     ADDI SP, SP, 1
@@ -447,12 +486,15 @@ term:
 product_loop:
     LI T0, 42
     BNE S1, T0, product_done
+    CALL require_integer
     CALL next_token
     CALL save_operand
     CALL factor
+    CALL require_integer
     CALL load_operand
     LI A0, obparse_str_21
     CALL emit_text
+    LI RV0, 0
     BEQ R0, R0, product_loop
 product_done:
     ADDI SP, SP, -1
@@ -466,6 +508,18 @@ factor:
     ADDI SP, SP, 1
     STORE RAB, SB, SP
     ADDI SP, SP, 1
+    LI T0, 292                  ; TRUE
+    LI A0, true_word
+    BEQ S1, T0, truth_literal
+    LI T0, 293                  ; FALSE
+    LI A0, false_word
+    BNE S1, T0, integer_literal
+truth_literal:
+    CALL emit_text
+    CALL next_token
+    LI RV0, 1
+    BEQ R0, R0, factor_end
+integer_literal:
     LI T0, 257
     BNE S1, T0, factor_group
     LI A0, obparse_str_22
@@ -475,27 +529,37 @@ factor:
     LI A0, obparse_str_13
     CALL emit_text
     CALL next_token
+    LI RV0, 0
     BEQ R0, R0, factor_end
 factor_group:
     LI T0, 40
     BNE S1, T0, factor_name
     CALL next_token
     CALL expression
+    STORE RV0, SB, SP
+    ADDI SP, SP, 1
     LI A0, 41  ; )
     CALL expect_token
+    ADDI SP, SP, -1
+    LOAD RV0, SB, SP
     BEQ R0, R0, factor_end
 factor_name:
     CALL take_name
-    LI T7, parameter_name
-    LOAD T0, GP, T7
-    BNE T0, RV0, factor_call
-    LI A0, obparse_str_23
+    MOVE A2, RV0
+    CALL variable_slot
+    BLT RV0, R0, factor_call
+    LI T0, 40
+    BEQ S1, T0, not_callable
+    CALL emit_slot_address
+    LI A0, load_variable
     CALL emit_text
-    BEQ R0, R0, factor_end
+    BEQ R0, R0, integer_factor
 factor_call:
-    MOVE A0, RV0
+    MOVE A0, A2
     LI A1, 1
     CALL parse_call
+integer_factor:
+    LI RV0, 0
 factor_end:
     ADDI SP, SP, -1
     LOAD RAB, SB, SP
@@ -563,10 +627,10 @@ obparse_str_12:
 ; "\n"
 obparse_str_13:
     .word 10,0
-; "INTEGER parameter is not callable"
+; "INTEGER variable is not callable"
 obparse_str_14:
-    .word 73,78,84,69,71,69,82,32,112,97,114,97,109,101,116,101,114,32,105,115,32,110,111,116,32,99,97,108,108,97,98,108
-    .word 101,0
+    .word 73,78,84,69,71,69,82,32,118,97,114,105,97,98,108,101,32,105,115,32,110,111,116,32,99,97,108,108,97,98,108,101
+    .word 0
 ; "module has not been imported"
 obparse_str_15:
     .word 109,111,100,117,108,101,32,104,97,115,32,110,111,116,32,98,101,101,110,32,105,109,112,111,114,116,101,100,0
@@ -591,6 +655,15 @@ obparse_str_21:
 ; "    LI RV0, "
 obparse_str_22:
     .word 32,32,32,32,76,73,32,82,86,48,44,32,0
-; "    LOAD RV0, SB, FP\n"
-obparse_str_23:
-    .word 32,32,32,32,76,79,65,68,32,82,86,48,44,32,83,66,44,32,70,80,10,0
+; "    LOAD RV0, SB, T1\n"
+load_variable:
+    .word 32,32,32,32,76,79,65,68,32,82,86,48,44,32,83,66,44,32,84,49,10,0
+; "expected an INTEGER expression"
+int_required:
+    .word 101,120,112,101,99,116,101,100,32,97,110,32,73,78,84,69,71,69,82,32,101,120,112,114,101,115,115,105,111,110,0
+; "    LI RV0, 1\n"
+true_word:
+    .word 32,32,32,32,76,73,32,82,86,48,44,32,49,10,0
+; "    LI RV0, 0\n"
+false_word:
+    .word 32,32,32,32,76,73,32,82,86,48,44,32,48,10,0

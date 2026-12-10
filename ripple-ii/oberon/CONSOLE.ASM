@@ -58,3 +58,12 @@ OB_Console_Ln_P0:
     LI A0, 2
     LI A1, 10
     BEQ R0, R0, ros_int21
+
+; Character I/O uses the guest's current DOS console.
+OB_Console_Char_P1:
+    MOVE A1, A0
+    LI A0, 2
+    BEQ R0, R0, ros_int21
+OB_Console_Key_F0:
+    LI A0, 1
+    BEQ R0, R0, ros_int21

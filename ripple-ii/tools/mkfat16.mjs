@@ -20,6 +20,10 @@ const workGeometry = {totalSectors: 65536, sectorsPerFat: 64}; // 32 MiB
 const oldSeedHashes = new Map([
   ['ADD42.ASM', '00f88d04b9f1874f02e3d96a10375325330933211a0fa29e29e1e27f03780bee'],
   ['BASIC/FLOW.ASM', '9ba31bc1b87989457421f84acc81fbd9fb6a0a6e7ca16930468dd3bf37cd84cb'],
+  ['OBERON/OBLEX.ASM', '2b2fc0975f63373505bccb630b5c2961445ac6cd6a5bb9a3c96afd1342cb751e'],
+  ['OBERON/OBPARSE.ASM', '37d998c06b48caa1825acda38898cb038ee5e52460d5e0d7f4d0f3c9d6286185'],
+  ['OBERON/BUILDOB.BAS', '99ee48fda1d20999acd93739b92fd2dfa39eb10fa2d363d8edd1b8e17a64cffc'],
+  ['OBERON/CONSOLE.ASM', 'cf7b9b873cc8d2df84a2ff3cd85c6029614d04ce10df740e247e2444035fc1ba'],
 ]);
 
 function canon83(name) {

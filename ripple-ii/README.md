@@ -164,6 +164,10 @@ two separately compiled modules with the small Console library. `BUILDOB`
 assembles the compiler itself in the guest. The [guest guide](oberon/GUIDE.TXT)
 describes the grammar, calling convention, and link-time export checks.
 
+For the Sokoban walking room, run `BLDWALK` and then `WALK` in the same
+directory. Use W/A/S/D to move and Q to return to DOS. Edit `ROOM.MOD`
+to change the collision rule used by both the player and the drawing.
+
 ### Guest command-line arguments
 
 RXEs may define `int main(int argc, char **argv)`. The resolved executable

@@ -40,6 +40,58 @@ def check(vm, build, temp, master):
     assert file_bytes(disk.read_bytes(), b"LOCAL   RXE") == (build / "OBC.RXE").read_bytes()
     assert "Built OBC.RXE" in out and "\n44\n" in out, out[-1800:]
 
+    out = boot(r"CD \OBERON", "BLDWALK", "WALK", "wDsAq")
+    initial = "#####\n#@..#\n#.#.#\n#...#\n#####\n"
+    right = initial.replace("#@..#", "#.@.#")
+    redraw = "\n\x1b[2K\x1b[5A"  # subprocess text mode normalizes the CR
+    assert "Built WALK.RXE" in out and (
+        initial + redraw + initial + "Wall!" + redraw + right
+        + redraw + right + "Wall!" + redraw + initial
+    ) in out and "C:\\OBERON> EXIT" in out, out[-2200:]
+
+    # Recursive calls must not overwrite the caller's locals or value parameter.
+    # Use every relation, short-circuited IF arms and a zero-trip WHILE.
+    scoped = """MODULE Test; IMPORT Console;
+PROCEDURE Sum(n: INTEGER): INTEGER;
+VAR own, total: INTEGER; i: INTEGER;
+BEGIN
+  own := n; total := 0; i := 0;
+  IF (n > 0) THEN n := n - 1; total := Sum(n) + own
+  ELSIF n < 0 THEN total := -100
+  ELSIF n = 0 THEN total := 0
+  ELSE total := 999 END;
+  WHILE i < 2 DO i := i + 1 END;
+  WHILE FALSE DO total := 999 END;
+  IF (i >= 2) THEN IF own <= (0-1) THEN total := total - 1 END END
+  RETURN total
+END Sum;
+PROCEDURE Echo(n: INTEGER): INTEGER;
+VAR own: INTEGER;
+BEGIN own := n; n := n + 1;
+  IF TRUE THEN IF n # own THEN own := n END END
+  RETURN own
+END Echo;
+BEGIN Console.Int(Sum(4)); Console.Ln(); Console.Int(Sum(-1)); Console.Ln();
+  Console.Int(Echo(41)); Console.Ln()
+END Test.
+"""
+    install("TEST.MOD", scoped)
+    out = boot("OBC TEST.MOD", "REDAS TEST.ASM", r"LINK TEST.RPO \OBERON\CONSOLE.RPO", "TEST")
+    assert "\n10\n-101\n42\n" in out, out[-1300:]
+    last_asm = output("ASM")
+    for old, new, error in [
+        ("own, total:", "own, n:", "duplicate declaration"),
+        ("own, total:", "own, own:", "duplicate declaration"),
+        ("own := n;", "typo := n;", "assignment needs a declared local or parameter"),
+        ("own := n;", "own := n = 4;", "expected an INTEGER expression"),
+        ("(n > 0) THEN", "n THEN", "expected a comparison or truth value"),
+        ("(n > 0) THEN", "(n > 0) DO", "expected THEN"),
+        ("i := i + 1 END;", "i := i + 1 ELSE", "expected END"),
+    ]:
+        install("TEST.MOD", scoped.replace(old, new, 1))
+        out = boot("OBC TEST.MOD")
+        assert error in out and output("ASM") == last_asm, out[-700:]
+
     valid = """MODULE Test;
 IMPORT Console, Arith;
 (* outer comment (* inner ; END *) continues *)

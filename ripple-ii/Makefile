@@ -83,8 +83,9 @@ FILES := $(SYSTEM) $(PROGRAMS)
 BASIC_MODULES := BASIC FLOW EVAL NUMBERS DISK STRINGS MATH
 BASIC_SOURCES := $(addprefix basic/,$(addsuffix .ASM,$(BASIC_MODULES)))
 BASIC_FILES := basic/GUIDE.TXT $(BASIC_SOURCES) $(wildcard basic/examples/*.BAS)
-OBC_SOURCES := $(addprefix oberon/,OBC.ASM OBLEX.ASM OBPARSE.ASM OBEMIT.ASM)
-OBERON_FILES := $(OBC_SOURCES) oberon/CONSOLE.ASM oberon/ARITH.MOD oberon/ANSWER.MOD oberon/BUILD.BAS oberon/BUILDOB.BAS oberon/GUIDE.TXT
+OBC_SOURCES := $(addprefix oberon/,OBC.ASM OBLEX.ASM OBPARSE.ASM OBEMIT.ASM OBFLOW.ASM)
+OBERON_FILES := $(OBC_SOURCES) oberon/CONSOLE.ASM oberon/ARITH.MOD oberon/ANSWER.MOD oberon/BUILD.BAS oberon/BUILDOB.BAS oberon/GUIDE.TXT \
+                oberon/ROOM.MOD oberon/WALK.MOD oberon/WALKIO.ASM oberon/BLDWALK.BAS
 GUEST_TOOLS := tools/build_assembly.py tools/fat_image.py tools/mkfat16.mjs $(RVM) $(addprefix $(BUILD)/,bios.bin $(SYSTEM) REDAS.RXE LINK.RXE ENTRY.RPO)
 
 $(BUILD)/BASIC.RXE: $(BASIC_SOURCES) $(GUEST_TOOLS)
