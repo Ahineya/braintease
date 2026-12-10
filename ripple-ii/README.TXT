@@ -31,3 +31,6 @@ Escape returns from graphics and network programs to DOS.
   \BASIC\SHELF \APPS   Run a BASIC directory-listing script.
   CD \BASIC, then BUILD   Rebuild BASIC with its own BASIC script.
   TYPE \BASIC\GUIDE.TXT   Edit, run, save, or rebuild BASIC inside rOS.
+
+  CD \OBERON, then BUILD and ANSWER   Compile Arith.Twice(21) and print 42.
+  TYPE \OBERON\GUIDE.TXT   Edit the example or assemble the compiler.

@@ -74,6 +74,9 @@ def check(vm, build, temp):
     from test_basic import check as check_basic
     check_basic(vm, build, temp, disk)
 
+    from test_oberon import check as check_oberon
+    check_oberon(vm, build, temp, disk)
+
     from test_devtools import check as check_devtools
     check_devtools(vm, build, temp, disk)
 

@@ -1,0 +1,8 @@
+MODULE Arith;
+
+PROCEDURE Twice*(n: INTEGER): INTEGER;
+BEGIN
+  RETURN n + n
+END Twice;
+
+END Arith.

@@ -12,6 +12,7 @@ LINEECHO	Console	tty_simple_echo	Line echo. Type quit and Enter.
 TTYECHO	Console	tty_interactive	Interactive echo with backspace. Q quits.
 FIVEKEYS	Console	tty_test_prepopulated	Read and print five characters.
 BASIC	Languages	basic/BASIC.ASM	Guest-assembled AhiBasic. Try PRINT 21+21 or run a .BAS script.
+OBC	Languages	oberon/OBC.ASM	Oberon bootstrap compiler. CD \OBERON and run BUILD, then ANSWER.
 REDAS	Languages	redas	Red Assembly. Assemble a source file and its listing. Also runs as ASM.
 LINK	Languages	link	Link objects into a runnable .RXE program.
 BF	Languages	brainfuck	Type a Brainfuck program on one line.

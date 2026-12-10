@@ -155,6 +155,15 @@ The sample listings in [basic/examples](basic/examples) include the
 AIM-65 export of bubble sort, the restored Rockwell Lights Out program,
 its numbered AhiBasic counterpart, and a DOS directory-listing script.
 
+### Oberon bootstrap
+
+In DOS, `CD \OBERON`, run `BUILD`, then `ANSWER`. Edit `ANSWER.MOD` in Rift
+and repeat. `OBC file.MOD` writes a sibling RedAs listing (`.ASM`); RedAs
+produces the per-instruction `.LST` and relocatable `.RPO`. The build links
+two separately compiled modules with the small Console library. `BUILDOB`
+assembles the compiler itself in the guest. The [guest guide](oberon/GUIDE.TXT)
+describes the grammar, calling convention, and link-time export checks.
+
 ### Guest command-line arguments
 
 RXEs may define `int main(int argc, char **argv)`. The resolved executable

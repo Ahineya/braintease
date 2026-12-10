@@ -382,7 +382,8 @@ function main(args) {
     const name = separator < 0 ? path.basename(source) : input.slice(separator + 1);
     if (!fs.statSync(source).isFile()) throw new Error(`Not a file: ${source}`);
     return { name, data: fs.readFileSync(source),
-             seed: workDisk && (['ROS.INI', 'ADD42.ASM'].includes(name.toUpperCase()) || /^BASIC\/[^/]+\.(ASM|BAS)$/i.test(name)),
+             seed: workDisk && (['ROS.INI', 'ADD42.ASM'].includes(name.toUpperCase()) || /^BASIC\/[^/]+\.(ASM|BAS)$/i.test(name)
+                               || /^OBERON\/[^/]+\.(ASM|MOD|BAS)$/i.test(name)),
              migrateFromRoot: workDisk && /^APPS\/[^/]+\/[^/]+\.RXE$/i.test(name) };
   });
   if (boot && !(workDisk && update)) throw new Error('--boot requires --work-disk and --update');
