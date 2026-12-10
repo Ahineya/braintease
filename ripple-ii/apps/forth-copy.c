@@ -1,6 +1,7 @@
 // Minimal Forth without structs containing arrays
 // Uses parallel arrays to avoid compiler limitations
 #include <stdio.h>
+#include <ctype.h>
 #include <string.h>
 #include "newfile.h"
 
@@ -160,9 +161,10 @@ char* get_dict_name(int idx) {
     return &dict_names[idx * 32];
 }
 
-// String compare - wrapper for strcmp that returns 1 for equal
+// Forth dictionary lookup folds case, including names restored from disk.
 int str_eq(char* a, char* b) {
-    return strcmp(a, b) == 0;
+    while (*a && toupper(*a) == toupper(*b)) { ++a; ++b; }
+    return *a == *b;
 }
 
 // String copy with length limit

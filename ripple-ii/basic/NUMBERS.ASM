@@ -2,19 +2,32 @@
 ; Binary operators take their left operand in A0:A1, right in RV0:RV1.
 .code
 num_add:
+    XOR T2, A0, RV0
     ADD T0, A1, RV1
     SLTU T1, T0, A1
     ADD RV0, A0, RV0
     ADD RV0, RV0, T1
     MOVE RV1, T0
+    BLT T2, R0, sum_done        ; opposite input signs cannot overflow
+    XOR T0, A0, RV0
+    BLT T0, R0, numeric_overflow
+sum_done:
     RET
 num_sub:
+    XOR T2, A0, RV0
     SLTU T0, A1, RV1
     SUB RV1, A1, RV1
     SUB RV0, A0, RV0
     SUB RV0, RV0, T0
+    BGE T2, R0, sum_done
+    XOR T0, A0, RV0
+    BLT T0, R0, numeric_overflow
     RET
 negate:
+    LI T0, 32768
+    BNE RV0, T0, negate_bits
+    BEQ RV1, R0, numeric_overflow
+negate_bits:
     SLTU T0, R0, RV1
     SUB RV1, R0, RV1
     SUB RV0, R0, RV0
@@ -77,7 +90,7 @@ magnitudes:
     XOR T0, A0, RV0
     SRLI A3, T0, 15
     BGE RV0, R0, mag_left
-    CALL negate
+    CALL negate_bits
 mag_left:
     BGE A0, R0, mag_done
     SLTU T0, R0, A1
@@ -107,13 +120,20 @@ mul_loop:
     ADD T2, T2, A1
     SLTU T0, T2, A1
     ADD T4, T4, T5
+    SLTU T7, T4, T5
+    BNE T7, R0, numeric_overflow
     ADD T3, T3, A0
     SLTU T1, T3, A0
     ADD T4, T4, T1
+    SLTU T7, T4, T1
+    BNE T7, R0, numeric_overflow
     ADD T3, T3, T0
     SLTU T1, T3, T0
     ADD T4, T4, T1
+    SLTU T7, T4, T1
+    BNE T7, R0, numeric_overflow
 mul_shift:
+    MOVE T7, T5                ; track bits shifted above the 48-bit product
     SRLI T0, A0, 15
     SLLI T5, T5, 1
     OR T5, T5, T0
@@ -125,13 +145,16 @@ mul_shift:
     SRLI RV1, RV1, 1
     OR RV1, RV1, T0
     SRLI RV0, RV0, 1
+    BGE T7, R0, mul_next
+    OR T0, RV0, RV1
+    BNE T0, R0, numeric_overflow
+mul_next:
     ADDI T6, T6, -1
     BNE T6, R0, mul_loop
     MOVE RV0, T4
     MOVE RV1, T3
-    BEQ A3, R0, mul_done
-    CALL negate
-mul_done:
+    BEQ R0, R0, signed_result
+arithmetic_done:
     ADDI SP, SP, -1
     LOAD RAB, SB, SP
     ADDI SP, SP, -1
@@ -162,6 +185,7 @@ divide_bit:
     OR X0, X0, T1
     SLLI X1, X1, 1
     OR X1, X1, T0
+    BLT X2, R0, numeric_overflow
     SRLI T1, X3, 15
     SLLI X2, X2, 1
     OR X2, X2, T1
@@ -182,14 +206,19 @@ divide_next:
     BNE T6, R0, divide_bit
     MOVE RV0, X2
     MOVE RV1, X3
-    BEQ A3, R0, div_done
-    CALL negate
-div_done:
-    ADDI SP, SP, -1
-    LOAD RAB, SB, SP
-    ADDI SP, SP, -1
-    LOAD RA, SB, SP
-    RET
+signed_result:
+    BGE RV0, R0, apply_sign
+    BEQ A3, R0, numeric_overflow
+    LI T0, 32768
+    BNE RV0, T0, numeric_overflow
+    BNE RV1, R0, numeric_overflow
+apply_sign:
+    BEQ A3, R0, arithmetic_done
+    CALL negate_bits
+    BEQ R0, R0, arithmetic_done
+numeric_overflow:
+    LI A0, err_numeric_overflow
+    BEQ R0, R0, fail
 zero_divisor:
     LI A0, err_div
     BEQ R0, R0, fail
@@ -240,7 +269,7 @@ number_out:
     LOAD RV1, SB, SP
     ADDI SP, SP, -1
     LOAD RV0, SB, SP
-    CALL negate
+    CALL negate_bits
 number_abs:
     STORE RV1, SB, SP
     ADDI SP, SP, 1
@@ -287,12 +316,19 @@ number_end:
     LOAD RA, SB, SP
     RET
 .data
+; 'Numeric overflow'
+err_numeric_overflow:
+    .word 78,117,109,101,114,105,99,32,111,118,101,114,102,108,111,119,0
 err_div:
     .word 68,105,118,105,115,105,111,110,32,98,121,32,122,101,114,111,0
 .code
 ; Convert decimal fractional digits from right to left. Each step divides
 ; (digit + accumulated fraction) by ten, keeping the leading 16 fraction bits.
 literal_number:
+    LI A0, 0
+signed_literal:                 ; A0 nonzero permits a negative mantissa
+    STORE A0, SB, SP
+    ADDI SP, SP, 1
     STORE RA, SB, SP
     ADDI SP, SP, 1
     STORE RAB, SB, SP
@@ -351,6 +387,18 @@ decimal_done:
 decimal_integer:
     LI RV1, 0
 decimal_end:
+    ADDI T1, SP, -3
+    LOAD A3, SB, T1
+    BGE RV0, R0, literal_sign
+    LI T0, 32768
+    BNE RV0, T0, numeric_overflow
+    OR T0, RV1, R0
+    BNE T0, R0, numeric_overflow
+    BEQ A3, R0, numeric_overflow
+literal_sign:
+    BEQ A3, R0, literal_exponent
+    CALL negate_bits
+literal_exponent:
     LOAD T0, S1, S0
     ORI T0, T0, 32
     LI T1, 101
@@ -389,11 +437,7 @@ exponent_loop:
     STORE X3, SB, SP
     ADDI SP, SP, 1
     BNE X2, R0, exponent_divide
-    LI T0, 3276
-    SLTU T0, T0, A0
-    BNE T0, R0, bounds
     CALL num_mul
-    BLT RV0, R0, bounds
     BEQ R0, R0, exponent_next
 exponent_divide:
     CALL num_div
@@ -409,4 +453,5 @@ literal_done:
     LOAD RAB, SB, SP
     ADDI SP, SP, -1
     LOAD RA, SB, SP
+    ADDI SP, SP, -1
     RET

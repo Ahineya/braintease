@@ -84,7 +84,7 @@ see ?READY. DOS keeps the distribution interpreter in \APPS\LANG.
 This edition accepts numbered programs and the core vocabulary emitted
 by the AIM-65 translator. Numeric arithmetic is signed 16.16 fixed point.
 Its range is -32768 to just below 32768; the smallest positive step is
-1/65536. Choose values in range, including intermediate results. Integer
+1/65536. An out-of-range arithmetic result reports Numeric overflow. Integer
 and bitwise operations use 16-bit words. The math functions approximate
 real results within that representation. Programs can contain 239 lines,
 numbered 0 through 63999, with up to 254 input characters per line.

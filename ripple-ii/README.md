@@ -23,6 +23,8 @@ numbers, and the installer keeps the previous disk as a backup.
 `EXIT` shuts down the guest. Use `--disk PATH` to boot an existing alternate
 image with its own files. Relative paths are resolved from the caller's directory.
 
+The launcher sends Ctrl-C to the guest terminal. Ctrl-] exits the host VM.
+
 The machine has eight instruction banks and 64 data banks of 64,000 addresses
 each. The shell starts on the terminal.
 
@@ -84,6 +86,11 @@ For a round trip, open TEXT40 on the left, select CUBE.RXE, press F5 and
 Enter, then Tab and Enter. Escape leaves the cube and restores both panels.
 The copy remains on the disk. Files with .RXE and .COM extensions run in
 the guest. Other files open in the viewer. Esc cancels a destination prompt.
+
+At the prompt, Up and Down recall the last eight commands. Left and Right move within the command, Home and End jump to
+its ends, and Delete or Backspace edits it. `DIR \BASIC\*.BAS` filters by
+name (`*` and `?`). `HELLO > X.TXT` creates or replaces a file with the
+command's console output. `TYPE X.TXT` reads it back.
 
 The shell also understands `COPY`, `REN`, `MOVE`, `MD`, `RD` and `DEL`.
 COPY and MOVE accept an existing destination directory. They ask before
@@ -160,7 +167,7 @@ its numbered AhiBasic counterpart, and a DOS directory-listing script.
 In DOS, `CD \OBERON`, run `BUILD`, then `ANSWER`. Edit `ANSWER.MOD` in Rift
 and repeat. `OBC file.MOD` writes a sibling RedAs listing (`.ASM`); RedAs
 produces the per-instruction `.LST` and relocatable `.RPO`. The build links
-two separately compiled modules with the small Console library. `BUILDOB`
+two separately compiled modules with the small Console library. In `C:\OBERON\COMPILER`, `BUILDOB`
 rebuilds the compiler in the guest, including the scanner's character
 classifier written in Oberon. The [guest guide](oberon/GUIDE.TXT)
 describes the grammar, calling convention, and link-time export checks.
@@ -169,7 +176,7 @@ For the Sokoban walking room, run `BLDWALK` and then `WALK` in the same
 directory. Use W/A/S/D to move and Q to return to DOS. Edit `ROOM.MOD`
 to change the collision rule used by both the player and the drawing.
 
-For **Ripple Freight**, run `BLDSOKO` and `SOKO` from `C:\OBERON`.
+For **Ripple Freight**, run `BLDSOKO` and `SOKO` from `C:\GAMES\FREIGHT`.
 The default disk file is Lee J Haywood’s 107-puzzle SokEvo collection,
 installed byte for byte from the Unix port. Use arrows or WASD to push crates,
 N/P to browse, R to restart and Q to return to DOS. `SOKO LJH.SOK 42` starts
@@ -177,8 +184,8 @@ at puzzle 42. `SOKO BAY01.SOK` opens the original Ripple Freight room.
 To design a level, copy `BAY01.SOK`, edit the copy in Rift and pass it to
 `SOKO`. The guest reads the text on each launch.
 
-The [Oberon level reader](oberon/LEVELS.MOD) uses a [text stream](oberon/TEXTIN.MOD)
-with normalized newlines over buffered DOS file reads. The [game](oberon/SOKO.MOD)
+The [Oberon level reader](games/freight/LEVELS.MOD) uses a [text stream](games/freight/TEXTIN.MOD)
+with normalized newlines over buffered DOS file reads. The [game](games/freight/SOKO.MOD)
 checks the rows, player and crate counts before opening its 240×208 RGB565 display.
 
 ### Guest command-line arguments
@@ -205,7 +212,8 @@ a path with a slash selects the root, and a relative path uses the request's
   and returns the number of octets in the request buffer.
 - CREATE, WRITE, CLOSE stage and publish a new file. Set `replace` on CREATE
   to replace an existing file on CLOSE. ABORT or exiting before CLOSE discards
-  the staged contents. One writer is active at a time on this single-task OS.
+  the staged contents. Each program may open one file writer. Redirected console
+  output has its own chain and is published when the command finishes.
 - COPY, MOVE, MKDIR, DELETE and RMDIR return zero or a negative error. COPY
   and MOVE take the exact destination filename. Replacement is opt-in.
   Read-only entries and entries with associated long names are protected

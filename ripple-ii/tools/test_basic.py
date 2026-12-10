@@ -41,6 +41,13 @@ def check(vm, build, temp, master):
     for needle in ["?Break in line 10", "\n 8   0.5 \n", "\nipp 2 ! 65 \n", "\nb\n", "?Subscript",
                    "\n 2 ,-2 ,-42 , 125 \n", "?Division by zero", "\n 42 \n"]:
         assert needle in out, (needle, out)
+    errors = ["100*400", "256*256", "32767.5+.5", "-32768-.5", "ABS(-32768)",
+              "-(-32768)", "32768", "-32769", "1/.00002", "-32768/-1", "2^16"]
+    arithmetic = boot(["BASIC", *["PRINT "+s for s in errors],
+                       "PRINT -32768;32767.5;-.5^2", "PRINT -128*256", "PRINT 6*7", "BYE"])
+    assert arithmetic.count("?Numeric overflow") == len(errors), arithmetic
+    assert "-32768  32767.5 -0.25" in arithmetic and "\n 42 \n" in arithmetic, arithmetic
+    assert "\n-32768 \n" in arithmetic
     numbers = re.search(r"(?m)^ 0 ,([ 0-9.,-]+)$", out)
     assert numbers, out
     for actual, expected in zip(map(float, numbers[1].split(",")),

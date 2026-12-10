@@ -71,6 +71,23 @@ def check(vm, build, temp):
     assert "42  ok" in text and "Hello from RXE" in text
     assert file_bytes(disk.read_bytes(), b"FIRST42 RIT") == FIRST
 
+    text = boot("HE\x1b[A\x1b[BLLO>X.TXT\nHELO\x1b[DL\n\x1b[A\nDIR BASIC/??RT.BAS>LIST.TXT\n"
+                "TYPE X.TXT\nHELLO >\nDIR nowhere/*.BAS\n")
+    assert text.count("Hello from RXE") == 3 and "Expected one file after >" in text, text[-1000:]
+    assert "Invalid directory" in text and "Bad command" not in text
+    image = disk.read_bytes()
+    assert file_bytes(image, b"X       TXT") == b"Hello from RXE\n"
+    listing = file_bytes(image, b"LIST    TXT")
+    assert b"SORT     BAS" in listing and b"BUILD" not in listing and b"1 file(s)" in listing
+    # The child creates a file while its stdout is redirected and redirects a nested EXEC.
+    text = boot('BASIC\n10 PRINT "outer":COPY "X.TXT","CHILD.TXT"\n'
+                '20 EXEC "HELLO>INNER.TXT":PRINT "done"\nSAVE NEST.BAS\nBYE\n'
+                'NEST > X.TXT\nTYPE X.TXT\n')
+    image = disk.read_bytes()
+    assert file_bytes(image, b"X       TXT") == b"outer\ndone\n", text[-800:]
+    for name in (b"CHILD   TXT", b"INNER   TXT"):
+        assert file_bytes(image, name) == b"Hello from RXE\n"
+
     from test_basic import check as check_basic
     check_basic(vm, build, temp, disk)
 

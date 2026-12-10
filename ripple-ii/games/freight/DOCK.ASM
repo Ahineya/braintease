@@ -491,12 +491,9 @@ dock_poll:
     ADDI RV0, T1, 61           ; HID A = 4, ASCII A = 65
     BEQ R0, R0, dock_filter
 dock_tty:
-    LI T0, 3
-    LOAD T1, R0, T0
-    ANDI T1, T1, 1
-    BEQ T1, R0, dock_wait
-    LI T0, 2
-    LOAD RV0, R0, T0
+    LI A0, 6
+    CALL ros_int21
+    BLT RV0, R0, dock_wait
     ; Keep a partial escape sequence between ticks; the terminal may
     ; deliver ESC, its prefix, and the direction in separate reads.
     LI T7, dock_tty_sequence

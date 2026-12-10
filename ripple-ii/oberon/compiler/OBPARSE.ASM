@@ -44,6 +44,8 @@ module_body:
     STORE R0, GP, T7
     LI T7, local_count
     STORE R0, GP, T7
+    LI T7, frame_words
+    STORE R0, GP, T7
     LI A0, obparse_str_2
     CALL emit_text
     CALL emit_prologue
@@ -127,7 +129,7 @@ declare_name:
     ADDI SP, SP, 1
     LI T7, module_name
     LOAD T0, GP, T7
-    BEQ T0, A2, repeated
+    BEQ T0, A2, reserved_module
     CALL lookup_name
     BLT RV0, R0, no_slots
     BNE RV0, R0, repeated
@@ -137,6 +139,9 @@ declare_name:
     ADDI SP, SP, -1
     LOAD RA, SB, SP
     RET
+reserved_module:
+    LI A0, module_conflict
+    BEQ R0, R0, compile_error
 repeated:
     LI A0, obparse_str_6
     BEQ R0, R0, compile_error
@@ -403,6 +408,8 @@ expr_done:
     LOAD RA, SB, SP
     RET
 too_deep:
+    LI T7, frame_words
+    STORE R0, GP, T7
     LI A0, obparse_str_20
     BEQ R0, R0, compile_error
 
@@ -493,6 +500,8 @@ product_loop:
     CALL factor
     CALL require_integer
     CALL load_operand
+    LI T7, frame_words
+    STORE R0, GP, T7
     LI A0, obparse_str_21
     CALL emit_text
     LI RV0, 0
@@ -524,6 +533,8 @@ integer_literal:
     LI T0, 303                  ; quoted ASCII byte, carried directly in S2
     BNE S1, T0, decimal_literal
     MOVE RV0, S2
+    LI T7, frame_words
+    STORE R0, GP, T7
     LI A0, obparse_str_22
     CALL emit_immediate
     CALL next_token
@@ -531,6 +542,8 @@ integer_literal:
 decimal_literal:
     LI T0, 257
     BNE S1, T0, factor_group
+    LI T7, frame_words
+    STORE R0, GP, T7
     LI A0, obparse_str_22
     CALL emit_text
     MOVE A0, S2
@@ -676,3 +689,7 @@ true_word:
 ; "    LI RV0, 0\n"
 false_word:
     .word 32,32,32,32,76,73,32,82,86,48,44,32,48,10,0
+; 'name is reserved for this module'
+module_conflict:
+    .word 110,97,109,101,32,105,115,32,114,101,115,101,114,118,101,100,32,102,111,114,32,116,104,105,115,32,109,111
+    .word 100,117,108,101,0

@@ -74,10 +74,11 @@ layout_local:
     LI T5, local_lengths
     ADD T5, T5, T0
     STORE T3, GP, T5
-    ADD T2, T2, T4
     LI T5, 4096
-    SLTU T6, T5, T2
+    SUB T5, T5, T2
+    SLTU T6, T5, T4
     BNE T6, R0, frame_too_large
+    ADD T2, T2, T4
     ADDI T0, T0, 1
     BLT T0, T1, layout_local
     STORE T2, GP, T7
@@ -392,6 +393,8 @@ while_statement:
     STORE A0, SB, SP
     ADDI SP, SP, 1
     CALL emit_label
+    LI A0, loop_poll
+    CALL emit_text
     CALL next_token
     CALL condition
     LI A0, 270                  ; DO
@@ -619,3 +622,6 @@ trap_message:
     .word 44,49,49,48,44,49,48,48,44,49,48,49,44,49,50,48,44,51,50,44,49,49,49,44,49,49,55,44,49,49,54,44
     .word 51,50,44,49,49,49,44,49,48,50,44,51,50,44,57,56,44,49,49,49,44,49,49,55,44,49,49,48,44,49,48,48
     .word 44,49,49,53,44,49,48,44,48,10,0
+; '    CALL ob_break_poll\n'
+loop_poll:
+    .word 32,32,32,32,67,65,76,76,32,111,98,95,98,114,101,97,107,95,112,111,108,108,10,0

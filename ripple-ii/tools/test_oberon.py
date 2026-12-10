@@ -36,12 +36,12 @@ def check(vm, build, temp, master):
     source = Path(__file__).resolve().parents[1] / "oberon/ANSWER.MOD"
     subprocess.run(["node", Path(__file__).with_name("mkfat16.mjs"), "--work-disk",
                     "--update", "-o", disk, f"{source}:OBERON/ANSWER.MOD"], check=True)
-    out = boot(r"CD \OBERON", "BUILDOB", r"COPY OBC.RXE \LOCAL.RXE", "BUILD", "ANSWER")
+    out = boot(r"CD \OBERON\COMPILER", "BUILDOB", r"COPY OBC.RXE \LOCAL.RXE", "CD ..", "BUILD", "ANSWER")
     assert file_bytes(disk.read_bytes(), b"LOCAL   RXE") == (build / "OBC.RXE").read_bytes()
     assert "Built OBC.RXE" in out and "\n44\n" in out, out[-1800:]
     # Now use that rebuilt compiler on its own Oberon module once more.
-    out = boot(r"CD \OBERON", "BUILDOB", r"COPY OBC.RXE \AGAIN.RXE")
-    assert "OBC wrote OBCHAR.ASM" in out and "Built OBC.RXE" in out, out[-1200:]
+    out = boot(r"CD \OBERON\COMPILER", "BUILDOB", r"COPY OBC.RXE \AGAIN.RXE")
+    assert "OBCHAR.ASM" in out and "Built OBC.RXE" in out, out[-1200:]
     assert file_bytes(disk.read_bytes(), b"AGAIN   RXE") == (build / "OBC.RXE").read_bytes()
 
     arrays = """MODULE Test; IMPORT Console;
@@ -78,8 +78,21 @@ BEGIN Console.Int(Sum(4)); Console.Ln() END Test.
         out = boot("OBC TEST.MOD")
         assert error in out and output("ASM") == last_asm, out[-700:]
 
+    # Exercise the actual generated entry guard, including a large array frame,
+    # and verify DOS can launch another program immediately after either trap.
+    for locals_ in ("", "VAR room: ARRAY 4096 OF INTEGER;"):
+        source = ("MODULE Test; PROCEDURE Dive(); "+locals_+
+                  " BEGIN Dive() END Dive; BEGIN Dive() END Test.")
+        out = run_array(source, "TRY")
+        assert "Oberon: stack overflow" in out and "\n 1 \n" in out, out[-900:]
+    install("TEST.MOD", "MODULE Test; BEGIN WHILE TRUE DO END END Test.")
+    out = boot("OBC TEST.MOD", "REDAS TEST.ASM", "LINK TEST.RPO", "TEST", "x\x03HELLO")
+    assert "Oberon: interrupted" in out and "Hello from RXE" in out, out[-900:]
+    install("TEST.MOD", "MODULE Test; PROCEDURE Test(); END Test; END Test.")
+    assert "name is reserved for this module" in boot("OBC TEST.MOD")
+
     from test_freight import check as check_freight
-    out = boot(r"CD \OBERON", "BLDSOKO")
+    out = boot(r"CD \GAMES\FREIGHT", "BLDSOKO")
     assert "Built SOKO.RXE" in out, out[-1200:]
     check_freight(vm, build, temp, disk)
 

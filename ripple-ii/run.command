@@ -49,4 +49,4 @@ with Path(str(disk) + ".lock").open("a") as drive_lock:
             vm_args += ["--clock", "paced"]
     os.execv(vm, [str(vm), str(build / "bios.bin"), "--disk", str(disk),
                   "--bank-size", "64000", "--code-memory", "512000", "--memory", "4096000",
-                  "--jit", "--recorder", *vm_args])
+                  "--jit", "--recorder", "--guest-ctrl-c", *vm_args])

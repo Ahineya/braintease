@@ -29,7 +29,7 @@ In C:\OBERON, type BLDWALK, then WALK. The @ starts in the upper left
 floor square. Press W to bump the wall, D to walk right, then S to bump
 the center pillar. A single key moves one square. Q returns to DOS.
 BLDWALK uses the installed OBC so an older compiler built in the current
-directory cannot shadow it. BUILDOB rebuilds your local compiler.
+directory cannot shadow it. Run BUILDOB in \OBERON\COMPILER to rebuild your local compiler.
 
 RIFT ROOM.MOD opens CanMove. It takes a tile number, counting across
 five columns from 0, and returns 1 for floor or 0 for a wall. Change
@@ -41,7 +41,7 @@ the encoded instructions, open ROOM.LST in Rift.
 
 Ripple Freight
 --------------
-In C:\OBERON, type BLDSOKO to build the game. Then try:
+In C:\GAMES\FREIGHT, type BLDSOKO to build the game. Then try:
   SOKO                Start Claire, the first of 107 SokEvo puzzles.
   SOKO LJH.SOK 42     Open puzzle 42 directly (numbered from 1).
   SOKO BAY01.SOK      Play the original two-crate Ripple Freight room.
@@ -80,6 +80,7 @@ and begin with a letter.
 
 Declare a procedure before calling it in the same module. Mark exports
 with * and call them from another module as Module.Procedure(...).
+A procedure name must differ from its module name.
 Use parentheses on every call and declaration. A procedure takes zero
 arguments or one INTEGER by value, and may return an INTEGER. A function
 ends with RETURN expression, immediately followed by END and its name.
@@ -90,7 +91,8 @@ The locals together may occupy up to 4096 words. Index from 0 to length-1:
   cargo[19] := 1; x := cargo[y]
 An index outside that range stops the program and returns status 1 to DOS.
 Arrays are local and one-dimensional. Pass individual elements by value.
-Each call gets its own locals. Assign a value before reading a local.
+An exhausted stack reports an error and returns to DOS. Ctrl-C interrupts
+compiled calls and WHILE loops. Each call gets its own locals. Assign a value before reading a local.
 Use x := expression for a local or value parameter. A change to a value
 parameter lasts for that call. Separate statements with semicolons.
 An integer expression may use a parameter, local, function calls, literals
@@ -113,14 +115,14 @@ Example procedure:
 
 Rebuild the compiler
 --------------------
-In C:\OBERON type BUILDOB. The running OBC compiles OBCHAR.MOD, the
+In C:\OBERON\COMPILER type BUILDOB. The running OBC compiles OBCHAR.MOD, the
 procedure its scanner calls to recognize letters and digits. RedAs assembles
 the result alongside OBC.ASM (DOS I/O), OBLEX.ASM (tokens), OBPARSE.ASM
 (grammar), OBEMIT.ASM (code generation), and OBFLOW.ASM (locals and
 control flow). LINK produces OBC.RXE in this directory. Run BUILDOB again
 to make this compiler translate its own classifier. A clean build uses
 the assembly classifier in OBSEED.ASM once to get things started.
-Type BUILD again to try the locally built OBC on ANSWER.MOD.
+From C:\OBERON, COMPILER\OBC ANSWER.MOD tries the local compiler.
 The installed OBC in \APPS\LANG is available from other directories.
 
 Separate compilation and limits

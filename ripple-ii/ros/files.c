@@ -47,7 +47,10 @@ static int startup_vector(RosStartup *q) {
 static NewFile writer;
 static int writing;
 
-void fs_end_program(void) { writing = 0; }
+void fs_end_program(void) {
+    if (writing) file_cancel(&writer);
+    writing = 0;
+}
 
 static int sep(int c) { return c == '/' || c == '\\'; }
 
@@ -81,6 +84,73 @@ static int locate(Fat16Fs *fs, unsigned cwd, char *path, unsigned *parent, char 
     return 0;
 }
 
+/* Redirected console output owns a separate staged chain. A child may
+ * create files or redirect again while its caller's output is suspended. */
+typedef struct {
+    NewFile stream;
+    char path[ROS_PATH];
+    unsigned cwd, used;
+    int error;
+    unsigned char buf[256];
+} OutputFile;
+static OutputFile outputs[9];
+static unsigned output_depth;
+
+static int open_output(NewFile *file, unsigned cwd, char *path) {
+    Fat16Fs fs;
+    char leaf[13];
+    unsigned parent;
+    int rc = fat16_mount(&fs);
+    if (rc) return FS_DISK;
+    rc = locate(&fs, cwd, path, &parent, leaf);
+    if (rc) return rc;
+    rc = file_begin(file, parent, leaf);
+    return rc == FS_EXISTS ? file_replace(file) : rc;
+}
+
+static int redirect_begin(RosFile *q) {
+    OutputFile *out;
+    int rc;
+    if (output_depth >= 9) return FS_FULL;
+    out = &outputs[output_depth];
+    rc = open_output(&out->stream, q->cwd, q->src);
+    if (rc) return rc;
+    strcpy(out->path, q->src);
+    out->cwd = q->cwd;
+    out->used = 0;
+    out->error = 0;
+    ++output_depth;
+    return 0;
+}
+
+static void flush_output(OutputFile *out) {
+    if (!out->error) out->error = file_append(&out->stream, out->buf, out->used);
+    out->used = 0;
+}
+
+int redirect_char(unsigned c) {
+    OutputFile *out;
+    if (!output_depth) return 0;
+    out = &outputs[output_depth-1];
+    out->buf[out->used++] = c;
+    if (out->used == sizeof(out->buf)) flush_output(out);
+    return 1;
+}
+
+static int redirect_end(void) {
+    OutputFile *out;
+    NewFile target;
+    if (!output_depth) return FS_DENIED;
+    out = &outputs[--output_depth];
+    flush_output(out);
+    /* Other writes may have claimed the original free directory slot. */
+    if (!out->error) out->error = open_output(&target, out->cwd, out->path);
+    if (out->error) { file_cancel(&out->stream); return out->error; }
+    target.first_cluster = out->stream.first_cluster;
+    target.length = out->stream.length;
+    return file_publish(&target);
+}
+
 static int stat_leaf(Fat16Fs *fs, unsigned parent, char *name, Fat16DirEnt *ent) {
     if (!*name || !strcmp(name, ".") || (!parent && !strcmp(name, ".."))) {
         memset(ent, 0, sizeof(*ent));
@@ -97,7 +167,7 @@ static int copy_contents(NewFile *dest, Fat16DirEnt *src) {
     uint32_t remain = src->size;
     while (remain) {
         uint32_t pos, left;
-        if (c < 2 || c >= dest->limit) return FS_DISK;
+        if (c < 2 || c >= dest->limit) { file_cancel(dest); return FS_DISK; }
         pos = fat16_cluster_off(&dest->fs, c);
         left = dest->fs.cluster_bytes < remain ? dest->fs.cluster_bytes : remain;
         remain -= left;
@@ -143,7 +213,9 @@ int fs_request(RosFile *q) {
         else memcpy(q, &session, sizeof(session));
         return 0;
     }
-    if (op == FS_ABORT) { writing = 0; return 0; }
+    if (op == FS_REDIRECT) return terminated_path(q->src) ? redirect_begin(q) : FS_RANGE;
+    if (op == FS_END_REDIRECT) return redirect_end();
+    if (op == FS_ABORT) { fs_end_program(); return 0; }
     if (op == FS_WRITE || op == FS_CLOSE) {
         if (!writing) return FS_DENIED;
         if (op == FS_WRITE) {

@@ -18,13 +18,25 @@ const TOTAL_SECS = 32768; // 16 MiB
 const workGeometry = {totalSectors: 65536, sectorsPerFat: 64}; // 32 MiB
 // Upgrade out-of-date source only when the visitor still has the shipped bytes.
 const oldSeedHashes = new Map([
-  ['OBERON/DOCK.ASM', [
+  ['OBERON/COMPILER/OBEMIT.ASM', [
+    '3fe48f7f70aad6d8fb9809cb9f269b54b241c3bd0e60bb47e7cb5365c5e4ed3e',
+  ]],
+  ['BASIC/NUMBERS.ASM', [
+    '66a2b2ae9bee6ff74a9bc8effc68195c242e02ceb08a349fbf06ef3c5de0cf61',
+  ]],
+  ['BASIC/EVAL.ASM', [
+    'a923c74cb595d53280554fb93ac633c8ebaaf795d27088368cc0da5010335021',
+  ]],
+  ['GAMES/FREIGHT/DOCK.ASM', [
+    'da4aa19c27bd34f71e4b8975c50bb547ddae0d1fc2c6fdff492a7ae649c5632a',
     '6d19c9a876722059c3917f0248814b9055e62b13d10e02d7b1b462b8e0dfe443',
   ]],
-  ['OBERON/BLDSOKO.BAS', [
+  ['GAMES/FREIGHT/BLDSOKO.BAS', [
+    '936217c197745bf9e41e9de854c89501ef78baf8271610fcef46fc73ec1e901d',
     '4841844daef6f9db1f4635d44e9b770751f4fa141d14d27061404c75761a7840',
   ]],
-  ['OBERON/SOKO.MOD', [
+  ['GAMES/FREIGHT/SOKO.MOD', [
+    '632976989b8d113cb1008a04e7f20bccaf8e2f258ba377ff25adb527294f6177',
     'c629cc7898cad30a878db345b909bc19697050d0cc142f3ac9703f99d64bab7a',
   ]],
   ['ADD42.ASM', [
@@ -33,24 +45,27 @@ const oldSeedHashes = new Map([
   ['BASIC/FLOW.ASM', [
     '9ba31bc1b87989457421f84acc81fbd9fb6a0a6e7ca16930468dd3bf37cd84cb',
   ]],
-  ['OBERON/OBLEX.ASM', [
+  ['OBERON/COMPILER/OBLEX.ASM', [
     'e2b18541c032787d2bde0fdaeee1b2da1b5ecd831f2b72649d035f33947f8452',
     '2b2fc0975f63373505bccb630b5c2961445ac6cd6a5bb9a3c96afd1342cb751e',
     'c50856873e10b29e2db21de3d0616664a25a0f66fc627be7f4cd2549e316a3b5',
   ]],
-  ['OBERON/OBPARSE.ASM', [
+  ['OBERON/COMPILER/OBPARSE.ASM', [
+    '9336bf553483d87fb3a1def6be9f6d0c938b3ea6c57ffcd5a19f4e200c76b1f4',
     'a1aebf4924b2ec40cdc4418c5180efcd92e14d95f6b14718953a6e1e085a8ef0',
     '37d998c06b48caa1825acda38898cb038ee5e52460d5e0d7f4d0f3c9d6286185',
     'e36539343cd260fa8dc87f89474ba629d127faf7183a040c00170558383ce7d5',
   ]],
-  ['OBERON/BUILDOB.BAS', [
+  ['OBERON/COMPILER/BUILDOB.BAS', [
+    '8415a8dc71dba45ac8acfcbc5d86f7fe9b5558a5ecce291caae66702a14a133e',
     '7e77fb5d7e8f4dcc905fa9217d8a6f00ccef9c0bf78c4f04525d6f81ec506f92',
     '99ee48fda1d20999acd93739b92fd2dfa39eb10fa2d363d8edd1b8e17a64cffc',
   ]],
   ['OBERON/CONSOLE.ASM', [
     'cf7b9b873cc8d2df84a2ff3cd85c6029614d04ce10df740e247e2444035fc1ba',
   ]],
-  ['OBERON/OBFLOW.ASM', [
+  ['OBERON/COMPILER/OBFLOW.ASM', [
+    '6bd65cf6382f1592927008abf3654f4d2b2764bb8fa2fdf305743bd732e6fc2d',
     '48f7c2a30d45a0dce337243226ecaa25df4a14d42141adc581675c4dd4da3820',
   ]],
 ]);
@@ -258,6 +273,16 @@ export function updateFat16Image(source, files) {
     }
   }
   const names = new Set();
+  const oldOberon = findEntry(0, canon83('OBERON'));
+  function moveFromOberon(parent, name) {
+    if (oldOberon === undefined || findEntry(parent, name) !== undefined) return;
+    const dir = image.readUInt16LE(oldOberon + 26);
+    const old = findEntry(dir, name);
+    if (old === undefined || (image[old + 11] & 0x18)) return;
+    const slot = findEntry(parent, name, true);
+    image.copy(image, slot, old, old + 32);
+    image[old] = 0xe5;
+  }
   const released = new Set();
   const writes = [];
   for (const file of files) {
@@ -269,6 +294,13 @@ export function updateFat16Image(source, files) {
     names.add(path);
     const name = keys.pop();
     const parent = keys.reduce(subdirectory, 0);
+    if (file.moveOberon) {
+      moveFromOberon(parent, name);
+      const [stem, ext] = parts.at(-1).toUpperCase().split('.');
+      const products = ext === 'MOD' ? ['ASM','RPO','LST'] : ext === 'ASM' ? ['RPO','LST'] : [];
+      if (stem === 'OBC' || stem === 'SOKO') products.push('RXE');
+      for (const suffix of products) moveFromOberon(parent, canon83(stem + '.' + suffix));
+    }
     const target = findEntry(parent, name);
     const slot = target ?? findEntry(parent, name, true);
     if (image.readUInt8(slot + 11) & 0x18) throw new Error('Expected a regular file: ' + file.name);
@@ -416,7 +448,8 @@ function main(args) {
     if (!fs.statSync(source).isFile()) throw new Error(`Not a file: ${source}`);
     return { name, data: fs.readFileSync(source),
              seed: workDisk && (['ROS.INI', 'ADD42.ASM'].includes(name.toUpperCase()) || /^BASIC\/[^/]+\.(ASM|BAS)$/i.test(name)
-                               || /^OBERON\/[^/]+\.(ASM|MOD|BAS|SOK)$/i.test(name)),
+                               || /^(?:OBERON(?:\/(?:COMPILER|LIB))?|GAMES\/FREIGHT)\/[^/]+\.(ASM|MOD|BAS|SOK)$/i.test(name)),
+             moveOberon: workDisk && /^(?:OBERON\/(?:COMPILER|LIB)|GAMES\/FREIGHT)\//i.test(name),
              migrateFromRoot: workDisk && /^APPS\/[^/]+\/[^/]+\.RXE$/i.test(name) };
   });
   if (boot && !(workDisk && update)) throw new Error('--boot requires --work-disk and --update');

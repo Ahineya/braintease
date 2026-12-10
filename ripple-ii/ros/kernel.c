@@ -9,13 +9,16 @@
 
 static Fat16Fs g_kfs;
 /* A break poll preserves ordinary input for the next console reader. */
-static unsigned buffered_char;
+#define INPUT_QUEUE 256
+static unsigned pending[INPUT_QUEUE], head, queued;
+static int line_ready;
 
 void io_putchar(int c);
 int io_getchar(void);
 
 int fs_from_words(unsigned offset, unsigned bank);
 void fs_end_program(void);
+int redirect_char(unsigned c);
 
 unsigned int21_dispatch(unsigned ah, unsigned a1, unsigned a2, unsigned a3) {
     unsigned i;
@@ -24,22 +27,35 @@ unsigned int21_dispatch(unsigned ah, unsigned a1, unsigned a2, unsigned a3) {
 
     if (ah == 0x60) return fs_from_words(a1, a2);
     if (ah == INT21_BREAK) {
-        if (buffered_char || !(mmio_read(MMIO_TTY_IN_STATUS) & TTY_STATUS_HAS_BYTE)) return 0;
+        /* Preserve typeahead up to one input line. A stray printable key
+         * before Ctrl-C must not prevent a running program from stopping. */
+        if (!(mmio_read(MMIO_TTY_IN_STATUS) & TTY_STATUS_HAS_BYTE)) {
+            /* A fresh physical keypress can interrupt even after Return. */
+            line_ready = 0;
+            return 0;
+        }
+        if (line_ready) return 0;
         c = (unsigned)io_getchar();
-        if (c == 3) return 1;
-        buffered_char = c + 1;
+        if (c == 3) { queued = 0; return 1; }
+        if (queued == INPUT_QUEUE) return 0;
+        pending[(head + queued) % INPUT_QUEUE] = c;
+        ++queued;
+        line_ready = c == '\r' || c == '\n';
         return 0;
     }
-    if (ah == INT21_GETCHAR) {
-        if (buffered_char) {
-            c = buffered_char - 1;
-            buffered_char = 0;
+    if (ah == INT21_GETCHAR || ah == INT21_TRYCHAR) {
+        if (queued) {
+            c = pending[head];
+            head = (head + 1) % INPUT_QUEUE;
+            --queued;
+            if (!queued) line_ready = 0;
             return c;
         }
+        if (ah == INT21_TRYCHAR && !(mmio_read(MMIO_TTY_IN_STATUS) & TTY_STATUS_HAS_BYTE)) return (unsigned)-1;
         return (unsigned)io_getchar();
     }
     if (ah == INT21_PUTCHAR) {
-        io_putchar((int)a1);
+        if (!redirect_char(a1)) io_putchar((int)a1);
         return 0;
     }
     if (ah == INT21_PUTS) {
@@ -53,7 +69,7 @@ unsigned int21_dispatch(unsigned ah, unsigned a1, unsigned a2, unsigned a3) {
             if (c == 0) {
                 break;
             }
-            io_putchar((int)c);
+            if (!redirect_char(c)) io_putchar((int)c);
             i = i + 1;
         }
         return 0;

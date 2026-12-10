@@ -55,5 +55,6 @@ int k_tape_get(unsigned cwd, const char *name) {
     if (rc < 0) return rc;
     rc = copy_record(&file);
     tape_op(3);
-    return rc ? rc : file_publish(&file);
+    if (rc) { file_cancel(&file); return rc; }
+    return file_publish(&file);
 }

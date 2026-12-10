@@ -22,7 +22,7 @@ CONSOLE = {
     "FIVEKEYS": ("abcde", "Got character:\ne\nDone!"),
     "BF": ("++++++[>+++++++<-]>.\n", "\n*\n"),
     "CALC": ("21\n21\n+\n.\nq\n", ".42\n"),
-    "FORTH": ("21 21 + .\nBYE\n", "42  ok"),
+    "FORTH": (": Twice DuP + ;\n21 tWiCe .\nbye\n", "42  ok"),
 }
 
 
@@ -59,7 +59,7 @@ def check(vm, build, temp, master):
     # Two snapshots written in different sessions. Recover the latest after a cold boot.
     assert "saved to FORTH000.DIC" in boot("FORTHDSK\n: ANSWER 21 21 + ;\nSTORE\nBYE\n")
     assert "saved to FORTH001.DIC" in boot("FORTHDSK\nLOAD\n: DOUBLE DUP + ;\nSTORE\nBYE\n")
-    out = boot("FORTHDSK\nLOAD\nANSWER DOUBLE .\nBYE\n")
+    out = boot("FORTHDSK\nload\nAnswer double .\nbye\n")
     assert "loaded from FORTH001.DIC" in out and "84  ok" in out, out[-800:]
 
     def capture(name, number, *extra):

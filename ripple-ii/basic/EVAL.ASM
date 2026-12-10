@@ -651,7 +651,26 @@ unary:
     CALL power
     BEQ R0, R0, unary_done
 unary_minus:
+    CALL spaces
+    LI T0, 46
+    BEQ RV0, T0, minus_literal
+    CALL is_digit
+    BEQ RV0, R0, minus_expression
+minus_literal:
+    LI A0, 1
+    CALL signed_literal
+    MOVE T2, RV0
+    CALL spaces
+    LI T0, 94
+    MOVE T1, RV0
+    MOVE RV0, T2
+    BNE T1, T0, unary_done
+    CALL negate                ; exponentiation binds before unary minus
+    CALL power_tail
+    BEQ R0, R0, minus_result
+minus_expression:
     CALL unary
+minus_result:
     CALL negate
     BEQ R0, R0, unary_done
 unary_plus:
@@ -673,6 +692,13 @@ power:
     STORE RAB, SB, SP
     ADDI SP, SP, 1
     CALL atom
+    BEQ R0, R0, power_value
+power_tail:
+    STORE RA, SB, SP
+    ADDI SP, SP, 1
+    STORE RAB, SB, SP
+    ADDI SP, SP, 1
+power_value:
     STORE RV0, SB, SP
     ADDI SP, SP, 1
     STORE RV1, SB, SP
@@ -975,14 +1001,12 @@ val_start:
     BNE RV0, R0, val_digits
     LI RV0, 0
     LI RV1, 0
-    BEQ R0, R0, val_sign
-val_digits:
-    CALL literal_number
-val_sign:
     ADDI SP, SP, -1
-    LOAD T0, SB, SP
-    BEQ T0, R0, val_done
-    CALL negate
+    BEQ R0, R0, val_done
+val_digits:
+    ADDI SP, SP, -1
+    LOAD A0, SB, SP
+    CALL signed_literal
 val_done:
     ADDI SP, SP, -1
     LOAD S1, SB, SP

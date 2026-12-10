@@ -104,8 +104,10 @@ END Play;
 
 PROCEDURE DefaultFile();
 BEGIN
-  Files.Name(0); Files.Name("\"); Files.Name("O"); Files.Name("B"); Files.Name("E");
-  Files.Name("R"); Files.Name("O"); Files.Name("N"); Files.Name("\");
+  Files.Name(0);
+  Files.Name("/"); Files.Name("G"); Files.Name("A"); Files.Name("M"); Files.Name("E"); Files.Name("S");
+  Files.Name("/"); Files.Name("F"); Files.Name("R"); Files.Name("E"); Files.Name("I");
+  Files.Name("G"); Files.Name("H"); Files.Name("T"); Files.Name("/");
   Files.Name("L"); Files.Name("J"); Files.Name("H"); Files.Name(".");
   Files.Name("S"); Files.Name("O"); Files.Name("K")
 END DefaultFile;

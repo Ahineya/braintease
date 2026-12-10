@@ -1,7 +1,7 @@
 #ifndef ROS_KEYS_H
 #define ROS_KEYS_H
 #include <stdio.h>
-#include <mmio.h>
+#include <ros.h>
 
 enum { UP=256, DOWN, LEFT, RIGHT, PGUP, PGDN, HOME, END, KEY_F3, KEY_F4, KEY_F5, KEY_F6,
        KEY_F7, KEY_F8, KEY_F10, DEL_CHAR, KEY_F1, KEY_F2 };
@@ -10,10 +10,14 @@ static int key(void) {
     int c = held, prefix, code = 0;
     held = 0;
     if (!c) c = getchar();
-    if (c != 27 || !mmio_read(MMIO_TTY_IN_STATUS)) return c;
-    prefix = getchar();
+    if (c != 27) return c;
+    prefix = (int)ros_int21(INT21_TRYCHAR, 0, 0, 0);
+    if (prefix < 0) return c;
     if (prefix != '[' && prefix != 'O') { held = prefix; return 27; }
     c = getchar();
+    while (c >= '0' && c <= '9') { code = code * 10 + c - '0'; c = getchar(); }
+    /* Consume CSI modifier parameters before interpreting the final key. */
+    while (c >= 0x20 && c <= 0x3f) c = getchar();
     if (prefix == 'O' && c == 'P') return KEY_F1;
     if (prefix == 'O' && c == 'Q') return KEY_F2;
     if (prefix == 'O' && c == 'R') return KEY_F3;
@@ -25,7 +29,6 @@ static int key(void) {
     if (c == 'H') return HOME;
     if (c == 'F') return END;
     if (c == 'Z') return '\t';
-    while (c >= '0' && c <= '9') { code = code * 10 + c - '0'; c = getchar(); }
     if (c == '~') {
         switch (code) {
         case 3: return DEL_CHAR;

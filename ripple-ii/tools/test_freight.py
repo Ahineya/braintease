@@ -17,7 +17,7 @@ def check(vm, build, temp, disk):
             "--report", report]
 
     def run(command, keys, *flags):
-        return subprocess.run([*base, "--input", "CD \\OBERON\n" + command + "\n" + keys, *flags],
+        return subprocess.run([*base, "--input", "CD \\GAMES\\FREIGHT\n" + command + "\n" + keys, *flags],
                               text=True, capture_output=True, check=True, timeout=100)
 
     def frame(keys="", number=None, *extra, command="SOKO BAY01.SOK"):
@@ -80,7 +80,7 @@ def check(vm, build, temp, disk):
         path = temp / "CUSTOM.SOK"
         path.write_bytes(data)
         subprocess.run(["node", Path(__file__).with_name("mkfat16.mjs"), "--update", "-o", disk,
-                        f"{path}:OBERON/CUSTOM.SOK"], check=True, capture_output=True)
+                        f"{path}:GAMES/FREIGHT/CUSTOM.SOK"], check=True, capture_output=True)
 
     # CR and LF straddle the guest's 512-byte refill; the last row ends at EOF.
     header = b"x"*511 + b"\r\n; Test\r"

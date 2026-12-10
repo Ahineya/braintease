@@ -91,6 +91,7 @@ int file_probe(NewFile *f, unsigned cwd, const char *name) {
         clusters + 2 > (uint32_t)f->fs.secs_per_fat * f->fs.bytes_per_sec / 2) return FILE_DISK;
     f->limit = (unsigned)(clusters + 2);
     f->slot = f->next_end = f->length = f->cluster_left = 0;
+    f->first_cluster = 0;
     f->cluster = 1;
     f->parent = cwd;
     f->attr = FAT16_ATTR_ARCHIVE;
@@ -102,21 +103,6 @@ static unsigned next_free(NewFile *f, unsigned after) {
     unsigned c;
     for (c = after + 1; c < f->limit; ++c)
         if (!fat16_fat_next(&f->fs, c)) return c;
-    return 0;
-}
-
-int file_append(NewFile *f, const unsigned char *data, unsigned count) {
-    while (count--) {
-        if (!f->cluster_left) {
-            f->cluster = next_free(f, f->cluster);
-            if (!f->cluster) return FILE_FULL;
-            f->write_at = fat16_cluster_off(&f->fs, f->cluster);
-            f->cluster_left = f->fs.cluster_bytes;
-        }
-        disk_write8(f->write_at++, *data++);
-        --f->cluster_left;
-        ++f->length;
-    }
     return 0;
 }
 
@@ -142,6 +128,36 @@ static void release_chain(NewFile *f, unsigned c) {
         set_fat(&f->fs, c, 0);
         c = next;
     }
+}
+
+void file_cancel(NewFile *f) {
+    if (f->first_cluster) {
+        release_chain(f, f->first_cluster);
+        f->first_cluster = 0;
+        flush_disk();
+    }
+}
+
+int file_append(NewFile *f, const unsigned char *data, unsigned count) {
+    while (count--) {
+        if (!f->cluster_left) {
+            unsigned next = next_free(f, f->cluster);
+            if (!next) {
+                file_cancel(f);
+                return FILE_FULL;
+            }
+            set_fat(&f->fs, next, 0xffff);
+            if (f->first_cluster) set_fat(&f->fs, f->cluster, next);
+            else f->first_cluster = next;
+            f->cluster = next;
+            f->write_at = fat16_cluster_off(&f->fs, f->cluster);
+            f->cluster_left = f->fs.cluster_bytes;
+        }
+        disk_write8(f->write_at++, *data++);
+        --f->cluster_left;
+        ++f->length;
+    }
+    return 0;
 }
 
 int file_valid_name(const char *name) {
@@ -191,17 +207,11 @@ int file_replace(NewFile *f) {
 }
 
 int file_publish(NewFile *f) {
-    unsigned first, current, next, i;
-    if (flush_disk()) return FILE_DISK;
-    first = f->length ? next_free(f, 1) : 0;
-    current = first;
-    while (current) {
-        next = current == f->cluster ? 0 : next_free(f, current);
-        if (!next && current != f->cluster) return FILE_DISK;
-        set_fat(&f->fs, current, next ? next : 0xffff);
-        current = next;
+    unsigned first = f->first_cluster, i;
+    if (flush_disk()) {
+        file_cancel(f);
+        return FILE_DISK;
     }
-    if (flush_disk()) return FILE_DISK;
     /* Publish the first name byte last, after the chain and complete entry. */
     if (f->next_end) disk_write8(f->next_end, 0);
     for (i = 1; i < 32; ++i) {
@@ -214,6 +224,7 @@ int file_publish(NewFile *f) {
         disk_write8(f->slot + i, value);
     }
     disk_write8(f->slot, f->name[0]);
+    f->first_cluster = 0;
     if (flush_disk()) return FILE_DISK;
     if (f->old_cluster) {
         release_chain(f, f->old_cluster);
@@ -262,6 +273,7 @@ int file_mkdir(NewFile *f) {
     disk_write8(f->slot + 11, FAT16_ATTR_DIR);
     set_word(f->slot + 26, c);
     disk_write8(f->slot, f->name[0]);
+    f->first_cluster = 0;
     return flush_disk();
 }
 

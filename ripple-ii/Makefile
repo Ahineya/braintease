@@ -83,26 +83,26 @@ FILES := $(SYSTEM) $(PROGRAMS)
 BASIC_MODULES := BASIC FLOW EVAL NUMBERS DISK STRINGS MATH
 BASIC_SOURCES := $(addprefix basic/,$(addsuffix .ASM,$(BASIC_MODULES)))
 BASIC_FILES := basic/GUIDE.TXT $(BASIC_SOURCES) $(wildcard basic/examples/*.BAS)
-OBC_SOURCES := $(addprefix oberon/,OBC.ASM OBLEX.ASM OBPARSE.ASM OBEMIT.ASM OBFLOW.ASM)
-OBERON_FILES := $(OBC_SOURCES) oberon/CONSOLE.ASM oberon/ARITH.MOD oberon/ANSWER.MOD oberon/BUILD.BAS oberon/BUILDOB.BAS oberon/GUIDE.TXT \
-                oberon/ROOM.MOD oberon/WALK.MOD oberon/WALKIO.ASM oberon/BLDWALK.BAS \
-                oberon/OBCHAR.MOD oberon/OBSEED.ASM oberon/SOKO.MOD oberon/DOCK.ASM oberon/TILES.ASM oberon/BLDSOKO.BAS \
-                oberon/TEXTIN.MOD oberon/LEVELS.MOD oberon/FILES.ASM oberon/BAY01.SOK
+OBC_SOURCES := $(addprefix oberon/compiler/,OBC.ASM OBLEX.ASM OBPARSE.ASM OBEMIT.ASM OBFLOW.ASM)
+OBC_SEED := oberon/compiler/OBSEED.ASM oberon/lib/OBCHAR.MOD
+OBERON_FILES := $(wildcard oberon/*.ASM oberon/*.MOD oberon/*.BAS oberon/*.TXT)
+OBC_FILES := $(OBC_SOURCES) oberon/compiler/OBSEED.ASM oberon/compiler/BUILDOB.BAS
+FREIGHT_FILES := $(wildcard games/freight/*.ASM games/freight/*.MOD games/freight/*.BAS games/freight/*.SOK)
 SOK_COLLECTION := $(ROOT)/ports/fuzix/upstream/Applications/games/ljh.sok
 GUEST_TOOLS := tools/build_assembly.py tools/fat_image.py tools/mkfat16.mjs $(RVM) $(addprefix $(BUILD)/,bios.bin $(SYSTEM) REDAS.RXE LINK.RXE ENTRY.RPO)
 
 $(BUILD)/BASIC.RXE: $(BASIC_SOURCES) $(GUEST_TOOLS)
 	python3 tools/build_assembly.py "$(RVM)" "$(BUILD)" $(BASIC_SOURCES)
 
-$(BUILD)/OBC.RXE: $(OBC_SOURCES) oberon/OBSEED.ASM oberon/OBCHAR.MOD $(GUEST_TOOLS)
-	python3 tools/build_assembly.py "$(RVM)" "$(BUILD)" $(OBC_SOURCES) oberon/OBSEED.ASM oberon/OBCHAR.MOD
+$(BUILD)/OBC.RXE: $(OBC_SOURCES) $(OBC_SEED) $(GUEST_TOOLS)
+	python3 tools/build_assembly.py "$(RVM)" "$(BUILD)" $(OBC_SOURCES) $(OBC_SEED)
 
 .PHONY: disk images tools test
 .PRECIOUS: $(BUILD)/%.asm
 .DELETE_ON_ERROR:
 
 disk: $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file))) $(SOK_COLLECTION):OBERON/LJH.SOK
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file))) $(foreach file,$(OBC_FILES),$(file):OBERON/COMPILER/$(notdir $(file))) oberon/lib/OBCHAR.MOD:OBERON/LIB/OBCHAR.MOD $(foreach file,$(FREIGHT_FILES),$(file):GAMES/FREIGHT/$(notdir $(file))) $(SOK_COLLECTION):GAMES/FREIGHT/LJH.SOK
 
 test: images $(BUILD)/FSCHECK.RXE $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs

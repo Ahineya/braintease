@@ -15,7 +15,7 @@
 
 #define PAGE_HEIGHT 22
 #define MAX_ARGS ROS_MAX_ARGS
-#define LINE_SIZE 256
+#define LINE_SIZE ROS_LINE_SIZE
 #define PATH_PARTS 8
 
 static Fat16Fs g_fs;
@@ -25,6 +25,8 @@ static int g_nparts;
 static int g_page;
 static int g_lines;
 static int g_abort;
+static int redirected;
+static int quitting;
 static char search_path[LINE_SIZE];
 
 static void print_cwd(void) {
@@ -71,28 +73,55 @@ static int more_nl(void) {
 }
 
 static void page_begin(int on) {
-    g_page = on;
+    g_page = on && !redirected;
     g_lines = 0;
     g_abort = 0;
 }
 
-static int split_args(const char *line, char **args, char *words) {
-    int n = 0;
+/* Only unquoted > starts a redirect. Parse it separately from argv so
+ * HELLO>OUT.TXT works and scripts can still receive a literal ">". */
+static int split_args(const char *line, char **args, char *words, char **output) {
+    int n = 0, need_file = 0;
+    *output = NULL;
     for (;;) {
+        char *start = words;
         int quoted = 0;
         while (*line == ' ' || *line == '\t') ++line;
         if (!*line) break;
-        if (n == MAX_ARGS) return -1;
-        args[n++] = words;
+        if (*line == '>') {
+            if (need_file || *output) return -2;
+            need_file = 1;
+            ++line;
+            continue;
+        }
         if (*line == '|') *words++ = *line++;
-        else while (*line && (quoted || (*line != ' ' && *line != '\t' && *line != '|'))) {
+        else while (*line && (quoted || (*line != ' ' && *line != '\t' && *line != '|' && *line != '>'))) {
             if (*line == '"') { quoted = !quoted; ++line; }
             else *words++ = *line++;
         }
         if (quoted) return -1;
         *words++ = 0;
+        if (need_file) {
+            if (!*start || !strcmp(start, "|")) return -2;
+            *output = start;
+            need_file = 0;
+        } else {
+            if (n == MAX_ARGS) return -1;
+            args[n++] = start;
+        }
     }
-    return n;
+    return need_file || (!n && *output) ? -2 : n;
+}
+
+static int redirect(unsigned op, unsigned cwd, char *path) {
+    RosFile q;
+    int rc;
+    q.op = op;
+    q.cwd = cwd;
+    if (path) strcpy(q.src, path);
+    rc = ros_file(&q);
+    if (rc) printf("Redirection: %s\n", ros_file_error(rc));
+    return rc;
 }
 
 static int is_p_flag(char *s) {
@@ -105,7 +134,7 @@ static int is_p_flag(char *s) {
 }
 
 static void help(void) {
-    puts("DIR [path] [/P]     List directory");
+    puts("DIR [path/pattern] [/P]  List files matching * or ?");
     puts("CD [path]           Change or show directory");
     puts("TYPE file [| MORE]  Show a text file");
     puts("MORE file           Show a text file, paged");
@@ -119,6 +148,7 @@ static void help(void) {
     puts("TAPE GET name       Copy next Ripple I record to a new file");
     puts("PATH [dir;dir...]   Show or change the program search path");
     puts("APPS                Browse the disk program catalog");
+    puts("command > file      Write console output to a file");
     puts("HELP                This list");
     puts("EXIT                Leave the shell");
 }
@@ -282,6 +312,28 @@ static void print_dirent(Fat16DirEnt *ent) {
     }
 }
 
+/* Match the name and extension separately when the pattern has a dot.
+ * An empty extension matches .* too, so *.* includes extensionless files. */
+static int match_part(const char *p, const char *end, const char *s, const char *last) {
+    const char *star = NULL, *retry = NULL;
+    while (s < last) {
+        if (p < end && *p == '*') { star = ++p; retry = s; }
+        else if (p < end && (*p == '?' || toupper(*p) == toupper(*s))) { ++p; ++s; }
+        else if (star) { p = star; s = ++retry; }
+        else return 0;
+    }
+    while (p < end && *p == '*') ++p;
+    return p == end;
+}
+
+static int matches(char *pattern, char *name) {
+    char *dot = strchr(pattern, '.'), *ext = strchr(name, '.');
+    char *end = name + strlen(name);
+    if (!dot) return match_part(pattern, pattern+strlen(pattern), name, end);
+    return match_part(pattern, dot, name, ext ? ext : end) &&
+           match_part(dot+1, pattern+strlen(pattern), ext ? ext+1 : end, end);
+}
+
 static void cmd_dir(char *path, int page) {
     uint16_t clus;
     Fat16Dir dir;
@@ -290,6 +342,17 @@ static void cmd_dir(char *path, int page) {
     int dirs;
     int r;
 
+    char directory[LINE_SIZE];
+    char *pattern = NULL, *leaf, *s;
+    if (path && (strchr(path, '*') || strchr(path, '?'))) {
+        leaf = path;
+        for (s = path; *s; ++s) if (is_path_sep(*s)) leaf = s+1;
+        memcpy(directory, path, leaf-path);
+        directory[leaf-path] = 0;
+        pattern = leaf;
+        path = directory;
+        if (strchr(path, '*') || strchr(path, '?')) { puts("Invalid directory"); return; }
+    }
     page_begin(page);
     clus = g_cwd;
     if (path && path[0]) {
@@ -326,6 +389,7 @@ static void cmd_dir(char *path, int page) {
     dirs = 0;
     fat16_dir_open(&g_fs, clus, &dir);
     while (fat16_dir_next(&g_fs, &dir, &ent)) {
+        if (pattern && !matches(pattern, ent.name)) continue;
         print_dirent(&ent);
         if (more_nl()) {
             return;
@@ -447,16 +511,27 @@ static int exec_command(RosContext *ctx, uint32_t length, unsigned depth) {
     RosExecCookie *frame = (RosExecCookie *)ctx->cookie;
     unsigned first = next_bank, banks;
     int n, status;
-    n = split_args(ctx->child, argv, words);
+    char *output;
+    Fat16DirEnt dir;
+    n = split_args(ctx->child, argv, words, &output);
     if (n < 1) return FS_NAME;
     if (depth >= 8 || !length || length > 3UL * SWAP_BANK_WORDS) return FS_RANGE;
     banks = (unsigned)((length + SWAP_PAGE - 1) / SWAP_PAGE) + frame->data_banks;
     if (banks > SWAP_LIMIT - first) return FS_FULL;
+    if (output) {
+        if (fat16_resolve(&g_fs, 0, ctx->cwd, &dir)) return FS_NAME;
+        status = redirect(FS_REDIRECT, dir.cluster, output);
+        if (status) return status;
+    }
     next_bank += banks;
     swap_image(first, length, frame->data_banks, 0);
     status = execute(n, argv, ctx->cwd, depth + 1);
     swap_image(first, length, frame->data_banks, 1);
     next_bank = first;
+    if (output) {
+        int rc = redirect(FS_END_REDIRECT, 0, NULL);
+        if (rc) return rc;
+    }
     return status;
 }
 
@@ -547,7 +622,7 @@ static void mutate(int op, int rename, char **args, int n) {
     rc = ros_file(&q);
     if (rc == FS_EXISTS && two && !rename) {
         printf("Replace %s? [Y/N] ", q.dst);
-        read_line(answer, sizeof(answer));
+        read_line(answer, sizeof(answer), 0);
         if (!str_eq_i(answer, "Y")) { puts("Cancelled"); return; }
         q.replace = 1;
         rc = ros_file(&q);
@@ -652,10 +727,7 @@ static int execute(int n, char **words, char *cwd, unsigned depth) {
     return FAT16_ERR_NOTFOUND;
 }
 
-static void run_line(char *line) {
-    char *args[MAX_ARGS];
-    char words[LINE_SIZE + MAX_ARGS];
-    int n;
+static void dispatch(int n, char **args) {
     int i;
     int page;
     int more;
@@ -663,17 +735,11 @@ static void run_line(char *line) {
     char *cmd;
     char *arg = 0;
 
-    n = split_args(line, args, words);
-    if (n < 0) { puts("Too many arguments or unmatched quote"); return; }
-    if (n == 0) {
-        return;
-    }
-
     cmd = args[0];
     if (str_eq_i(cmd, "exit") || str_eq_i(cmd, "quit") || str_eq_i(cmd, "q")) {
         puts("Goodbye.");
-        k_exit(0);
-        exit(0);
+        quitting = 1;
+        return;
     }
     if (str_eq_i(cmd, "help") || str_eq_i(cmd, "?")) {
         help();
@@ -786,6 +852,20 @@ static void run_line(char *line) {
 
 }
 
+static void run_line(char *line) {
+    char *args[MAX_ARGS], *output;
+    char words[LINE_SIZE + MAX_ARGS];
+    int n = split_args(line, args, words, &output);
+    if (n == -2) { puts("Expected one file after >"); return; }
+    if (n < 0) { puts("Too many arguments or unmatched quote"); return; }
+    if (!n) return;
+    if (output && redirect(FS_REDIRECT, g_cwd, output)) return;
+    redirected = output != NULL;
+    dispatch(n, args);
+    if (output) redirect(FS_END_REDIRECT, 0, NULL);
+    redirected = 0;
+}
+
 int main(void) {
     char line[LINE_SIZE];
     int r;
@@ -805,11 +885,13 @@ int main(void) {
     printf("  Volume %s\n", g_fs.label);
     puts("  Type APPS for the program catalog or HELP for commands.");
 
-    while (1) {
+    while (!quitting) {
         print_cwd();
         printf("> ");
-        read_line(line, sizeof(line));
+        read_line(line, sizeof(line), 1);
         run_line(line);
     }
+    k_exit(0);
+    exit(0);
     return 0;
 }
