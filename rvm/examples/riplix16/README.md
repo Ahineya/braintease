@@ -17,6 +17,8 @@ cargo build --release --locked -p rvm --bin rvm
 cargo build --release --locked --manifest-path src/ripple-asm/Cargo.toml --bins
 ```
 
+The [AhiBasic cassette](basic/README.md) boots the shared assembly interpreter on Ripple I and saves editable programs to visitor tapes.
+
 ## Local cassette recorder
 
 `run.command` starts with a recorder connected and its deck empty. To try

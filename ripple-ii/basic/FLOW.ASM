@@ -128,7 +128,7 @@ assign_text:
     CALL assign_string
     BEQ R0, R0, stmt_done
 store_number:
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     STORE RV0, T1, T0
     ADDI T0, T0, 1
     STORE RV1, T1, T0
@@ -202,7 +202,7 @@ print_string:
     LI T0, 62
     BEQ RV0, T0, print_relation
 print_str_char:
-    LI T0, 37
+    LI T0, 37    ; layout: strings_bank
     LOAD A1, T0, X0
     BEQ A1, R0, print_sep
     STORE X0, SB, SP
@@ -396,7 +396,7 @@ do_dim:
     CALL require
     LI T7, heap_next
     LOAD T2, GP, T7
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     LI T3, 0
     LI T4, 1
 ; Reserve a shape header (rank then extents), followed by pairs of words.
@@ -428,10 +428,10 @@ dim_bound:
     ADD T0, T2, T3
     SLTU T1, T0, T2
     BNE T1, R0, overflow
-    LI T1, 64000
+    LI T1, 64000    ; layout: array_end
     SLTU T1, T0, T1
     BEQ T1, R0, overflow
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     STORE RV0, T1, T0
     STORE T2, SB, SP
     ADDI SP, SP, 1
@@ -464,7 +464,7 @@ dim_bound:
     LOAD T2, SB, SP
     ADDI SP, SP, -1
     LOAD T0, SB, SP
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     ADDI T0, T0, 34
     LOAD T5, T1, T0
     BNE T5, R0, bounds
@@ -475,7 +475,7 @@ dim_bound:
     ADD T3, T5, T4
     SLTU T4, T3, T5
     BNE T4, R0, overflow
-    LI T4, 64000
+    LI T4, 64000    ; layout: array_end
     SLTU T4, T4, T3
     BNE T4, R0, overflow
     STORE T2, T1, T0
@@ -567,7 +567,7 @@ do_def:
     ADDI SP, SP, -1
     LOAD T0, SB, SP
     ADDI T0, T0, 36
-    LI T2, 36
+    LI T2, 36    ; layout: variables_bank
     STORE T1, T2, T0
     ADDI T0, T0, 1
     STORE S0, T2, T0
@@ -581,7 +581,7 @@ do_input:
     CALL string_expr
     MOVE X0, RV0
 input_label:
-    LI T0, 37
+    LI T0, 37    ; layout: strings_bank
     LOAD A1, T0, X0
     BEQ A1, R0, input_label_end
     STORE X0, SB, SP
@@ -638,7 +638,7 @@ input_target:
     BEQ R0, R0, input_next
 input_str:
     CALL new_string
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
     MOVE T3, RV0
 input_copy:
     LOAD T0, GP, S0
@@ -817,7 +817,7 @@ increment:
     LOAD A0, GP, T0
     ADDI T0, T0, 1
     LOAD A1, GP, T0
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     LOAD RV0, T1, T2
     ADDI T3, T2, 1
     LOAD RV1, T1, T3
@@ -866,7 +866,7 @@ loop_inside:
     ADDI SP, SP, 1
     CALL top_loop
     LOAD T2, GP, T0
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     LOAD A0, T1, T2
     ADDI T2, T2, 1
     LOAD A1, T1, T2
@@ -1147,6 +1147,7 @@ flow_text_32:
 flow_text_33:
     .word 83,84,69,80,0
 
+; dos-begin
 ; EXEC command$ [, result]. Stage the shell request, then yield the RXE slot.
 ; The resident shell preserves the live code and D32..38, including the
 ; program, stack, variables, arrays, strings and the DOS argument block.
@@ -1267,3 +1268,4 @@ exec_exit_text:
     .word 67,104,105,108,100,32,101,120,105,116,32,115,116,97,116,117,115,32,0
 exec_failed:
     .word 69,88,69,67,32,102,97,105,108,101,100,0
+; dos-end

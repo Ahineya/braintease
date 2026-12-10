@@ -41,13 +41,14 @@ which_done:
 new_string:
     LI T7, temp_count
     LOAD T0, GP, T7
-    LI T1, 240
+    LI T1, 240    ; layout: temps
     BGE T0, T1, overflow
     SLLI RV0, T0, 8
+    ; layout-add: RV0 temp_base
     ADDI T0, T0, 1
     LI T7, temp_count
     STORE T0, GP, T7
-    LI T1, 37
+    LI T1, 37    ; layout: strings_bank
     STORE R0, T1, RV0
     RET
 ; Concatenate into a fresh slot. Self assignment and overlapping MID$ are safe.
@@ -66,7 +67,7 @@ str_piece:
     MOVE T0, RV0
     ADDI SP, SP, -1
     LOAD T1, SB, SP
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
 str_append:
     LOAD T3, T2, T0
     BEQ T3, R0, str_again
@@ -116,7 +117,7 @@ string_atom:
     CALL keyword
     BNE RV0, R0, str_bin
     CALL lvalue
-    LI T0, 36
+    LI T0, 36    ; layout: variables_bank
     LOAD T0, T0, RV0
     STORE T0, SB, SP
     ADDI SP, SP, 1
@@ -124,8 +125,8 @@ string_atom:
     ADDI SP, SP, -1
     LOAD T0, SB, SP
     MOVE T1, RV0
-    LI T2, 38
-    LI T3, 37
+    LI T2, 38    ; layout: saved_bank
+    LI T3, 37    ; layout: strings_bank
 str_saved:
     LOAD T4, T2, T0
     STORE T4, T3, T1
@@ -136,7 +137,7 @@ str_saved:
 str_literal:
     CALL new_string
     MOVE T1, RV0
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
 str_literal_ch:
     LOAD T3, S1, S0
     BEQ T3, R0, syntax
@@ -170,7 +171,7 @@ arg_skip:
 arg_found:
     CALL new_string
     MOVE T1, RV0
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
 arg_copy:
     LOAD T3, GP, X0
     STORE T3, T2, T1
@@ -188,7 +189,7 @@ str_char:
     CALL new_string
     ADDI SP, SP, -1
     LOAD T3, SB, SP
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
     STORE T3, T2, RV0
     ADDI T1, RV0, 1
     BEQ R0, R0, str_terminate
@@ -214,7 +215,7 @@ str_bin:
     SLTU T1, T0, X0
     BNE T1, R0, bounds
     MOVE T1, RV0
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
 str_bin_bit:
     BEQ X0, R0, str_terminate
     ADDI X0, X0, -1
@@ -257,7 +258,7 @@ mid_ready:
     LOAD X1, SB, SP
     ADDI SP, SP, -1
     LOAD X0, SB, SP
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
     MOVE T1, RV0
 mid_skip:
     BEQ X1, R0, mid_copy
@@ -285,21 +286,22 @@ str_done:
     RET
 ; Copy a temporary (RV0) to the variable/array cell at T0.
 assign_string:
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     LOAD T2, T1, T0
     BNE T2, R0, str_assign_copy
     LI T7, string_slots
     LOAD T2, GP, T7
-    LI T3, 239
+    LI T3, 239    ; layout: saved_slots
     BGE T2, T3, overflow
     ADDI T2, T2, 1
     LI T7, string_slots
     STORE T2, GP, T7
     SLLI T2, T2, 8
+    ; layout-add: T2 saved_base
     STORE T2, T1, T0
 str_assign_copy:
-    LI T1, 37
-    LI T3, 38
+    LI T1, 37    ; layout: strings_bank
+    LI T3, 38    ; layout: saved_bank
 str_assign_ch:
     LOAD T4, T1, RV0
     STORE T4, T3, T2
@@ -351,7 +353,7 @@ rel_right:
     LOAD T3, SB, SP
     ADDI SP, SP, -1
     LOAD T1, SB, SP
-    LI T2, 37
+    LI T2, 37    ; layout: strings_bank
 rel_chars:
     LOAD T4, T2, T1
     LOAD T5, T2, RV0

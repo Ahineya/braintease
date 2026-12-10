@@ -1079,3 +1079,4 @@ tape_finish:
     INC T0
     LOAD RAB, S1, T0
     RET
+; End of the RIT1 cassette driver.

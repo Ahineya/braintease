@@ -153,7 +153,7 @@ clear_vars:
     STORE R0, GP, T7
     LI T7, string_slots
     STORE R0, GP, T7
-    LI T0, 38
+    LI T0, 38    ; layout: saved_bank
     STORE R0, T0, R0
     LI T7, loops
     STORE R0, GP, T7
@@ -163,7 +163,7 @@ clear_vars:
     STORE R0, GP, T7
     LI T7, data_pos
     STORE R0, GP, T7
-    LI T0, 8192
+    LI T0, 8192    ; layout: heap_start
     LI T7, heap_next
     STORE T0, GP, T7
     RET
@@ -212,8 +212,8 @@ sym_suffix:
     ADDI S0, S0, 1
 sym_end:
     STORE R0, GP, T3
-    LI X0, 36
-    LI X1, 0
+    LI X0, 36    ; layout: variables_bank
+    LI X1, 0    ; layout: variables_base
     LI T7, var_count
     LOAD X2, GP, T7
     LI X3, 0
@@ -289,7 +289,7 @@ index_cell:
 index_array:
     ADDI SP, SP, -1
     LOAD T0, SB, SP
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     ADDI T0, T0, 34
     LOAD T2, T1, T0
     BEQ T2, R0, bounds
@@ -310,7 +310,7 @@ index_next:
     ADDI SP, SP, -1
     LOAD T2, SB, SP
     BNE RV1, R0, bounds
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     ADDI T2, T2, 1
     LOAD T0, T1, T2
     SLTU T1, RV0, T0
@@ -898,11 +898,11 @@ atom:
     CALL symbol
     MOVE T2, RV0
     ADDI T0, RV0, 37
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     LOAD T3, T1, T0
     BNE T3, R0, atom_fn
     CALL index_cell
-    LI T0, 36
+    LI T0, 36    ; layout: variables_bank
     LOAD RV1, T0, RV0
     ADDI T1, RV0, 1
     MOVE RV0, RV1
@@ -914,7 +914,7 @@ atom_fn:
     CALL paren_expr
     ADDI SP, SP, -1
     LOAD T2, SB, SP
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     ADDI T3, T2, 36
     LOAD T4, T1, T3
     LOAD T5, T1, T4
@@ -947,7 +947,7 @@ atom_fn:
     LOAD S1, SB, SP
     ADDI SP, SP, -1
     LOAD S0, SB, SP
-    LI T1, 36
+    LI T1, 36    ; layout: variables_bank
     STORE T5, T1, T4
     ADDI T4, T4, 1
     STORE T0, T1, T4
@@ -963,7 +963,7 @@ atom_argc:
 atom_len:
     CALL str_argument
     MOVE T0, RV0
-    LI T1, 37
+    LI T1, 37    ; layout: strings_bank
     LI RV0, 0
 len_loop:
     LOAD T2, T1, T0
@@ -973,7 +973,7 @@ len_loop:
     BEQ R0, R0, len_loop
 atom_asc:
     CALL str_argument
-    LI T0, 37
+    LI T0, 37    ; layout: strings_bank
     LOAD RV0, T0, RV0
 atom_whole:
     LI RV1, 0
@@ -985,7 +985,7 @@ atom_val:
     STORE S1, SB, SP
     ADDI SP, SP, 1
     MOVE S0, RV0
-    LI S1, 37
+    LI S1, 37    ; layout: strings_bank
     LI A0, 45
     CALL take
     STORE RV0, SB, SP

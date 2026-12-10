@@ -7,7 +7,7 @@
 start:
     LI T7, entry_sp
     STORE SP, GP, T7
-    LI S2, 34
+    LI S2, 34    ; layout: program_bank
     STORE R0, S2, R0
     LI S3, 0
     CALL clear_vars
@@ -263,7 +263,7 @@ edit_line:
     BEQ R0, R0, edit_copy
 edit_insert:
     BEQ RV0, R0, edit_done
-    LI T0, 239
+    LI T0, 239    ; layout: max_lines
     BGE X2, T0, overflow
     ADDI X2, X2, 1
     STORE X2, S2, R0
@@ -389,7 +389,9 @@ erase_char:
 ; NUL-terminated ASCII for the console and keyword table.
 ; 'AhiBasic / Ripple II\n'
 basic_text_1:
+    ; dos-begin
     .word 65,104,105,66,97,115,105,99,32,47,32,82,105,112,112,108,101,32,73,73,10,0
+    ; dos-end
 ; 'READY\n'
 basic_text_2:
     .word 82,69,65,68,89,10,0
