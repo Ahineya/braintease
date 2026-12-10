@@ -56,6 +56,13 @@ def check(vm, build, temp, master):
         output = boot(name + "\n" + keys)
         assert expected in output, (name, output[-800:])
 
+    # Edit the loop inside an existing pair of brackets using the DOS line editor.
+    edited = "++++++++[]\x1b[D->++++++++<\x1b[C>+."
+    assert "\nA\n" in boot("BF\n" + edited + "\n")
+    assert "^C" in boot("BF\n+[]\n\x03")
+    assert "^C" in boot("BF\n,.\n\x03")
+    assert "\nZ\n" in boot("BF\n,.\nZ")
+
     # Two snapshots written in different sessions. Recover the latest after a cold boot.
     assert "saved to FORTH000.DIC" in boot("FORTHDSK\n: ANSWER 21 21 + ;\nSTORE\nBYE\n")
     assert "saved to FORTH001.DIC" in boot("FORTHDSK\nLOAD\n: DOUBLE DUP + ;\nSTORE\nBYE\n")

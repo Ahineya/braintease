@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <ros.h>
+#include "util.h"
 
 #define TAPE_SIZE 4096
 #define PROG_SIZE 2048
@@ -10,6 +12,7 @@ static void run(char *src) {
     int ptr;
     int pc;
     int nest;
+    unsigned steps = 0;
     int i;
     int c;
 
@@ -22,6 +25,10 @@ static void run(char *src) {
     ptr = 0;
     pc = 0;
     while (src[pc]) {
+        if ((++steps & 63) == 0 && ros_int21(INT21_BREAK, 0, 0, 0)) {
+            puts("^C");
+            return;
+        }
         c = (int)(unsigned char)src[pc];
         switch (c) {
         case '>':
@@ -46,7 +53,12 @@ static void run(char *src) {
             putchar((int)tape[ptr]);
             break;
         case ',':
-            tape[ptr] = (unsigned char)(getchar() & 255);
+            c = getchar();
+            if (c == 3) {
+                puts("^C");
+                return;
+            }
+            tape[ptr] = (unsigned char)(c & 255);
             break;
         case '[':
             if (tape[ptr] == 0) {
@@ -96,39 +108,12 @@ static void run(char *src) {
 }
 
 int main() {
-    int n;
-    int ch;
-
     puts("Simple Brainfuck interpreter");
     puts("Type a program and press Enter to run.");
     printf("> ");
-
-    n = 0;
-    while (n < PROG_SIZE - 1) {
-        ch = getchar();
-        if (ch == '\r') {
-            ch = '\n';
-        }
-        if (ch == '\n') {
-            putchar('\n');
-            break;
-        }
-        if (ch == 8 || ch == 127) {
-            if (n > 0) {
-                n = n - 1;
-                putchar(8);
-                putchar(' ');
-                putchar(8);
-            }
-            continue;
-        }
-        putchar(ch);
-        prog[n] = (char)ch;
-        n = n + 1;
+    if (read_line(prog, PROG_SIZE, 0)) {
+        run(prog);
+        putchar('\n');
     }
-    prog[n] = 0;
-
-    run(prog);
-    putchar('\n');
     return 0;
 }

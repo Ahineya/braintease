@@ -74,6 +74,7 @@ $(BUILD)/unicode.asm: $(UNICODE)/unicode.c $(UNICODE)/tables.inc $(HEADERS) $(RC
 
 $(BUILD)/apps/rift.asm: APP_FLAGS := -I $(TEXT)
 $(BUILD)/apps/rift.asm: $(TEXT)/text.h
+$(BUILD)/BF.RXE: $(BUILD)/ros/util.pobj
 $(BUILD)/RIFT.RXE: $(BUILD)/text.pobj $(BUILD)/unicode.pobj
 $(BUILD)/common/malloc.asm: COMMON_FLAGS := -D HEAP_START_BANK=34 -D HEAP_END_BANK=63
 
