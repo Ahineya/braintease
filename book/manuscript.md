@@ -2,7 +2,7 @@
 
 Thank you for buying a Ripple Machine.
 
-This is the whole manual. It tells you how to switch the machine on, how to talk to it, what every instruction does, and how to make it print, draw, count, remember and look after several programs at once. At the back are tables, for when you know what you want and have forgotten the number.
+This is the FULL manual. It tells you how to switch the machine on, how to talk to it, what every instruction does, and how to make it print, draw, count, remember and look after several programs at once. At the back are tables, for when you know what you want and have forgotten the number.
 
 You don't need to have owned a computer before, or to have programmed one. You do need to be comfortable with ordinary arithmetic, and to not mind being told that you are wrong by a machine that is usually right. If you have programmed before, you may find some of the early pages slow. Read them anyway. This machine has opinions, and it is better to hear them early.
 
