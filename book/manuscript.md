@@ -4592,7 +4592,7 @@ The rest of bank 1 is yours.
 
 65,536 blocks of 32,768 cells each. No block is reserved.
 
-# D | The Outside World on Two Pages
+# D | The Outside World, Cell by Cell
 
 ## dev-cells | The Magic Cells
 

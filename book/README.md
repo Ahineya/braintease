@@ -51,4 +51,12 @@ A `session` fence is a conversation with a freshly started monitor, one typed li
 
 A `fragment` fence is laid out like a listing but not run. A `text` fence is printed as it is. `>`, `>*` and `>!` start a note, a tip and a warning.
 
+## The PDF
+
+`print.py` typesets `dist/The-Ripple-Machine.pdf` from the pages that the build has just checked, with `print.css` for the design. Chrome prints it, more than once, until the page numbers in the contents are right. It needs Python with `pypdf`, and Chrome (set `CHROME` if it is somewhere unusual).
+
+```sh
+bun book/prepare.ts && python3 book/print.py
+```
+
 The covers are `cover-front.svg` and `cover-back.svg`, in the colours and lettering of the front panel. Edit them directly.
