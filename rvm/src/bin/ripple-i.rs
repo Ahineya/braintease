@@ -426,14 +426,6 @@ impl Machine {
             _ if self.halted() => self.what = true,
             "STOP" => {
                 self.line = Line::default();
-                self.vm
-                    .devices
-                    .cassette
-                    .as_ref()
-                    .unwrap()
-                    .lock()
-                    .unwrap()
-                    .release();
                 self.vm.request_panel_stop();
                 self.advance(0)?;
             }

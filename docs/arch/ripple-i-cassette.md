@@ -21,7 +21,14 @@ D 3:84
 ```
 
 The last command should show 0000. Enter advances to 0085, which should
-show 0003. The same deposits through the front panel follow. E means Enter.
+show 0003.
+
+On a direct terminal call to TSAVE or TLOAD, the return message is followed
+by `Tape OK.` or `Tape error HHHH.`, with the four hex digits from D 3:0084.
+The standalone [monitor launcher](../../rvm/examples/riplix16/README.md#local-cassette-recorder)
+has an empty recorder by default. An explicit WAV can be mounted before boot.
+
+The same deposits through the front panel follow. E means Enter.
 
 ```text
 1101 11 E   10 10000000 E                  select D 3:0080

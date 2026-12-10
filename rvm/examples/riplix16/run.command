@@ -9,9 +9,11 @@ audio=on
 network=off
 program=
 disk=
+tape=
+tape_option=
 
 usage() {
-    echo "Usage: $0 [--tty|--text40] [--window] [--visual] [--mute] [--network] [--disk FILE] [--program RLINK_FILE]" >&2
+    echo "Usage: $0 [--tty|--text40] [--window] [--visual] [--mute] [--network] [--disk FILE] [--tape WAV | --record-tape NEW_WAV] [--program RLINK_FILE]" >&2
     exit 2
 }
 # Ghostty can start in a different directory.
@@ -29,11 +31,15 @@ while [ "$#" -gt 0 ]; do
         --visual) visual=yes ;;
         --mute) audio=off ;;
         --network) network=shared ;;
-        --disk|--program)
+        --disk|--program|--tape|--record-tape)
             [ -n "${2:-}" ] || usage
             case "$1" in
                 --disk) disk=$(absolute_path "$2") ;;
                 --program) program=$(absolute_path "$2") ;;
+                --tape|--record-tape)
+                    [ -z "$tape" ] || usage
+                    tape_option=$1
+                    tape=$(absolute_path "$2") ;;
             esac
             shift ;;
         *) usage ;;
@@ -69,6 +75,7 @@ if [ "$window" = yes ]; then
     [ "$network" = off ] || set -- "$@" --network
     [ -z "$disk" ] || set -- "$@" --disk "$disk"
     [ -z "$program" ] || set -- "$@" --program "$program"
+    [ -z "$tape" ] || set -- "$@" "$tape_option" "$tape"
     exec open -na /Applications/Ghostty.app --args --title="Ripple I / $mode" \
         --window-save-state=never --background=111713 --background-opacity=1 --font-size=16 "$@"
 fi
@@ -80,7 +87,8 @@ bank_size=64000
 run_dir=$(mktemp -d "${TMPDIR:-/tmp}/riplix16.XXXXXX")
 trap 'rm -rf -- "$run_dir"' EXIT
 set -- --bank-size "$bank_size" --memory "$((4 * bank_size))" --code-memory "$((2 * bank_size))" \
-    --disk "${disk:-$run_dir/scratch.disk}" --net "$network" --audio "$audio"
+    --disk "${disk:-$run_dir/scratch.disk}" --net "$network" --audio "$audio" --recorder
+[ -z "$tape" ] || set -- "$@" "$tape_option" "$tape"
 [ "$network" = off ] || set -- "$@" --net-eager
 if [ "$visual" = yes ]; then
     set -- "$@" --visual --clock paced
@@ -97,6 +105,9 @@ if [ -z "$program" ]; then
     program="$run_dir/monitor.bin"
     "$rlink" "$run_dir/monitor.pobj" --bank-size "$bank_size" -f binary -o "$program" > /dev/null
     set -- "$@" --riplix16-panel
+    if [ -n "$tape" ]; then
+        echo "Cassette: $tape   F8 Rewind · F9 Play · F10 Stop · F11 Record" >&2
+    fi
     [ "$visual" = no ] || set -- "$@" --guest-window-close
 else
     set -- "$@" --hold-display

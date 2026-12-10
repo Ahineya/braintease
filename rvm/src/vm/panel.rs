@@ -84,6 +84,10 @@ impl VM {
 
     pub fn request_panel_stop(&mut self) {
         if let Some(p) = self.panel.as_mut() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(deck) = &self.devices.cassette {
+                deck.lock().unwrap().release();
+            }
             if p.visiting && p.signal.is_none() {
                 p.signal = Some(Signal::Stop);
             }

@@ -52,8 +52,11 @@ def inspect(req, offset):
     return int(match.group(1), 16)
 
 def call(req, entry, result=0, done=3):
-    tty(req, f"G 0:{entry:X}")
+    started = tty(req, f"G 0:{entry:X}")
     state, audio = finish(req)
+    report = started["output"] + state["output"]
+    expected = f"Tape error {result:04X}." if result else "Tape OK."
+    assert expected in report and "Returned to monitor." in report, report
     got = (inspect(req, 0x84), inspect(req, 0x85))
     assert got == (result, done), (entry, got, state)
     return state["tape"]["position"], audio
@@ -126,6 +129,8 @@ def work(binary, root, golden):
         tape(guest, "record")
         tape(guest, "fast")
         guest(press="TERMINAL")
+        returned = tty(guest, "G 1:F9FF")["output"]
+        assert "Returned to monitor." in returned and "Tape " not in returned
         tty(guest, "I 1:0200")
         tty(guest, "W E 7 14")
         end, audio = call(guest, 3)

@@ -270,7 +270,29 @@ return_disarmed:
     LOAD S3, T0, T1
     CALL display_return
     LI A0, %data_offset(returned)
-    JAL R0, 0, message
+    CALL history_text
+    ; Only a direct G to a cassette vector reports the resident routine's status.
+    BNE S1, R0, prompt
+    LI T0, 3
+    BEQ S2, T0, tape_report
+    INC T0
+    BNE S2, T0, prompt
+tape_report:
+    LI T0, 3
+    LI T1, 0x84
+    LOAD T4, T0, T1
+    LI A0, %data_offset(tape_success_text)
+    BEQ T4, R0, message
+    CALL open_line
+    LI A0, %data_offset(tape_error_text)
+    CALL puts
+    MOVE A0, T4
+    CALL print_hex
+    LI T0, 0x0B2E
+    STORE T0, R0, A1
+    INC A1
+    CALL finish_line
+    JAL R0, 0, prompt
 
 stopped:
     LI T0, 3
@@ -732,6 +754,8 @@ bad_input:      .asciiz "Syntax? Type ? for commands."
 range_error:    .asciiz "I banks 0-1, D 0-3. Offset 0000-F9FF."
 last_cell:      .asciiz "Written. Last cell in this bank."
 returned:       .asciiz "Returned to monitor."
+tape_success_text: .asciiz "Tape OK."
+tape_error_text:   .asciiz "Tape error "
 help_i:         .asciiz "I [addr]        Inspect instruction"
 help_d:         .asciiz "D [addr]        Inspect data"
 help_bank:      .asciiz "B bank          Set bank, keep offset"

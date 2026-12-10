@@ -120,6 +120,18 @@ pub struct Cli {
     #[arg(long)]
     pub disk: Option<PathBuf>,
 
+    /// Attach an empty Ripple I cassette recorder.
+    #[arg(long)]
+    pub recorder: bool,
+
+    /// Mount a 44.1 kHz mono cassette WAV, rewound, protected and ready to play.
+    #[arg(long, value_name = "WAV", conflicts_with = "record_tape")]
+    pub tape: Option<PathBuf>,
+
+    /// Create a new cassette WAV and arm Record. The file must not already exist.
+    #[arg(long, value_name = "NEW_WAV")]
+    pub record_tape: Option<PathBuf>,
+
     /// NIC policy: auto (default), host, shared, off, or an external helper socket
     #[arg(long)]
     pub net: Option<PathBuf>,

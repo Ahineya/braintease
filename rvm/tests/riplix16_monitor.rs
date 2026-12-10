@@ -214,6 +214,35 @@ fn serial_output(vm: &VM) -> String {
 }
 
 #[test]
+fn text40_reports_the_local_recorders_result_at_the_prompt() {
+    use rvm::cassette::Recorder;
+    use std::{
+        path::Path,
+        sync::{Arc, Mutex},
+    };
+
+    let (mut vm, waiting) = boot(include_str!("../examples/riplix16/text40.asm"));
+    let tape = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/riplix16/first-42.wav");
+    for (medium, expected) in [
+        (None, "Tape error 000B."),
+        (Some(tape.as_path()), "Tape OK."),
+    ] {
+        vm.devices.cassette = Some(Arc::new(Mutex::new(
+            Recorder::for_terminal(medium, None).unwrap(),
+        )));
+        vm.push_input_string("G 0:4\r");
+        until(&mut vm, 0, waiting as u16);
+        let screen: String = vm.memory[TEXT40_BASE_WORD..TEXT40_BASE_WORD + 1000]
+            .iter()
+            .map(|&cell| char::from(cell as u8))
+            .collect();
+        assert!(screen.contains(expected));
+    }
+    assert_eq!(vm.memory[3 * BANK + 0x84..3 * BANK + 0x86], [0, 3]);
+    assert_eq!(vm.instructions[BANK + 0x200].opcode, 14);
+}
+
+#[test]
 fn stop_patch_and_continue_inside_an_irq_handler() {
     use rvm::constants::{HDR_IRQ_BUSY, HDR_IRQ_ENABLE, HDR_IRQ_STATUS, IRQ_SW, IRQ_TIMER};
     let (mut vm, waiting) = boot(include_str!("../examples/riplix16/tty.asm"));

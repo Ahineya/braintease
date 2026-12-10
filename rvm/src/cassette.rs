@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub const COMMAND: u16 = 0x0400;
 const BIT: usize = 147;
@@ -45,6 +46,41 @@ struct Medium {
     protected: bool,
 }
 impl Medium {
+    fn lock(file: &File, protected: bool) -> Result<(), String> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let mode = if protected {
+                libc::LOCK_SH
+            } else {
+                libc::LOCK_EX
+            };
+            if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
+                return Err("Cassette is already mounted".into());
+            }
+        }
+        Ok(())
+    }
+    fn blank(path: &Path) -> Result<Self, String> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        Self::lock(&file, false)?;
+        // Canonical empty RIFF/WAVE: PCM, one 16-bit channel, 44100 samples/s.
+        let header = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x44\xAC\0\0\x88\x58\x01\0\x02\0\x10\0data\0\0\0\0";
+        file.write_all(header).map_err(|e| e.to_string())?;
+        Ok(Self {
+            path: path.into(),
+            file,
+            data: 44,
+            size_field: 40,
+            samples: 0,
+            protected: false,
+        })
+    }
     fn open(path: &Path, protected: bool) -> Result<Self, String> {
         let mut protected = protected
             || path
@@ -65,13 +101,7 @@ impl Medium {
                 })
         }
         .map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                return Err("Cassette is already mounted".into());
-            }
-        }
+        Self::lock(&f, protected)?;
         let io = |e: std::io::Error| e.to_string();
         let mut header = [0; 12];
         f.read_exact(&mut header).map_err(io)?;
@@ -145,6 +175,8 @@ impl Medium {
 
 #[derive(Default, Debug)]
 pub struct Recorder {
+    // The interactive CLI has no external PCM clock. Other hosts grant samples via tick().
+    host_clock: Option<Instant>,
     medium: Option<Medium>,
     arm: Arm,
     motor: bool,
@@ -159,6 +191,20 @@ pub struct Recorder {
     silence: bool,
 }
 impl Recorder {
+    pub fn for_terminal(play: Option<&Path>, record: Option<&Path>) -> Result<Self, String> {
+        let mut deck = Self {
+            host_clock: Some(Instant::now()),
+            ..Self::default()
+        };
+        if let Some(path) = play {
+            deck.medium = Some(Medium::open(path, true)?);
+            deck.arm = Arm::Play;
+        } else if let Some(path) = record {
+            deck.medium = Some(Medium::blank(path)?);
+            deck.arm = Arm::Record;
+        }
+        Ok(deck)
+    }
     pub fn state(&self) -> serde_json::Value {
         serde_json::json!({"name":self.medium.as_ref().and_then(|m|m.path.file_stem()?.to_str()),
             "mode":self.arm,"motor":self.motor,"position":self.pos,"length":self.medium.as_ref().map_or(0,|m|m.samples),
@@ -299,9 +345,22 @@ impl Recorder {
             | (self.silence as u16) << 10
     }
     pub fn command(&mut self, op: u16, value: u16) -> Result<u16, u16> {
+        if let Some(last) = self.host_clock {
+            // Ten milliseconds is exactly 441 samples. Keep fractional time across polls.
+            let quanta = last.elapsed().as_millis() as u64 / 10;
+            if !self.motor {
+                self.host_clock = Some(Instant::now());
+            } else if quanta != 0 {
+                self.host_clock = Some(last + Duration::from_millis(quanta * 10));
+                self.tick(quanta.min(100) as u32 * 441);
+            }
+        }
         let result = self.operation(op, value);
         if let Err(code) = result {
             self.waiting = code == STATUS_WOULD_BLOCK;
+            if self.waiting && self.host_clock.is_some() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             if !self.waiting {
                 self.error = code;
             }

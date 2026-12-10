@@ -8,10 +8,26 @@ use debug::Debugger;
 use rvm::{constants, debug, devices, display_rgb565, runner, tui_debugger, vm};
 use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process;
 use std::thread;
 use std::time::Duration;
 use vm::VM;
+
+fn same_media_path(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    if let (Ok(a), Ok(b)) = (a.metadata(), b.metadata()) {
+        use std::os::unix::fs::MetadataExt;
+        return (a.dev(), a.ino()) == (b.dev(), b.ino());
+    }
+    let absolute = |p: &Path| {
+        fs::canonicalize(p).ok().or_else(|| {
+            let parent = p.parent()?.join(".");
+            Some(fs::canonicalize(parent).ok()?.join(p.file_name()?))
+        })
+    };
+    a == b || absolute(a).zip(absolute(b)).is_some_and(|(a, b)| a == b)
+}
 
 /// Install signal handlers to ensure terminal cleanup on exit
 fn install_signal_handlers() {
@@ -58,6 +74,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let propagate_exit_code = cli.exit_code;
     let disk_path = cli.disk.clone();
     let file_path = cli.binary_file.clone();
+    if let Some(tape) = cli.tape.as_ref().or(cli.record_tape.as_ref()) {
+        for output in [&cli.disk, &cli.audio_wav, &cli.raw_frame, &cli.screenshot, &cli.report]
+            .into_iter().flatten()
+        {
+            if same_media_path(tape, output) {
+                return Err("Choose separate files for the cassette, disk and capture outputs".into());
+            }
+        }
+    }
     if cli.clock == runner::ClockPolicy::Stepped && !cli.control_stdin {
         return Err("--clock stepped requires --control-stdin".into());
     }
@@ -171,6 +196,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = loaded {
         eprintln!("Error loading binary: {e}");
         process::exit(1);
+    }
+
+    if cli.recorder || cli.tape.is_some() || cli.record_tape.is_some() {
+        let recorder = rvm::cassette::Recorder::for_terminal(cli.tape.as_deref(), cli.record_tape.as_deref())
+            .map_err(|e| format!("Cassette: {e}"))?;
+        vm.devices.cassette = Some(std::sync::Arc::new(std::sync::Mutex::new(recorder)));
     }
 
     let network_setting = cli

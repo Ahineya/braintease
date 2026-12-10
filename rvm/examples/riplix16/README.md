@@ -17,6 +17,34 @@ cargo build --release --locked -p rvm --bin rvm
 cargo build --release --locked --manifest-path src/ripple-asm/Cargo.toml --bins
 ```
 
+## Local cassette recorder
+
+`run.command` starts with a recorder connected and its deck empty. To try
+the reference recording, run these two lines from the repository root:
+
+```sh
+cd rvm/examples/riplix16
+./run.command --tape first-42.wav
+```
+
+The tape is rewound, write-protected and armed for Play. Enter `G 0:4` and
+wait for **Tape OK.**, then `G 1:0200` to run the addition. `D 3:0105`
+shows `002A`. Use `--visual --tape FILE` for an RGB graphics cassette.
+
+To save your work, start with `./run.command --record-tape "My demos.wav"`.
+This creates a new WAV and arms Record. Enter the range at `D 3:0080`
+and call `G 0:3` as in the [cassette lesson](../../../docs/arch/ripple-i-cassette.md).
+In the monitor's terminal window, **F8** rewinds, **F9** arms Play, **F10**
+stops the deck, and **F11** arms Record. Use **Fn** with these keys if your
+keyboard maps them to media controls. To read the recording in the same session,
+press F8, then F9, then enter `G 0:4`. In a later session open it with
+`--tape "My demos.wav"`. Each call transfers one record at 300 baud.
+
+A direct terminal call to either tape vector prints **Tape OK.** or the
+four-digit status, for example **Tape error 000B.** (empty deck) or
+**Tape error 000C.** (wrong transport). The panel operator can inspect
+`D 3:0084` for the same status and `D 3:0085` for the count transferred.
+
 ## Running a coding sheet through the monitor
 
 The book's visitor entry is normally `I 1:0200`. The pilot checker enters the

@@ -96,6 +96,16 @@ impl VM {
                 self.request_panel_reset();
                 return;
             }
+            if let (KeyCode::F(number @ 8..=11), Some(deck)) = (key.code, &self.devices.cassette) {
+                if key.kind == KeyEventKind::Press {
+                    let action = ["rewind", "play", "stop", "record"][usize::from(number - 8)];
+                    let control = crate::cassette::Control { op: action.into(), path: None, read_only: false };
+                    if let Err(error) = deck.lock().unwrap().control(control) {
+                        eprint!("\r\nCassette: {error}\r\n");
+                    }
+                }
+                return;
+            }
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && ((matches!(key.code, KeyCode::Char('c' | 'C'))
