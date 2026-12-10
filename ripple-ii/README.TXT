@@ -3,6 +3,7 @@ Welcome to Ripple II rOS!
 Try these commands:
   APPS             Browse the program catalog. Space pages, Q leaves.
   NC               Open the two-panel file manager. Tab swaps panels; Q quits.
+  RIFT ADD42.ASM   Edit the sample. Press i to type, Esc, F2 to save, q to quit.
   DIR              List files on this disk.
   DIR \APPS        List the five program folders.
   PATH             Show the executable search path from C:\ROS.INI.

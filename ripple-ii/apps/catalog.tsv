@@ -1,5 +1,6 @@
 DOS	Group	Source	What to try
 NC	Console	nc	Two-panel Commander. Tab switches panel; F10 or Q returns to DOS.
+RIFT	Console	rift	Edit source. Try RIFT ADD42.ASM, or F4 in Commander.
 HELLO	Console	hello	A greeting from a disk executable.
 SIERP	Console	sierpinski	Pascal's triangle modulo two, drawn in ASCII.
 ASCII	Console	ascii_value	Type a character and Enter to see its numeric code.

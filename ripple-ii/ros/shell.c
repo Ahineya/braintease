@@ -7,12 +7,13 @@
 #include "fat16.h"
 #include "newfile.h"
 #include "files.h"
+#include "arguments.h"
 #include "util.h"
 #include "kernel_api.h"
 #include "bootmsg.h"
 
 #define PAGE_HEIGHT 22
-#define MAX_ARGS 8
+#define MAX_ARGS ROS_MAX_ARGS
 #define LINE_SIZE 256
 #define PATH_PARTS 8
 
@@ -76,13 +77,18 @@ static void page_begin(int on) {
 
 static int split_args(const char *line, char **args, char *words) {
     int n = 0;
-    while (n < MAX_ARGS) {
+    for (;;) {
+        int quoted = 0;
         while (*line == ' ' || *line == '\t') ++line;
         if (!*line) break;
+        if (n == MAX_ARGS) return -1;
         args[n++] = words;
         if (*line == '|') *words++ = *line++;
-        else while (*line && *line != ' ' && *line != '\t' && *line != '|')
-            *words++ = *line++;
+        else while (*line && (quoted || (*line != ' ' && *line != '\t' && *line != '|'))) {
+            if (*line == '"') { quoted = !quoted; ++line; }
+            else *words++ = *line++;
+        }
+        if (quoted) return -1;
         *words++ = 0;
     }
     return n;
@@ -422,19 +428,26 @@ static void read_config(void) {
 
 /* Run a requested child in the existing RXE slot, then reload the caller.
  * Only the shell owns this stack; children cannot overwrite a parent's cookie. */
-static int launch(char *file, char *cwd, unsigned depth) {
+static int launch(char *file, char *cwd, unsigned depth, RosArguments *args) {
     RosContext ctx;
     int status;
     memset(&ctx, 0, sizeof(ctx));
+    if (strlen(file) >= sizeof(args->program)) return FS_RANGE;
+    strcpy(args->program, file);
     strcpy(ctx.cwd, cwd);
     for (;;) {
+        args->op = ROS_ARGS_START;
+        if (ros_arguments(args)) return FS_RANGE;
         ctx.op = FS_CONTEXT_SET;
         ros_context(&ctx);
         status = k_exec(file);
         ctx.op = FS_CONTEXT_GET;
         ros_context(&ctx);
         if (!ctx.child[0]) break;
-        ctx.status = depth < 8 ? launch(ctx.child, ctx.cwd, depth + 1) : FS_FULL;
+        RosArguments child;
+        child.op = ROS_ARGS_GET_CHILD;
+        ros_arguments(&child);
+        ctx.status = depth < 8 ? launch(ctx.child, ctx.cwd, depth + 1, &child) : FS_FULL;
         ctx.child[0] = 0;
     }
     return status;
@@ -499,7 +512,7 @@ static void mutate(int op, int rename, char **args, int n) {
 
 /* Resolve against the shell's working directory. The kernel's existing EXEC
  * takes a root-relative path, so pass it the fully qualified candidate. */
-static int try_program(const char *directory, const char *command) {
+static int try_program(const char *directory, const char *command, RosArguments *args) {
     char file[2 * LINE_SIZE + PATH_PARTS * 13 + 8];
     const char *dir = drive_path(directory);
     const char *leaf = command;
@@ -532,7 +545,7 @@ static int try_program(const char *directory, const char *command) {
             RosContext empty;
             char cwd[ROS_PATH];
             cwd_path(cwd);
-            if (launch(file, cwd, 0) == FAT16_ERR) puts("Cannot execute file");
+            if (launch(file, cwd, 0, args) == FAT16_ERR) puts("Cannot execute file");
             memset(&empty, 0, sizeof(empty));
             empty.op = FS_CONTEXT_SET;
             ros_context(&empty);
@@ -542,11 +555,22 @@ static int try_program(const char *directory, const char *command) {
     return 0;
 }
 
-static void execute(const char *typed) {
+static void execute(int n, char **words) {
+    RosArguments args;
+    int i;
+    unsigned off = 0, len;
+    const char *typed = words[0];
     const char *command = drive_path(typed);
     const char *start, *end, *next;
     char dir[LINE_SIZE];
-    if (command && try_program("", command)) return;
+    args.count = n - 1;
+    for (i = 1; i < n; ++i) {
+        len = strlen(words[i]) + 1;
+        if (len > ROS_ARG_BYTES-off) { puts("Arguments too long"); return; }
+        memcpy(args.strings + off, words[i], len);
+        off += len;
+    }
+    if (command && try_program("", command, &args)) return;
     if (command == typed && !strchr(typed, '/') && !strchr(typed, '\\')) {
         start = search_path;
         while (*start) {
@@ -558,7 +582,7 @@ static void execute(const char *typed) {
             if (end > start) {
                 memcpy(dir, start, end - start);
                 dir[end - start] = 0;
-                if (try_program(dir, typed)) return;
+                if (try_program(dir, typed, &args)) return;
             }
             start = next;
         }
@@ -578,6 +602,7 @@ static void run_line(char *line) {
     char *arg = 0;
 
     n = split_args(line, args, words);
+    if (n < 0) { puts("Too many arguments or unmatched quote"); return; }
     if (n == 0) {
         return;
     }
@@ -634,6 +659,11 @@ static void run_line(char *line) {
         return;
     }
 
+    if (!str_eq_i(cmd, "dir") && !str_eq_i(cmd, "cd") && !str_eq_i(cmd, "chdir") &&
+        !str_eq_i(cmd, "type") && !str_eq_i(cmd, "more")) {
+        execute(n, args);
+        return;
+    }
     page = 0;
     more = 0;
     i = 1;
@@ -686,7 +716,6 @@ static void run_line(char *line) {
         return;
     }
 
-    execute(cmd);
 }
 
 int main(void) {

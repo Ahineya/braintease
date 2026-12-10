@@ -61,7 +61,7 @@ An upgrade relocates previously bundled root programs into their category
 directories. Visitor files, including cassette records and Forth dictionaries,
 keep their locations.
 
-The disk includes all 44 historical C examples, the rOS greeting HELLO, and NC.
+The disk includes all 44 historical C examples, the rOS greeting HELLO, Commander, and Rift.
 
 ### Manage the work disk
 
@@ -73,6 +73,7 @@ Home, End, PgUp and PgDn work in the panels.
 | Key | Action |
 | --- | --- |
 | F3 or V | View a file. Space advances a page, PgUp goes back, Q or Esc returns. |
+| F4 or E | Open the selected file in Rift. Quitting restores both panel selections. |
 | F5 or C | Copy a file. Enter accepts the proposed path in the opposite panel. |
 | F6 or M | Move a file or directory. Type a bare new name to rename it in place. |
 | F7 or N | Create a directory in the active panel. |
@@ -90,6 +91,32 @@ replacing an existing file. RD accepts empty directories. Ordinary boots preserv
 change, the launcher installs the new editions at their catalog paths.
 To restore bundled files explicitly, exit rOS and run
 `make -C ripple-ii disk DISK=media/work.img` from the repository root.
+
+### Edit guest source
+
+At the root prompt, start with `RIFT ADD42.ASM`. In Commander, select the
+file and press F4 (or E). The sample adds 21 to 21 and writes the asterisk
+to the Ripple console. The work-disk installer preserves your edits.
+
+Rift opens in Normal mode. Arrows move the cursor, `i` starts inserting,
+and Esc returns to Normal. F2 saves. F7 or `/` finds text, and `n` repeats
+the search. In Normal mode `u` undoes an insert session and Ctrl-R redoes it.
+Use `:q` or `q` to quit, `:wq` to save and quit, and `:q!` to
+discard edits. F1 shows the keys. Starting `RIFT` without a filename opens
+a blank document and F2 asks for its name. The editor uses the existing Rift
+text engine for editing, rendering, search and undo. The rOS frontend works
+on one document on the guest disk.
+
+### Guest command-line arguments
+
+RXEs may define `int main(int argc, char **argv)`. The resolved executable
+path is in `argv[0]`, with a null pointer at `argv[argc]`. The shell preserves
+case and backslashes. Double quotes group words and `""` passes an empty
+argument. The limit is 15 arguments after the executable and 256 cells for
+their NUL-terminated strings, within the shell's 255-character input line.
+Existing applications with `main(void)` continue to run. Before requesting
+a child through RosContext, a guest may set its arguments using
+`ROS_ARGS_CHILD` from `sdk/arguments.h`. On return its own arguments are restored.
 
 ### Guest file services
 

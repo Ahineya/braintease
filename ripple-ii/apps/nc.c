@@ -3,12 +3,11 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <string.h>
-#include <mmio.h>
+#include "keys.h"
 #include "files.h"
+#include "arguments.h"
 
 #define ROWS 15
-enum { UP=256, DOWN, LEFT, RIGHT, PGUP, PGDN, HOME, END, VIEW, COPY, MOVE,
-       MKDIR, DELETE_KEY, QUIT };
 typedef struct {
     char path[ROS_PATH];
     unsigned current, top;
@@ -29,7 +28,6 @@ static RosFile req;
 static RosContext ctx;
 static Panel panels[2];
 static unsigned active;
-static int held;
 static char message[320];
 #define PAPER "\033[0;38;5;195;48;5;17m"
 #define HEADER "\033[1;38;5;87;48;5;17m"
@@ -47,38 +45,6 @@ static void cell(char *s, int width) {
     while (width-- > 0) putchar(' ');
 }
 static void at(int row, int col) { printf("\033[%d;%dH", row, col); }
-
-static int key(void) {
-    int c = held, prefix, code = 0;
-    held = 0;
-    if (!c) c = getchar();
-    if (c != 27 || !mmio_read(MMIO_TTY_IN_STATUS)) return c;
-    prefix = getchar();
-    if (prefix != '[' && prefix != 'O') { held = prefix; return 27; }
-    c = getchar();
-    if (prefix == 'O' && c == 'R') return VIEW;
-    if (c == 'A') return UP;
-    if (c == 'B') return DOWN;
-    if (c == 'C') return RIGHT;
-    if (c == 'D') return LEFT;
-    if (c == 'H') return HOME;
-    if (c == 'F') return END;
-    if (c == 'Z') return '\t';
-    while (c >= '0' && c <= '9') { code = code * 10 + c - '0'; c = getchar(); }
-    if (c == '~') {
-        switch (code) {
-        case 3: case 19: return DELETE_KEY;
-        case 5: return PGUP;
-        case 6: return PGDN;
-        case 13: return VIEW;
-        case 15: return COPY;
-        case 17: return MOVE;
-        case 18: return MKDIR;
-        case 21: return QUIT;
-        }
-    }
-    return 0;
-}
 
 static int join(char *out, char *dir, char *name) {
     if (strlen(dir) + strlen(name) + 2 > ROS_PATH) return FS_NAME;
@@ -185,8 +151,8 @@ static void draw(void) {
     render_panel(0); render_panel(1);
     at(21,1); say(NORMAL); say("\033[K"); say(" Tab  Other panel     Enter  Open     Backspace  Parent     Arrows  Select");
     status(message);
-    at(23,1); say(BAR); cell(" F3 View    F5 Copy    F6 Move/Rename    F7 Mkdir    F8 Delete    F10 Quit",79);
-    at(24,1); say(NORMAL); say("    V          C          M                 N           D             Q");
+    at(23,1); say(BAR); cell(" F3 View   F4 Edit   F5 Copy   F6 Move/Rename   F7 Mkdir   F8 Delete   F10 Quit",79);
+    at(24,1); say(NORMAL); say("    V         E         C         M                N          D            Q");
 }
 static int confirm(char *verb, char *name) {
     int c;
@@ -314,7 +280,7 @@ static void view(char *path, uint32_t size) {
         recent[(unsigned)page % 32] = off;
         next = view_page(path,off,size);
         c = key();
-        if (c == 27 || c == 'q' || c == 'Q' || c == QUIT) break;
+        if (c == 27 || c == 'q' || c == 'Q' || c == KEY_F10) break;
         if (c == HOME) { off = page = 0; }
         else if (c == PGUP || c == UP || c == 'k') {
             if (page) {
@@ -329,22 +295,29 @@ static void view(char *path, uint32_t size) {
     say("\033[2J\033[H");
 }
 
-static int open_entry(Panel *p, int only_view) {
+static int open_entry(Panel *p, int action) {
     char path[ROS_PATH];
     Fat16DirEnt *e = selected(p);
     char *ext;
     Bookmark *b;
     if (!e) return 0;
-    if (!strcmp(e->name,"..")) { if (!only_view) up_dir(p); return 0; }
+    if (!strcmp(e->name,"..")) { if (!action) up_dir(p); return 0; }
     if (join(path,p->pos.path,e->name)) { strcpy(message,"Path too long"); return 0; }
     if (e->attr & FAT16_ATTR_DIR) {
-        if (!only_view) {
+        if (!action) {
             strcpy(p->pos.path,path); p->pos.top = p->pos.current = 0; refresh(p,"");
         }
     } else {
         ext = strrchr(e->name,'.');
-        if (!only_view && ext && (!strcmp(ext,".RXE") || !strcmp(ext,".COM"))) {
-            strcpy(ctx.child,path);
+        if (action == KEY_F4 || (!action && ext && (!strcmp(ext,".RXE") || !strcmp(ext,".COM")))) {
+            if (action == KEY_F4) {
+                RosArguments args;
+                args.op = ROS_ARGS_CHILD;
+                args.count = 1;
+                strcpy(args.strings, path);
+                if (ros_arguments(&args)) { strcpy(message,"Cannot pass the filename"); return 0; }
+                strcpy(ctx.child,"\\APPS\\CONSOLE\\RIFT.RXE");
+            } else strcpy(ctx.child,path);
             b = (Bookmark *)ctx.cookie;
             memcpy(b->positions,&panels[0].pos,sizeof(Position));
             memcpy(&b->positions[1],&panels[1].pos,sizeof(Position));
@@ -376,6 +349,7 @@ int main(void) {
         memcpy(&panels[1].pos,&b->positions[1],sizeof(Position));
         active = b->active;
         if (ctx.status < 0) strcpy(message,"Could not run the selected program");
+        else if (ctx.status > 0) strcpy(message,"The program reported an error");
     } else {
         strcpy(panels[0].pos.path,"\\APPS");
         strcpy(panels[1].pos.path,ctx.cwd[0] ? ctx.cwd : "\\");
@@ -399,14 +373,15 @@ int main(void) {
         case PGDN: move_cursor(p,p->pos.current+ROWS); break;
         case 8: case 127: up_dir(p); break;
         case '\r': case '\n': done = open_entry(p,0); break;
-        case 'V': case VIEW: open_entry(p,1); break;
-        case 'C': case COPY: files(FS_COPY); break;
-        case 'M': case MOVE: files(FS_MOVE); break;
-        case 'N': case MKDIR: files(FS_MKDIR); break;
-        case 'D': case DELETE_KEY:
+        case 'V': case KEY_F3: open_entry(p,KEY_F3); break;
+        case 'E': case KEY_F4: done = open_entry(p,KEY_F4); break;
+        case 'C': case KEY_F5: files(FS_COPY); break;
+        case 'M': case KEY_F6: files(FS_MOVE); break;
+        case 'N': case KEY_F7: files(FS_MKDIR); break;
+        case 'D': case DEL_CHAR: case KEY_F8:
             e = selected(p); if (e) files(e->attr & FAT16_ATTR_DIR ? FS_RMDIR : FS_DELETE);
             break;
-        case 'Q': case QUIT: done = 1; break;
+        case 'Q': case KEY_F10: done = 1; break;
         }
     }
     say(NORMAL "\033[?25h\033[?1049l");

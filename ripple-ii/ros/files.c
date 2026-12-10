@@ -1,10 +1,48 @@
 #include "files.h"
+#include "arguments.h"
 #include "newfile.h"
 #include "disk.h"
 #include <ctype.h>
 #include <string.h>
 
 static RosContext session;
+static RosArguments current_args, child_args;
+
+static int argument_request(RosArguments *q) {
+    unsigned i, end = 0;
+    if (q->op == ROS_ARGS_GET || q->op == ROS_ARGS_GET_CHILD) {
+        memcpy(q, q->op == ROS_ARGS_GET ? &current_args : &child_args, sizeof(*q));
+        return 0;
+    }
+    if (q->count >= ROS_MAX_ARGS) return FS_RANGE;
+    for (i = 0; i < q->count; ++i) {
+        while (end < ROS_ARG_BYTES && q->strings[end]) ++end;
+        if (end++ == ROS_ARG_BYTES) return FS_RANGE;
+    }
+    q->program[sizeof(q->program)-1] = 0;
+    if (q->op == ROS_ARGS_START) {
+        memcpy(&current_args, q, sizeof(*q));
+        child_args.count = 0;
+    } else memcpy(&child_args, q, sizeof(*q));
+    return 0;
+}
+/* q arrives with its absolute guest bank, so pointers in the finished vector
+ * remain valid when execution switches back to the application's GP and SB. */
+static int startup_vector(RosStartup *q) {
+    char *p = q->strings;
+    unsigned i;
+    strcpy(q->program, current_args.program);
+    memcpy(p, current_args.strings, sizeof(q->strings));
+    q->argv[0] = q->program;
+    for (i = 1; i <= current_args.count; ++i) {
+        q->argv[i] = p;
+        while (*p) ++p;
+        ++p;
+    }
+    q->argc = i;
+    q->argv[i] = 0;
+    return 0;
+}
 static NewFile writer;
 static int writing;
 
@@ -82,6 +120,8 @@ int fs_request(RosFile *q) {
     char leaf[13];
     unsigned parent, op = q->op;
     int rc, exists;
+    if (op == ROS_ARGS_VECTOR) return startup_vector((RosStartup *)q);
+    if (op >= ROS_ARGS_GET && op <= ROS_ARGS_GET_CHILD) return argument_request((RosArguments *)q);
     if (op == FS_CONTEXT_GET || op == FS_CONTEXT_SET) {
         if (op == FS_CONTEXT_SET) memcpy(&session, q, sizeof(session));
         else memcpy(q, &session, sizeof(session));

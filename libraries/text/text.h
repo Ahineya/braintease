@@ -64,7 +64,7 @@ int text_object(TextBuffer *b, unsigned long at, int object, int around, unsigne
 long text_match(TextBuffer *b, unsigned long at);
 /* language: 0 text, 1 C/C++/RFL/Rust/Java, 2 shell/Tcl/awk, 3 Python,
  * 4 Pascal, 5 JSON, 6 INI, 7 Markdown, 8 Brainfuck, 9 make, 10 HTML/CSS,
- * 11 Lisp, 12 assembler, 13 BASIC, 14 JavaScript. Styles: plain/comment/keyword/string/number/operator/type. */
+ * 11 Lisp, 12 assembler, 13 BASIC, 14 JavaScript, 15 Syma, 16 Ripple assembly. Styles: plain/comment/keyword/string/number/operator/type. */
 void text_language(TextBuffer *b, unsigned language);
 int text_render(TextBuffer *b, unsigned long row, unsigned long left, unsigned width,
                 unsigned tabstop, const unsigned long *styles, unsigned long selection,

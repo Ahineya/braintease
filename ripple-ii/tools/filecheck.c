@@ -10,8 +10,15 @@ static int call(unsigned op) {
     return ros_file(&q);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     unsigned i;
+    if (argc > 1) {
+        if (argc != 4 || argv[argc] || strcmp(argv[0], "\\FSCHECK.RXE") ||
+            strcmp(argv[1], "Mixed Case") || *argv[2] || strcmp(argv[3], "C:\\")) return 6;
+        puts("Arguments passed");
+        return 0;
+    }
+    if (argc != 1 || argv[argc]) return 7;
     strcpy(q.src,"PROBE.BIN");
     q.replace = 1;
     if (call(FS_CREATE)) return 1;

@@ -13,8 +13,12 @@
 #define BANK_SIZE 64000
 #endif
 
+#ifndef HEAP_START_BANK
 #define HEAP_START_BANK 5
+#endif
+#ifndef HEAP_END_BANK
 #define HEAP_END_BANK 255
+#endif
 #define HEAP_CAPACITY ((size_t)(HEAP_END_BANK - HEAP_START_BANK + 1) * (size_t)BANK_SIZE)
 
 struct heap_block {

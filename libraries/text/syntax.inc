@@ -27,6 +27,34 @@ static int word_in(TextBuffer *b, unsigned long at, unsigned long end,
     }
     return 0;
 }
+/* Ripple operands distinguish registers and labels even in lowercase source. */
+static unsigned ripple_token(TextBuffer *b, unsigned long at, unsigned long end) {
+    static const char *const ops[] = {
+        "add","addi","and","andi","beq","bge","blt","bne","brk","call","csrr","csrw","dec",
+        "div","divi","enteru","halt","inc","iret","jal","jalr","li","load","loadc","mod",
+        "modi","move","mul","muli","neg","nop","not","or","ori","pop","push","ret","sll","slli","slt","sltu",
+        "srl","srli","storc","store","sub","subi","syscall","xor","xori"
+    };
+    if (text_byte(b,end) == ':') return 5;
+    if (word_in(b,at,end,ops,sizeof(ops)/sizeof(ops[0]),1)) return 2;
+    static const char *const regs[] = {
+        "a0","a1","a2","a3","fp","gp","pc","pcb","ra","rab","rv0","rv1","s0","s1","s2",
+        "s3","sb","sc","sp","t0","t1","t2","t3","t4","t5","t6","t7","v0","v1","x0","x1",
+        "x2","x3","zr"
+    };
+    if ((text_byte(b,at)=='R' || text_byte(b,at)=='r') && end > at+1 && end <= at+3 &&
+        text_byte(b,at+1)>='0' && text_byte(b,at+1)<='9') {
+        unsigned long i;
+        int reg=0;
+        for (i=at+1;i<end;++i) {
+            int ch=text_byte(b,i);
+            if (ch<'0' || ch>'9') return 0;
+            reg=reg*10+ch-'0';
+        }
+        if (reg < 32) return 6;
+    }
+    return word_in(b,at,end,regs,sizeof(regs)/sizeof(regs[0]),1) ? 6 : 0;
+}
 static unsigned keyword(TextBuffer *b, unsigned long at, unsigned long end) {
     static const char *const core[] = {
         "Err", "None", "Ok", "Option", "Result", "Self", "Some", "String", "Vec", "async", "auto", "await",
@@ -145,7 +173,7 @@ static unsigned lex_line(TextBuffer *b, unsigned long row, unsigned state, struc
             while (q--) paint(b, out, p++, 1);
         } else if (((lang == 1 || lang == 10 || lang == 4) && starts(b, p, end, "//")) ||
                    ((lang == 2 || lang == 3 || lang == 6 || lang == 9 || lang == 12) && c == '#') ||
-                   ((lang == 6 || lang == 11 || lang == 12) && c == ';')) {
+                   ((lang == 6 || lang == 11 || lang == 12 || lang == 16) && c == ';')) {
             while (p < end) paint(b, out, p++, 1);
         } else if (lang == 3 && (starts(b, p, end, "'''") || starts(b, p, end, "\"\"\""))) {
             state = c == '\'' ? 5 : 6; for (q = 0; q < 3; ++q) paint(b, out, p++, 3);
@@ -159,9 +187,9 @@ static unsigned lex_line(TextBuffer *b, unsigned long row, unsigned state, struc
             do { paint(b, out, p++, 4); c = text_byte(b, p); } while (p < end && (identifier(c) || c == '.'));
         } else if (identifier(c)) {
             q = p + 1; while (q < end && identifier(text_byte(b, q))) ++q;
-            kind = keyword(b, p, q);
+            kind = lang == 16 ? ripple_token(b,p,q) : keyword(b, p, q);
             if (lang==13 && q<end && text_byte(b,q)=='$') ++q;
-            if (!kind && c >= 'A' && c <= 'Z' && lang!=13) kind = 6;
+            if (!kind && c >= 'A' && c <= 'Z' && lang!=13 && lang!=16) kind = 6;
             while (p < q) paint(b, out, p++, kind);
         } else { paint(b, out, p++, c != ' ' && c != '\t' ? 5 : 0); }
     }

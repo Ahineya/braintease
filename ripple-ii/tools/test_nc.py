@@ -27,8 +27,40 @@ def check(vm, build, temp, disk):
 
     subprocess.run(["node", HERE / "tools/mkfat16.mjs", "--update", "-o", disk,
                     build / "FSCHECK.RXE"], check=True)
+    assert "Arguments passed" in boot('FSCHECK "Mixed Case" "" C:\\\n')
+    assert "unmatched quote" in boot('FSCHECK "unterminated\n')
     assert "File API passed" in boot("FSCHECK\n")
     assert contents(b"PROBE   BIN") == bytes(range(256)) * 4
+
+    # Both terminal encodings of F4, an overlay return, then a fresh DOS boot.
+    # Work on a subdirectory copy: NC's selected path and the DOS cwd can differ.
+    sample = (HERE / "samples/ADD42.ASM").read_bytes()
+    assert contents(b"ADD42   ASM") == sample
+    boot("MD DEMOS\nCOPY ADD42.ASM DEMOS\n")
+    out = boot("NC\n\t\x1b[F\r\x1b[B\x1bOS" +
+               "\x1bOP " + "/21\r" + "lxi2\x1b" + "\x1bOQ" + ":q\r" + "q")
+    assert "Rift   /   Keys" in out and "Saved" in out
+    for color, token in ((81, "LI"), (183, "T0"), (222, "21"), (215, "start"), (109, "; Add")):
+        assert f"\x1b[38;5;{color}m{token}" in out, token
+    assert "> ADD42.ASM" in out.rsplit("Ripple II  /  Commander", 1)[1]
+    out = boot('CD DEMOS\nRIFT "ADD42.ASM"\nqTYPE ADD42.ASM\n')
+    expected = sample.replace(b"T0, 21", b"T0, 22", 1)
+    assert expected.decode() in out and contents(b"ADD42   ASM") == sample
+    out = boot("CD DEMOS\nNC\n\t\x1b[B\x1b[14~i; discard\x1b:q!\rq")
+    assert "Rift   " in out
+    assert expected.decode() in boot("TYPE DEMOS/ADD42.ASM\n")
+
+    # Exercise grouped undo/redo and saving a new file from DOS.
+    out = boot("RIFT\niOne line\x1bu\x12\x1bOQNOTE.ASM\rq")
+    assert "Saved" in out and contents(b"NOTE    ASM") == b"One line"
+    out = boot("RIFT ADD42.ASM\ni; keep\r\x1b:wq\r")
+    assert contents(b"ADD42   ASM") == b"; keep\n" + sample
+    subprocess.run(["make", "-s", "-C", HERE, "disk", f"BUILD={build}", f"DISK={disk}"], check=True)
+    assert contents(b"ADD42   ASM") == b"; keep\n" + sample
+    for name in ("NC","RIFT"):
+        image = (build / (name + ".RXE")).read_bytes()
+        instructions, data = struct.unpack_from("<II", image, 12)
+        assert instructions <= 3 * 64000 and data <= 64000, name
 
     original = contents(b"README  TXT")
     out = boot("MD ONE\nMD TWO\nCOPY README.TXT ONE\nCOPY ROS.INI TWO/README.TXT\n"
@@ -58,9 +90,9 @@ def check(vm, build, temp, disk):
     # Keep every function key on the bar and its letter under the command name.
     screen = re.sub(r"\x1b\[[0-9;]*m", "", last)
     labels, letters = re.search(r"\x1b\[23;1H([^\x1b]+)\x1b\[24;1H([^\x1b]+)", screen).groups()
-    assert len(labels) < 80 and letters.split() == list("VCMNDQ")
-    for key, name, letter in zip((3, 5, 6, 7, 8, 10),
-                                 ("View", "Copy", "Move/Rename", "Mkdir", "Delete", "Quit"), "VCMNDQ"):
+    assert len(labels) < 80 and letters.split() == list("VECMNDQ")
+    for key, name, letter in zip((3, 4, 5, 6, 7, 8, 10),
+                                 ("View", "Edit", "Copy", "Move/Rename", "Mkdir", "Delete", "Quit"), "VECMNDQ"):
         assert f"F{key} {name}" in labels and letters[labels.index(name)] == letter
 
     # Drive the full-screen modals. Right panel starts in the shell's cwd.
@@ -88,4 +120,12 @@ def check(vm, build, temp, disk):
     disk.write_bytes(image)
     out = boot("COPY CUBE.RXE COPIED.TXT\nY\n")
     assert "Disk or directory full" in out and contents(b"COPIED  TXT") == original
+    # Leave zero free clusters and attempt to save over the editable sample.
+    for index in range(fats):
+        struct.pack_into("<H", image, start + index*sectors*bps + free[0]*2, 0xfff7)
+    disk.write_bytes(image)
+    before = contents(b"ADD42   ASM")
+    out = boot("RIFT ADD42.ASM\niX\x1b:w\r:q!\r")
+    assert "Disk or directory full" in out and contents(b"ADD42   ASM") == before
+    print("Rift F4, assembly colors, save/reopen, undo/redo and disk-full recovery verified.")
     print("NC copy, launch, resume, viewer, file operations and disk-full recovery verified.")

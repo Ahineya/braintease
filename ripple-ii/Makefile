@@ -39,6 +39,21 @@ $(BUILD)/ini.asm: $(INI)/ini.c $(INI)/ini.h $(RCC) Makefile
 	@mkdir -p "$(@D)"
 	$(RCC) compile "$<" -o "$@" --bank-size 64000 -I $(INI) $(INCLUDES)
 
+TEXT := $(ROOT)/libraries/text
+UNICODE := $(ROOT)/libraries/unicode
+$(BUILD)/text.asm: $(TEXT)/text.c $(TEXT)/text.h $(wildcard $(TEXT)/*.inc) $(HEADERS) $(RCC) Makefile
+	@mkdir -p "$(@D)"
+	$(RCC) compile "$<" -o "$@" --bank-size 64000 $(INCLUDES)
+
+$(BUILD)/unicode.asm: $(UNICODE)/unicode.c $(UNICODE)/tables.inc $(HEADERS) $(RCC) Makefile
+	@mkdir -p "$(@D)"
+	$(RCC) compile "$<" -o "$@" --bank-size 64000 $(INCLUDES)
+
+$(BUILD)/apps/rift.asm: APP_FLAGS := -I $(TEXT)
+$(BUILD)/apps/rift.asm: $(TEXT)/text.h
+$(BUILD)/RIFT.RXE: $(BUILD)/text.pobj $(BUILD)/unicode.pobj
+$(BUILD)/common/malloc.asm: COMMON_FLAGS := -D HEAP_START_BANK=34 -D HEAP_END_BANK=63
+
 $(BUILD)/ros/shell.asm: APP_FLAGS := -I $(INI)
 $(BUILD)/ros/shell.asm: $(INI)/ini.h
 FILES := $(SYSTEM) $(PROGRAMS)
@@ -47,7 +62,7 @@ FILES := $(SYSTEM) $(PROGRAMS)
 .DELETE_ON_ERROR:
 
 disk: images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES)
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) samples/ADD42.ASM
 
 test: images $(BUILD)/FSCHECK.RXE $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs
@@ -112,5 +127,5 @@ $(BUILD)/apps.par: $(FORMAT) $(addprefix $(BUILD)/common/,$(addsuffix .pobj,$(LI
 
 $(BUILD)/FSCHECK.RXE: $(BUILD)/tools/filecheck.pobj
 
-$(BUILD)/FSCHECK.RXE $(addprefix $(BUILD)/,$(PROGRAMS)): $(BUILD)/sdk/crt0_ros.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
+$(BUILD)/FSCHECK.RXE $(addprefix $(BUILD)/,$(PROGRAMS)): $(BUILD)/sdk/crt0_ros.pobj $(BUILD)/sdk/start.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
 	$(RLINK) $(BUILD)/sdk/crt0_ros.pobj $(filter-out $(BUILD)/sdk/crt0_ros.pobj,$(filter %.pobj,$^)) $(BUILD)/apps.par -f rxe $(LDFLAGS) -o "$@"

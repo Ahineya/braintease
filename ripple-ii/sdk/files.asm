@@ -1,4 +1,6 @@
 ; Convert the caller's pointer to an absolute bank before entering INT21.
+ros_startup:
+ros_arguments:
 ros_context:
 ros_file:
     ADD A2, A1, R0
