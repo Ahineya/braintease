@@ -1,5 +1,5 @@
 ; Ripple Freight display adapter. Oberon owns the level and every move.
-; Dock draws 16x16 indexed tiles onto a 192x128 guest RGB565 framebuffer.
+; Dock draws 16x16 indexed tiles onto a 240x208 guest RGB565 framebuffer.
 ; The GP-relative frame is published atomically using the device mailbox.
 .code
 OB_Dock_Open_P0:
@@ -37,59 +37,101 @@ dock_color:
     ADDI T2, T2, -1
     BNE T2, R0, dock_color
     CALL dock_sound_open
-; The title, board surround and keyboard legend stay on screen during play.
-    LI A0, 0  ; (0,0)
-    LI A1, 192
-    LI A2, 128
+    LI A0, 0              ; (0,0)
+    LI A1, 240
+    LI A2, 208
     LI A3, 0
     CALL dock_rect
-    LI A0, 0  ; (0,0)
-    LI A1, 192
+    LI A0, 0              ; (0,0)
+    LI A1, 240
     LI A2, 16
     LI A3, 1
     CALL dock_rect
-    LI A0, 2880  ; (0,15)
-    LI A1, 192
+    LI A0, 3600              ; (0,15)
+    LI A1, 240
     LI A2, 1
     LI A3, 10
     CALL dock_rect
-    LI A0, 582  ; (6,3)
+    LI A0, 726              ; (6,3)
     LI A1, 2
     LI A2, 9
     LI A3, 8
     CALL dock_rect
-    LI A0, 588  ; (12,3) RIPPLE FREIGHT
-    LI A1, dock_txt_0
+    LI A0, 732              ; (12,3)
+    LI A1, dock_title
     LI A2, 6
     LI A3, 2
     CALL dock_text
-    LI A0, 1115  ; (155,5) BAY 01
-    LI A1, dock_txt_1
+    LI A0, 1358              ; (158,5)
+    LI A1, dock_bay
     LI A2, 9
     LI A3, 1
     CALL dock_text
-    LI A0, 3461  ; (5,18)
-    LI A1, 130
-    LI A2, 98
+    LI A0, 1378              ; (178,5)
+    LI A1, dock_page_text
+    LI A2, 6
+    LI A3, 1
+    CALL dock_text
+    LI A0, 4806              ; (6,20)
+    LI A1, dock_name
+    LI A2, 9
+    LI A3, 1
+    CALL dock_text
+    LI A0, 6725              ; (5,28)
+    LI A1, 162
+    LI A2, 162
     LI A3, 3
     CALL dock_rect
-    LI A0, 3787  ; (139,19)
-    LI A1, 48
-    LI A2, 96
+    LI A0, 6966              ; (6,29)
+    LI A1, 160
+    LI A2, 160
+    LI A3, 0
+    CALL dock_rect
+    LI A0, 6893              ; (173,28)
+    LI A1, 62
+    LI A2, 162
     LI A3, 1
     CALL dock_rect
-    LI A0, 3787  ; (139,19)
-    LI A1, 48
+    LI A0, 6893              ; (173,28)
+    LI A1, 62
     LI A2, 2
     LI A3, 7
     CALL dock_rect
-    LI A0, 22661  ; (5,118)
-    LI A1, 182
+    LI A0, 9298              ; (178,38)
+    LI A1, dock_pads
+    LI A2, 6
+    LI A3, 1
+    CALL dock_text
+    LI A0, 37858              ; (178,157)
+    LI A1, dock_next
+    LI A2, 5
+    LI T0, dock_page
+    LOAD T1, GP, T0
+    LI T0, dock_pages
+    LOAD T0, GP, T0
+    BLT T1, T0, dock_next_ink
+    LI A2, 3
+dock_next_ink:
+    LI A3, 1
+    CALL dock_text
+    LI A0, 40738              ; (178,169)
+    LI A1, dock_prev
+    LI A2, 5
+    LI T0, dock_page
+    LOAD T1, GP, T0
+    LI T0, 1
+    BLT T0, T1, dock_prev_ink
+    LI A2, 3
+dock_prev_ink:
+    LI A3, 1
+    CALL dock_text
+    LI A0, 46805              ; (5,195)
+    LI A1, 230
     LI A2, 1
     LI A3, 3
     CALL dock_rect
-    LI A0, 23238  ; (6,121) ARROWS/WASD MOVE  R RESET  Q EXIT
-    LI A1, dock_txt_2
+    LI A0, 48006              ; (6,200)
+    LI A1, dock_keys
     LI A2, 5
     LI A3, 1
     CALL dock_text
@@ -99,6 +141,72 @@ dock_color:
     LOAD RA, SB, SP
     RET
 
+; Center the room inside the 10x10 tile area. A0 packs width*16 + height.
+OB_Dock_Room_P1:
+    SRLI T0, A0, 4
+    ANDI T1, A0, 15
+    LI T2, 10
+    SUB T0, T2, T0
+    SUB T1, T2, T1
+    SLLI T0, T0, 3
+    MULI T1, T1, 1920           ; half a tile height * stride
+    ADD T0, T0, T1
+    ADDI T0, T0, 6966
+    LI T1, dock_origin
+    STORE T0, GP, T1
+    RET
+
+OB_Dock_Page_P1:
+    LI T0, dock_page
+    STORE A0, GP, T0
+    RET
+OB_Dock_Pages_P1:
+    LI T0, dock_pages
+    STORE A0, GP, T0
+    MOVE A1, A0
+    LI T0, dock_page
+    LOAD A0, GP, T0
+    LI A2, dock_page_text
+    BEQ R0, R0, dock_fraction
+OB_Dock_Goals_P1:
+    LI T0, dock_goals
+    STORE A0, GP, T0
+    RET
+
+; Build an uppercase caption in the panel font. Zero starts a new caption.
+OB_Dock_Letter_P1:
+    LI T0, dock_name_len
+    LOAD T1, GP, T0
+    BNE A0, R0, dock_append
+    LI T1, dock_name
+    STORE R0, GP, T1
+    STORE R0, GP, T0
+    RET
+dock_append:
+    LI T2, 44
+    BGE T1, T2, dock_return
+    LI T2, 97
+    BLT A0, T2, dock_glyph
+    LI T2, 122
+    BLT T2, A0, dock_replace
+    ADDI A0, A0, -32
+dock_glyph:
+    LI T2, 32
+    BLT A0, T2, dock_replace
+    LI T2, 90
+    BGE T2, A0, dock_letter_ok
+dock_replace:
+    LI A0, 32
+dock_letter_ok:
+    LI T2, dock_name
+    ADD T2, T2, T1
+    STORE A0, GP, T2
+    ADDI T2, T2, 1
+    STORE R0, GP, T2
+    ADDI T1, T1, 1
+    STORE T1, GP, T0
+    RET
+
 OB_Dock_Begin_P0:
     LI T0, dock_cell
     STORE R0, GP, T0
@@ -106,18 +214,22 @@ OB_Dock_Begin_P0:
 OB_Dock_Tile_P1:
     LI T0, dock_cell
     LOAD T1, GP, T0
-    LI T2, 48
-    BGE T1, T2, dock_return
     ADDI T2, T1, 1
     STORE T2, GP, T0
-    ANDI T2, T1, 7
-    SRLI T1, T1, 3
-    MULI T1, T1, 3072          ; 16 scanlines * 192
-    SLLI T2, T2, 4
-    ADD T1, T1, T2
-    ADDI T1, T1, 3654          ; board begins at (6,19)
+    LI T2, 7                    ; missing tile in a ragged row
+    BGE A0, T2, dock_return
+    LI T2, 100
+    BGE T1, T2, dock_return
+    LI T2, 10
+    MOD T3, T1, T2
+    DIV T1, T1, T2
+    MULI T1, T1, 3840
+    SLLI T3, T3, 4
+    ADD T1, T1, T3
+    LI T2, dock_origin
+    LOAD T2, GP, T2
     MOVE A1, A0
-    MOVE A0, T1
+    ADD A0, T1, T2
     BEQ R0, R0, dock_blit
 dock_return:
     RET
@@ -151,7 +263,7 @@ dock_pixel_pair:
     ADDI T1, T1, 1
     ADDI T3, T3, -1
     BNE T3, R0, dock_pixel_pair
-    ADDI T1, T1, 176
+    ADDI T1, T1, 224
     ADDI T2, T2, -1
     BNE T2, R0, dock_blit_row
     RET
@@ -161,100 +273,105 @@ OB_Dock_Status_P1:
     ADDI SP, SP, 1
     STORE RAB, SB, SP
     ADDI SP, SP, 1
-    STORE A0, SB, SP
+    LI T0, dock_goals
+    LOAD A1, GP, T0
+    SUB T0, A1, A0
+    STORE T0, SB, SP
     ADDI SP, SP, 1
-    LI A0, 4556  ; (140,23)
-    LI A1, 46
-    LI A2, 90
+    LI A2, dock_pad_text
+    CALL dock_fraction
+    LI A0, 11935              ; (175,49)
+    LI A1, 58
+    LI A2, 80
     LI A3, 1
     CALL dock_rect
-    LI A0, 5328  ; (144,27) PADS
-    LI A1, dock_txt_3
-    LI A2, 5
-    LI A3, 1
-    CALL dock_text
-    LI A0, 7632  ; (144,39)
-    LI A1, 16
-    LI A2, 6
-    LI A3, 3
-    CALL dock_rect
-    LI A0, 7652  ; (164,39)
-    LI A1, 16
-    LI A2, 6
-    LI A3, 3
-    CALL dock_rect
-    ADDI T0, SP, -1
-    LOAD T1, SB, T0
-    BEQ T1, R0, dock_zero
-    LI A0, 7825  ; (145,40)
-    LI A1, 14
-    LI A2, 4
-    LI A3, 11
-    CALL dock_rect
-    ADDI T0, SP, -1
-    LOAD T1, SB, T0
-    LI T0, 1
-    BEQ T1, T0, dock_one
-    LI A0, 7845  ; (165,40)
-    LI A1, 14
-    LI A2, 4
-    LI A3, 11
-    CALL dock_rect
-    LI A0, 9937  ; (145,51) 2/2
-    LI A1, dock_txt_4
-    LI A2, 11
-    LI A3, 2
-    CALL dock_text
-    LI A0, 14928  ; (144,77) BAY
-    LI A1, dock_txt_5
-    LI A2, 6
-    LI A3, 1
-    CALL dock_text
-    LI A0, 16464  ; (144,85) CLEAR
-    LI A1, dock_txt_6
-    LI A2, 11
-    LI A3, 1
-    CALL dock_text
-    LI A0, 19728  ; (144,102) R REPLAY
-    LI A1, dock_txt_7
-    LI A2, 5
-    LI A3, 1
-    CALL dock_text
-    BEQ R0, R0, dock_status_end
-dock_one:
-    LI A0, 9937  ; (145,51) 1/2
-    LI A1, dock_txt_8
+    LI A0, 12658              ; (178,52)
+    LI A1, dock_pad_text
     LI A2, 9
     LI A3, 2
     CALL dock_text
-    BEQ R0, R0, dock_task
-dock_zero:
-    LI A0, 9937  ; (145,51) 0/2
-    LI A1, dock_txt_9
-    LI A2, 9
-    LI A3, 2
-    CALL dock_text
-dock_task:
-    LI A0, 14736  ; (144,76) PUSH TO
-    LI A1, dock_txt_10
+    ADDI SP, SP, -1
+    LOAD T0, SB, SP
+    BEQ T0, R0, dock_solved
+    LI A0, 20098              ; (178,83)
+    LI A1, dock_hint
     LI A2, 6
     LI A3, 1
     CALL dock_text
-    LI A0, 16272  ; (144,84) A PAD
-    LI A1, dock_txt_11
-    LI A2, 6
-    LI A3, 1
-    CALL dock_text
-    LI A0, 18397
+    LI A0, 24178
     LI A1, 2
     CALL dock_blit
+    BEQ R0, R0, dock_status_end
+dock_solved:
+    LI A0, 20098              ; (178,83)
+    LI A1, dock_clear
+    LI A2, 11
+    LI A3, 1
+    CALL dock_text
 dock_status_end:
-    ADDI SP, SP, -1
     ADDI SP, SP, -1
     LOAD RAB, SB, SP
     ADDI SP, SP, -1
     LOAD RA, SB, SP
     RET
+
+; Format A0/A1 as decimal in the NUL-terminated buffer at A2.
+dock_fraction:
+    STORE RA, SB, SP
+    ADDI SP, SP, 1
+    STORE RAB, SB, SP
+    ADDI SP, SP, 1
+    STORE A1, SB, SP
+    ADDI SP, SP, 1
+    CALL dock_decimal
+    LI T0, 47
+    STORE T0, GP, A2
+    ADDI A2, A2, 1
+    ADDI SP, SP, -1
+    LOAD A0, SB, SP
+    CALL dock_decimal
+    STORE R0, GP, A2
+    ADDI SP, SP, -1
+    LOAD RAB, SB, SP
+    ADDI SP, SP, -1
+    LOAD RA, SB, SP
+    RET
+dock_decimal:
+    MOVE T3, SP
+    LI T1, 10
+dock_divide:
+    MOD T0, A0, T1
+    ADDI T0, T0, 48
+    STORE T0, SB, SP
+    ADDI SP, SP, 1
+    DIV A0, A0, T1
+    BNE A0, R0, dock_divide
+dock_digit:
+    ADDI SP, SP, -1
+    LOAD T0, SB, SP
+    STORE T0, GP, A2
+    ADDI A2, A2, 1
+    BNE SP, T3, dock_digit
+    RET
+
+OB_Dock_Error_P1:
+    LI A1, freight_usage        ; messages are contiguous NUL-terminated strings
+dock_find_message:
+    ADDI A0, A0, -1
+    BEQ A0, R0, dock_print_error
+dock_skip_message:
+    LOAD T0, GP, A1
+    ADDI A1, A1, 1
+    BNE T0, R0, dock_skip_message
+    BEQ R0, R0, dock_find_message
+dock_print_error:
+    MOVE A2, GP
+    LI A0, 9
+    CALL ros_int21
+    LI A1, 1
+    LI A0, 76
+    CALL ros_int21
+    HALT
 
 ; Rectangle in the framebuffer: A0 offset, A1 width, A2 height, A3 ink.
 dock_rect:
@@ -271,7 +388,7 @@ dock_rect_pixel:
     ADDI T2, T2, 1
     ADDI T1, T1, -1
     BNE T1, R0, dock_rect_pixel
-    ADDI T0, T0, 192
+    ADDI T0, T0, 240
     ADDI A2, A2, -1
     BNE A2, R0, dock_rect_row
     RET
@@ -307,7 +424,7 @@ dock_font_bit:
     BEQ A3, T6, dock_font_skip
     ADDI T6, T5, 1
     STORE A2, GP, T6
-    ADDI T6, T5, 192
+    ADDI T6, T5, 240
     STORE A2, GP, T6
     ADDI T6, T6, 1
     STORE A2, GP, T6
@@ -315,7 +432,7 @@ dock_font_skip:
     ADD T5, T5, A3
     SRLI T4, T4, 1
     BNE T4, R0, dock_font_bit
-    MULI T6, A3, 192
+    MULI T6, A3, 240
     ADD T1, T1, T6
     ADDI T2, T2, -1
     BNE T2, R0, dock_font_row
@@ -420,6 +537,10 @@ dock_case:
     BLT T1, RV0, dock_wait
     ADDI RV0, RV0, -32
 dock_filter:
+    LI T1, 78
+    BEQ RV0, T1, dock_key_end
+    LI T1, 80
+    BEQ RV0, T1, dock_key_end
     LI T1, 81
     BEQ RV0, T1, dock_quit
     LI T1, 82
@@ -559,7 +680,7 @@ dock_tty_sequence:
 dock_cell:
     .space 1
 dock_present_desc:
-    .word 1,8,192,128,192,0,0,0
+    .word 1,8,240,208,240,0,0,0
 dock_input_desc:
     .word 1,10,1,0,0,0,0,0,0,0
 dock_clock_desc:
@@ -569,40 +690,74 @@ dock_event:
 dock_palette:
     .space 16
 dock_pixels:
-    .space 24576
-; RIPPLE FREIGHT
-dock_txt_0:
+    .space 49920
+dock_origin:
+    .space 1
+dock_goals:
+    .space 1
+dock_page:
+    .space 1
+dock_pages:
+    .space 1
+dock_page_text:
+    .space 12
+dock_pad_text:
+    .space 12
+dock_name_len:
+    .space 1
+dock_name:
+    .space 45
+; "RIPPLE FREIGHT"
+dock_title:
     .word 82,73,80,80,76,69,32,70,82,69,73,71,72,84,0
-; BAY 01
-dock_txt_1:
-    .word 66,65,89,32,48,49,0
-; ARROWS/WASD MOVE  R RESET  Q EXIT
-dock_txt_2:
-    .word 65,82,82,79,87,83,47,87,65,83,68,32,77,79,86,69,32,32,82,32,82,69,83,69,84,32,32,81,32,69,88,73,84,0
-; PADS
-dock_txt_3:
-    .word 80,65,68,83,0
-; 2/2
-dock_txt_4:
-    .word 50,47,50,0
-; BAY
-dock_txt_5:
+; "ARROWS/WASD MOVE   R RESET   Q EXIT"
+dock_keys:
+    .word 65,82,82,79,87,83,47,87,65,83,68,32,77,79,86,69,32,32,32,82,32,82,69
+    .word 83,69,84,32,32,32,81,32,69,88,73,84,0
+; "DELIVERED"
+dock_pads:
+    .word 68,69,76,73,86,69,82,69,68,0
+; "BAY CLEAR"
+dock_clear:
+    .word 66,65,89,32,67,76,69,65,82,0
+; "PUSH TO PAD"
+dock_hint:
+    .word 80,85,83,72,32,84,79,32,80,65,68,0
+; "N NEXT"
+dock_next:
+    .word 78,32,78,69,88,84,0
+; "P PREV"
+dock_prev:
+    .word 80,32,80,82,69,86,0
+; "BAY"
+dock_bay:
     .word 66,65,89,0
-; CLEAR
-dock_txt_6:
-    .word 67,76,69,65,82,0
-; R REPLAY
-dock_txt_7:
-    .word 82,32,82,69,80,76,65,89,0
-; 1/2
-dock_txt_8:
-    .word 49,47,50,0
-; 0/2
-dock_txt_9:
-    .word 48,47,50,0
-; PUSH TO
-dock_txt_10:
-    .word 80,85,83,72,32,84,79,0
-; A PAD
-dock_txt_11:
-    .word 65,32,80,65,68,0
+; "Usage: SOKO [file.SOK [level]]\n"
+freight_usage:
+    .word 85,115,97,103,101,58,32,83,79,75,79,32,91,102,105,108,101,46,83,79,75,32,91
+    .word 108,101,118,101,108,93,93,10,0
+; "SOKO: cannot open or read level file\n"
+freight_io:
+    .word 83,79,75,79,58,32,99,97,110,110,111,116,32,111,112,101,110,32,111,114,32,114,101
+    .word 97,100,32,108,101,118,101,108,32,102,105,108,101,10,0
+; "SOKO: unknown map character\n"
+freight_tile:
+    .word 83,79,75,79,58,32,117,110,107,110,111,119,110,32,109,97,112,32,99,104,97,114,97
+    .word 99,116,101,114,10,0
+; "SOKO: maximum room size is 10 by 10\n"
+freight_size:
+    .word 83,79,75,79,58,32,109,97,120,105,109,117,109,32,114,111,111,109,32,115,105,122,101
+    .word 32,105,115,32,49,48,32,98,121,32,49,48,10,0
+; "SOKO: need one player and matching crates and goals\n"
+freight_counts:
+    .word 83,79,75,79,58,32,110,101,101,100,32,111,110,101,32,112,108,97,121,101,114,32,97
+    .word 110,100,32,109,97,116,99,104,105,110,103,32,99,114,97,116,101,115,32,97,110,100,32
+    .word 103,111,97,108,115,10,0
+; "SOKO: no named levels in file\n"
+freight_empty:
+    .word 83,79,75,79,58,32,110,111,32,110,97,109,101,100,32,108,101,118,101,108,115,32,105
+    .word 110,32,102,105,108,101,10,0
+; "SOKO: level number outside collection\n"
+freight_range:
+    .word 83,79,75,79,58,32,108,101,118,101,108,32,110,117,109,98,101,114,32,111,117,116,115
+    .word 105,100,101,32,99,111,108,108,101,99,116,105,111,110,10,0

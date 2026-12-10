@@ -170,11 +170,16 @@ directory. Use W/A/S/D to move and Q to return to DOS. Edit `ROOM.MOD`
 to change the collision rule used by both the player and the drawing.
 
 For **Ripple Freight**, run `BLDSOKO` and `SOKO` from `C:\OBERON`.
-Push both crates onto the delivery pads using the arrow keys or WASD.
-R restarts the room and Q returns to DOS. The rules and two local
-48-element arrays live in [SOKO.MOD](oberon/SOKO.MOD). Its RedAs
-display adapter draws 16-pixel tiles into a 192×128 RGB565 framebuffer
-and plays the bump, push, and delivery sounds on the guest PCM device.
+The default disk file is Lee J Haywood’s 107-puzzle SokEvo collection,
+installed byte for byte from the Unix port. Use arrows or WASD to push crates,
+N/P to browse, R to restart and Q to return to DOS. `SOKO LJH.SOK 42` starts
+at puzzle 42. `SOKO BAY01.SOK` opens the original Ripple Freight room.
+To design a level, copy `BAY01.SOK`, edit the copy in Rift and pass it to
+`SOKO`. The guest reads the text on each launch.
+
+The [Oberon level reader](oberon/LEVELS.MOD) uses a [text stream](oberon/TEXTIN.MOD)
+with normalized newlines over buffered DOS file reads. The [game](oberon/SOKO.MOD)
+checks the rows, player and crate counts before opening its 240×208 RGB565 display.
 
 ### Guest command-line arguments
 

@@ -74,6 +74,24 @@ open_comment:
     LI A0, oblex_str_1
     BEQ R0, R0, compile_error
 lex_start:
+    LI T0, 34                   ; one printable ASCII character in quotes
+    BNE S1, T0, lex_unquoted
+    ADDI T1, S0, 1
+    LOAD S2, GP, T1
+    LI T2, 32
+    BLT S2, T2, bad_character
+    LI T2, 126
+    BLT T2, S2, bad_character
+    ADDI T1, T1, 1
+    LOAD T2, GP, T1
+    BNE T2, T0, bad_character
+    ADDI S0, T1, 1
+    LI S1, 303
+    BEQ R0, R0, lex_done
+bad_character:
+    LI A0, character_message
+    BEQ R0, R0, compile_error
+lex_unquoted:
     CALL lex_class
     LI T0, 2
     BEQ RV0, T0, lex_name
@@ -277,6 +295,9 @@ report_expected:
     LI A0, expected_message
     BEQ R0, R0, compile_error
 .data
+; "expected one printable ASCII character between quotes"
+character_message:
+    .word 101,120,112,101,99,116,101,100,32,111,110,101,32,112,114,105,110,116,97,98,108,101,32,65,83,67,73,73,32,99,104,97,114,97,99,116,101,114,32,98,101,116,119,101,101,110,32,113,117,111,116,101,115,0
 literal_value:
     .space 1
 names_end:

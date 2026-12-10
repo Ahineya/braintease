@@ -41,17 +41,33 @@ the encoded instructions, open ROOM.LST in Rift.
 
 Ripple Freight
 --------------
-In C:\OBERON, type BLDSOKO, then SOKO. Push the two crates onto the
-two delivery pads. A crate moves only if the square behind it is free.
-Use the arrow keys or W/A/S/D. R resets the room; Q returns to DOS.
-The two lights beside the board count deliveries. Listen for a low
-bump against a wall and a three-note signal when the bay is clear.
+In C:\OBERON, type BLDSOKO to build the game. Then try:
+  SOKO                Start Claire, the first of 107 SokEvo puzzles.
+  SOKO LJH.SOK 42     Open puzzle 42 directly (numbered from 1).
+  SOKO BAY01.SOK      Play the original two-crate Ripple Freight room.
+Move with the arrow keys or WASD. Push each crate onto a delivery pad.
+N and P change puzzles, R starts the current one over, Q returns to DOS.
+Some crates start on pads; those already count toward DELIVERED.
 
-RIFT SOKO.MOD opens the game rules and the two layers of the map.
-ground[11] := 2 places a delivery pad at row 1, column 3 (8*1+3).
-cargo[19] := 1 puts a crate immediately below it. Edit, save, and
-repeat BLDSOKO and SOKO. DOCK.ASM handles the guest display, keys
-and sound; TILES.ASM contains the pixel patterns and lettering.
+LJH.SOK is Lee J Haywood's SokEvo collection from the Riplix Unix port.
+The disk carries his original file, including its credits, title card and
+distribution terms. To make a puzzle of your own, start with our Bay 01:
+  COPY BAY01.SOK MYBAY.SOK
+  RIFT MYBAY.SOK
+  SOKO MYBAY.SOK
+Save in Rift and run SOKO again to play your edit. Only source changes
+to the game itself require BLDSOKO.
+
+Start each puzzle with "; " and its name. The next lines form its map,
+up to ten columns by ten rows. Use # for walls, a space for floor, @
+for the player, $ for a crate, and . for a pad. * is a crate already on
+a pad and + is the player on a pad. Include one player and equal positive
+numbers of crates and pads. A blank line or the next header ends a map.
+
+TEXTIN.MOD handles line endings and arguments. LEVELS.MOD finds the
+named maps and decodes the tile characters. SOKO.MOD reads the rows,
+checks the map and owns the rules. FILES.ASM buffers the DOS byte reads
+in 512-byte blocks. DOCK.ASM and TILES.ASM handle display, keys and sound.
 
 The language
 ------------
@@ -79,6 +95,8 @@ Use x := expression for a local or value parameter. A change to a value
 parameter lasts for that call. Separate statements with semicolons.
 An integer expression may use a parameter, local, function calls, literals
 0..32767, parentheses, a leading + or -, and the operators +, - and *.
+One printable ASCII byte between double quotes is an integer expression.
+For example, c = "#" tests for a wall and "0" has the value 48.
 Multiplication binds first. Arithmetic wraps to a signed 16-bit word.
 IF condition THEN statements [ELSIF condition THEN statements] [ELSE
 statements] END selects one arm. WHILE condition DO statements END

@@ -159,6 +159,9 @@ END Test.
         (valid.replace("IMPORT Console, Arith", "IMPORT Console"), "module has not been imported"),
         (valid.replace("END Diff", "END Different"), "END name does not match"),
         (valid.replace("0008", "32768"), "integer literal exceeds 32767"),
+        (valid.replace("0008", '""'), "one printable ASCII character"),
+        (valid.replace("0008", '"ab"'), "one printable ASCII character"),
+        (valid + '"', "one printable ASCII character"),
         (valid.replace("): INTEGER;", "): ;"), "expected INTEGER"),
         (valid + "(*", "unterminated comment"),
     ]:

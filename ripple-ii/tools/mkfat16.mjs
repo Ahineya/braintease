@@ -18,6 +18,15 @@ const TOTAL_SECS = 32768; // 16 MiB
 const workGeometry = {totalSectors: 65536, sectorsPerFat: 64}; // 32 MiB
 // Upgrade out-of-date source only when the visitor still has the shipped bytes.
 const oldSeedHashes = new Map([
+  ['OBERON/DOCK.ASM', [
+    '6d19c9a876722059c3917f0248814b9055e62b13d10e02d7b1b462b8e0dfe443',
+  ]],
+  ['OBERON/BLDSOKO.BAS', [
+    '4841844daef6f9db1f4635d44e9b770751f4fa141d14d27061404c75761a7840',
+  ]],
+  ['OBERON/SOKO.MOD', [
+    'c629cc7898cad30a878db345b909bc19697050d0cc142f3ac9703f99d64bab7a',
+  ]],
   ['ADD42.ASM', [
     '00f88d04b9f1874f02e3d96a10375325330933211a0fa29e29e1e27f03780bee',
   ]],
@@ -25,10 +34,12 @@ const oldSeedHashes = new Map([
     '9ba31bc1b87989457421f84acc81fbd9fb6a0a6e7ca16930468dd3bf37cd84cb',
   ]],
   ['OBERON/OBLEX.ASM', [
+    'e2b18541c032787d2bde0fdaeee1b2da1b5ecd831f2b72649d035f33947f8452',
     '2b2fc0975f63373505bccb630b5c2961445ac6cd6a5bb9a3c96afd1342cb751e',
     'c50856873e10b29e2db21de3d0616664a25a0f66fc627be7f4cd2549e316a3b5',
   ]],
   ['OBERON/OBPARSE.ASM', [
+    'a1aebf4924b2ec40cdc4418c5180efcd92e14d95f6b14718953a6e1e085a8ef0',
     '37d998c06b48caa1825acda38898cb038ee5e52460d5e0d7f4d0f3c9d6286185',
     'e36539343cd260fa8dc87f89474ba629d127faf7183a040c00170558383ce7d5',
   ]],
@@ -405,7 +416,7 @@ function main(args) {
     if (!fs.statSync(source).isFile()) throw new Error(`Not a file: ${source}`);
     return { name, data: fs.readFileSync(source),
              seed: workDisk && (['ROS.INI', 'ADD42.ASM'].includes(name.toUpperCase()) || /^BASIC\/[^/]+\.(ASM|BAS)$/i.test(name)
-                               || /^OBERON\/[^/]+\.(ASM|MOD|BAS)$/i.test(name)),
+                               || /^OBERON\/[^/]+\.(ASM|MOD|BAS|SOK)$/i.test(name)),
              migrateFromRoot: workDisk && /^APPS\/[^/]+\/[^/]+\.RXE$/i.test(name) };
   });
   if (boot && !(workDisk && update)) throw new Error('--boot requires --work-disk and --update');

@@ -86,7 +86,9 @@ BASIC_FILES := basic/GUIDE.TXT $(BASIC_SOURCES) $(wildcard basic/examples/*.BAS)
 OBC_SOURCES := $(addprefix oberon/,OBC.ASM OBLEX.ASM OBPARSE.ASM OBEMIT.ASM OBFLOW.ASM)
 OBERON_FILES := $(OBC_SOURCES) oberon/CONSOLE.ASM oberon/ARITH.MOD oberon/ANSWER.MOD oberon/BUILD.BAS oberon/BUILDOB.BAS oberon/GUIDE.TXT \
                 oberon/ROOM.MOD oberon/WALK.MOD oberon/WALKIO.ASM oberon/BLDWALK.BAS \
-                oberon/OBCHAR.MOD oberon/OBSEED.ASM oberon/SOKO.MOD oberon/DOCK.ASM oberon/TILES.ASM oberon/BLDSOKO.BAS
+                oberon/OBCHAR.MOD oberon/OBSEED.ASM oberon/SOKO.MOD oberon/DOCK.ASM oberon/TILES.ASM oberon/BLDSOKO.BAS \
+                oberon/TEXTIN.MOD oberon/LEVELS.MOD oberon/FILES.ASM oberon/BAY01.SOK
+SOK_COLLECTION := $(ROOT)/ports/fuzix/upstream/Applications/games/ljh.sok
 GUEST_TOOLS := tools/build_assembly.py tools/fat_image.py tools/mkfat16.mjs $(RVM) $(addprefix $(BUILD)/,bios.bin $(SYSTEM) REDAS.RXE LINK.RXE ENTRY.RPO)
 
 $(BUILD)/BASIC.RXE: $(BASIC_SOURCES) $(GUEST_TOOLS)
@@ -100,7 +102,7 @@ $(BUILD)/OBC.RXE: $(OBC_SOURCES) oberon/OBSEED.ASM oberon/OBCHAR.MOD $(GUEST_TOO
 .DELETE_ON_ERROR:
 
 disk: $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file)))
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file))) $(SOK_COLLECTION):OBERON/LJH.SOK
 
 test: images $(BUILD)/FSCHECK.RXE $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs

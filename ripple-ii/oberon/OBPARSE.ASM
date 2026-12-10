@@ -521,6 +521,14 @@ truth_literal:
     LI RV0, 1
     BEQ R0, R0, factor_end
 integer_literal:
+    LI T0, 303                  ; quoted ASCII byte, carried directly in S2
+    BNE S1, T0, decimal_literal
+    MOVE RV0, S2
+    LI A0, obparse_str_22
+    CALL emit_immediate
+    CALL next_token
+    BEQ R0, R0, integer_factor
+decimal_literal:
     LI T0, 257
     BNE S1, T0, factor_group
     LI A0, obparse_str_22

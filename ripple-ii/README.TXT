@@ -34,5 +34,6 @@ Escape returns from graphics and network programs to DOS.
 
   CD \OBERON, then BUILD and ANSWER   Compile Arith.Twice(21) and print 42.
   In \OBERON, BLDWALK then WALK       Try the Sokoban wall test. Q quits.
-  In \OBERON, BLDSOKO then SOKO       Push two crates in Ripple Freight.
+  In \OBERON, BLDSOKO then SOKO       Play the 107 SokEvo disk puzzles.
+  SOKO BAY01.SOK          Play the original two-crate room in \OBERON.
   TYPE \OBERON\GUIDE.TXT   Edit the example or assemble the compiler.
