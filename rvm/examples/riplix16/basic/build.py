@@ -131,12 +131,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--tools", type=Path, default=ROOT / "src/ripple-asm/target/release")
+    parser.add_argument("--rit", choices=("AHIBASIC", "LOUT"),
+                        help="write the specified cassette as raw RIT1 records for DOS")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
+    listing = record(1, 2, 0x8000, program((SHARED / "examples/LOUT.BAS").read_text()))
+    if args.rit == "LOUT":
+        (args.output / "LOUT.RIT").write_bytes(listing)
+        return
     with tempfile.TemporaryDirectory() as temp:
         records = assemble(args.tools.resolve(), Path(temp))
+    if args.rit == "AHIBASIC":
+        (args.output / "AHIBASIC.RIT").write_bytes(b"".join(records))
+        return
     audio(args.output / "AhiBasic.wav", *records)
-    audio(args.output / "Lights Out.wav", record(1, 2, 0x8000, program((SHARED / "examples/LOUT.BAS").read_text())))
+    audio(args.output / "Lights Out.wav", listing)
     print("Wrote AhiBasic.wav and Lights Out.wav")
 
 

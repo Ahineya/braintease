@@ -304,12 +304,51 @@ use the monitor commands `S` (single step), `C` (continue), `PC`, `REGS`,
 While stopped, the register snapshot at `D 3:0100–011F` is editable with
 `W`. Step and continue pick up those edits.
 
-The RXE owns the CPU until it returns to DOS. Native guest instructions use
-two mapped code banks and four data banks of 64,000 addresses each. The
-supervisor handles the serial console, read-only recorder, and debug controls.
-The physical timer can stop a tight loop. The first release targets TTY
-programs. Graphics, sound, raw disk access, and a guest's own interrupts or
-MMU are outside this profile. The optional side panel is a future controller.
+### Boot the original Ripple I AhiBasic cassette
+
+From the DOS prompt, enter these commands one at a time.
+
+```text
+CD \TAPES
+RIPPLE1 AHIBASIC.RIT LOUT.RIT /REC MYWORK.RIT
+G 0:4
+G 1:0200
+```
+
+The resident loader reads the bootstrap. The bootstrap reads the interpreter
+and its initialized data, then prints `AhiBasic / Ripple I` and `READY`.
+Try `PRINT 20.5+21.5`. At `READY`, `LOAD` reads your Lights Out listing from
+the next input record. `LIST` shows the program and `RUN` starts it.
+
+The DOS files in `\TAPES` contain the same RIT1 records used to generate the
+Ripple I audio cassettes. The guest still checks their block numbers and CRCs.
+Multiple input files form one sequential stream, in command-line order. There
+is room for 576,000 input bytes and another 576,000 recorded bytes per session.
+
+`/REC` is optional and takes a **new** DOS filename. BASIC's `SAVE` records
+the current listing. You can save more than one listing. Use `BYE` to return
+to the monitor and `Q` to publish the completed recordings on the DOS disk.
+Switching off the outer machine before returning to DOS loses buffered output.
+To reopen your work, start `RIPPLE1 AHIBASIC.RIT MYWORK.RIT`, use the two
+`G` commands above, and type `LOAD` in BASIC. Each `LOAD` reads one record.
+
+### Inside the host
+
+An ordinary DOS process runs the guest instructions on the Ripple II CPU.
+Two mapped code banks and four data banks each hold 64,000 addresses. The RXE
+handles the serial console, cassette, debug buttons and two independent kinds
+of timing. The device clock waits for physical ticks and reports time since the
+guest started. The interrupt timer counts retired visitor instructions,
+including work inside the visitor's own IRQ handler. An enabled timer currently
+uses the hardware single-step path to count exactly, which costs throughput.
+
+The virtual interrupt controller owns its pending mask, vector, stack and saved
+frame. A guest can acknowledge a software or timer interrupt, change the saved
+PC and stack, and return with `IRET`. STOP and BRK preserve that controller
+alongside the visitor's registers. DOS keeps its own vector and interrupt stack.
+
+See [the hosted book checks](HOSTED-BOOK.md) for tested lessons, peripheral
+coverage and the proposed way to handle guests that install their own MMU maps.
 
 ## Work on the system
 

@@ -92,6 +92,12 @@ FILES := $(SYSTEM) $(PROGRAMS)
 BASIC_MODULES := BASIC FLOW EVAL NUMBERS DISK STRINGS MATH
 BASIC_SOURCES := $(addprefix basic/,$(addsuffix .ASM,$(BASIC_MODULES)))
 BASIC_FILES := basic/GUIDE.TXT $(BASIC_SOURCES) $(wildcard basic/examples/*.BAS)
+RI_TAPES := $(BUILD)/AHIBASIC.RIT $(BUILD)/LOUT.RIT
+$(RI_TAPES): $(RI_MON)/basic/build.py basic/examples/LOUT.BAS
+	@mkdir -p "$(@D)"
+	python3 $(RI_MON)/basic/build.py "$(@D)" --tools "$(dir $(RASM))" --rit "$(@F:.RIT=)"
+
+$(BUILD)/AHIBASIC.RIT: $(RI_MON)/basic/bootstrap.asm $(RI_MON)/basic/cassette.asm $(RI_MON)/monitor.asm $(BASIC_SOURCES) $(RASM) $(RLINK)
 OBC_SOURCES := $(addprefix oberon/compiler/,OBC.ASM OBLEX.ASM OBPARSE.ASM OBEMIT.ASM OBFLOW.ASM)
 OBC_SEED := oberon/compiler/OBSEED.ASM oberon/lib/OBCHAR.MOD
 OBERON_FILES := $(wildcard oberon/*.ASM oberon/*.MOD oberon/*.BAS oberon/*.TXT)
@@ -110,13 +116,13 @@ $(BUILD)/OBC.RXE: $(OBC_SOURCES) $(OBC_SEED) $(GUEST_TOOLS)
 .PRECIOUS: $(BUILD)/%.asm
 .DELETE_ON_ERROR:
 
-disk: $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file))) $(foreach file,$(OBC_FILES),$(file):OBERON/COMPILER/$(notdir $(file))) oberon/lib/OBCHAR.MOD:OBERON/LIB/OBCHAR.MOD $(foreach file,$(FREIGHT_FILES),$(file):GAMES/FREIGHT/$(notdir $(file))) $(SOK_COLLECTION):GAMES/FREIGHT/LJH.SOK
+disk: $(RI_TAPES) $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(foreach tape,$(RI_TAPES),$(tape):TAPES/$(notdir $(tape))) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file))) $(foreach file,$(OBC_FILES),$(file):OBERON/COMPILER/$(notdir $(file))) oberon/lib/OBCHAR.MOD:OBERON/LIB/OBCHAR.MOD $(foreach file,$(FREIGHT_FILES),$(file):GAMES/FREIGHT/$(notdir $(file))) $(SOK_COLLECTION):GAMES/FREIGHT/LJH.SOK
 
 .PHONY: test-ripple1
-test-ripple1: $(BUILD)/RIPPLE1.RXE $(BUILD)/bios.bin $(addprefix $(BUILD)/,$(SYSTEM))
-	python3 tools/test_ripple1.py "$(RVM)" "$(BUILD)" "$(BUILD)/RIPPLE1.RXE"
-	python3 tools/test_ripple1.py "$(RVM)" "$(BUILD)" "$(BUILD)/RIPPLE1.RXE" --jit
+test-ripple1: $(RI_TAPES) $(BUILD)/RIPPLE1.RXE $(BUILD)/bios.bin $(addprefix $(BUILD)/,$(SYSTEM))
+	python3 tools/test_ripple1.py "$(RVM)" "$(BUILD)" "$(BUILD)/RIPPLE1.RXE" --assembler "$(dir $(RASM))"
+	python3 tools/test_ripple1.py "$(RVM)" "$(BUILD)" "$(BUILD)/RIPPLE1.RXE" --assembler "$(dir $(RASM))" --jit
 
 test: test-ripple1 images $(BUILD)/FSCHECK.RXE $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs

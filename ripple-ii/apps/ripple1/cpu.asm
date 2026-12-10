@@ -1,6 +1,6 @@
 ; Ripple II application overlay. I5 is the RXE; I6..7 and D40..43 are
 ; guest RAM. D44..52 is the cassette. D53 is the MMU tree and D54 the IRQ
-; stack. All lie outside the shell and its suspended EXEC image (D8..31).
+; stack. D55..63 hold optional cassette recordings. All lie outside the shell and its suspended EXEC image (D8..31).
 .code
 ri_read:
     LOAD RV0,A0,A1

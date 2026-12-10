@@ -38,3 +38,6 @@ Escape returns from graphics and network programs to DOS.
   SOKO BAY01.SOK          Play the original two-crate room in \GAMES\FREIGHT.
   TYPE \OBERON\GUIDE.TXT   Edit the example or assemble the compiler.
   RIPPLE1 [FIRST42.RIT]    Ripple I monitor. G 0:4 loads a record; Q exits.
+  CD \TAPES, then RIPPLE1 AHIBASIC.RIT LOUT.RIT /REC MYWORK.RIT
+  G 0:4, then G 1:0200 boots Ripple I BASIC. LOAD reads Lights Out.
+  SAVE records your listing. BYE and Q publish MYWORK.RIT on the DOS disk.

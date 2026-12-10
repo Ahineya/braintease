@@ -10,6 +10,7 @@
 #define TAPE 44
 #define TAPE_BANKS 9
 #define TABLE 53
+#define RECORD 55
 #define PC 1
 #define PCB 2
 #define X0 11
@@ -27,29 +28,136 @@ void ri_deposit(unsigned bank, unsigned addr, unsigned *ins);
 
 static RosFile file;
 static unsigned tape_banks, tape_tail, tape_bank, tape_pos, mounted, motor;
+/* D55..63 stage output. Only motor-off advances the publish boundary. */
+static char record_name[ROS_PATH];
+static unsigned written_banks, written_tail, write_bank, write_off;
+static unsigned long clock_ticks, clock_ms;
+static unsigned clock_fraction;
 static unsigned visiting, reason, stepping, status, descriptor_bank, descriptor_off;
 static unsigned pending[256], head, queued, line_ready;
 static unsigned stop_requested, reset_requested;
 static unsigned fault_bank, fault_pc, fault_cause, fault_address, fault_space;
 static char *fault;
 
+/* The virtual controller has its own interrupt frame. The physical frame and
+ * stack stay exclusively with rOS, even inside a visitor's interrupt handler. */
+typedef struct {
+    unsigned pending, enable, cause, ack, vector_bank, vector_pc;
+    unsigned stack_bank, stack_top, epc, epcb, saved_enable, sb, sp, fp;
+    unsigned long period, left;
+} GuestIrq;
+static GuestIrq controller, stopped_controller;
+static unsigned timer_restarted;
+
+static unsigned control_read(unsigned csr) {
+    switch (csr) {
+    case 0: return controller.epc;
+    case 1: return controller.epcb;
+    case 2: return controller.saved_enable;
+    case 3: return (unsigned)controller.period;
+    case 4: return controller.period >> 16;
+    case 5: return controller.stack_bank;
+    case 6: return controller.stack_top;
+    case 7: return controller.sb;
+    case 8: return controller.sp;
+    case 9: return controller.fp;
+    case 10: return controller.pending;
+    case 11: return 2;
+    }
+    fault="guest control register is unavailable";
+    return 0;
+}
+
+static void control_write(unsigned csr, unsigned value) {
+    if ((csr<=2 || (csr>=7 && csr<=9)) && !controller.cause) {
+        fault="no guest interrupt frame"; return;
+    }
+    switch (csr) {
+    case 0: controller.epc=value; break;
+    case 1: controller.epcb=value; break;
+    case 2: controller.saved_enable=value; break;
+    case 3: case 4:
+        if (csr==3) controller.period=(controller.period & 0xffff0000UL) | value;
+        else controller.period=(controller.period & 65535UL) | ((unsigned long)value << 16);
+        controller.left=controller.period;
+        timer_restarted=1;
+        break;
+    case 5:
+        if (!value || value>=4) fault="invalid guest interrupt stack bank";
+        else controller.stack_bank=value;
+        break;
+    case 6:
+        if (value && (value>=CELLS || !controller.stack_bank)) fault="invalid guest interrupt stack top";
+        else controller.stack_top=value;
+        break;
+    case 7: controller.sb=value; break;
+    case 8: controller.sp=value; break;
+    case 9: controller.fp=value; break;
+    case 10: controller.pending &= ~value; break;
+    default: fault="guest control register is unavailable";
+    }
+}
+
+static void interrupt_return(unsigned *r) {
+    if (!controller.cause) { fault="IRET outside a guest interrupt"; return; }
+    if (!controller.ack) controller.pending |= 1u << (controller.cause-1);
+    r[PC]=controller.epc; r[PCB]=controller.epcb; r[28]=controller.sb;
+    r[29]=controller.sp; r[30]=controller.fp;
+    controller.enable=controller.saved_enable;
+    controller.cause=controller.ack=0;
+    controller.epc=controller.epcb=controller.sb=controller.sp=controller.fp=controller.saved_enable=0;
+}
+
+static void interrupt_boundary(unsigned *r) {
+    unsigned mask, bit;
+    if (controller.period && !timer_restarted && --controller.left==0) {
+        controller.pending |= 2;
+        controller.left=controller.period;
+    }
+    timer_restarted=0;
+    mask=controller.pending & controller.enable;
+    if (!mask || controller.cause) return;
+    bit=1;
+    controller.cause=1;
+    while (!(mask & bit)) { bit <<= 1; ++controller.cause; }
+    controller.pending &= ~bit;
+    controller.ack=0;
+    controller.epc=r[PC]; controller.epcb=r[PCB]; controller.saved_enable=controller.enable;
+    controller.sb=r[28]; controller.sp=r[29]; controller.fp=r[30];
+    if (controller.stack_top) {
+        r[28]=controller.stack_bank; r[29]=controller.stack_top; r[30]=controller.stack_top;
+    }
+    r[PCB]=controller.vector_bank; r[PC]=controller.vector_pc;
+}
+
+static unsigned schedule(void) {
+    if (!visiting) return NEXT;
+    return (stepping || controller.period) ? ONE_STEP : RUNNING;
+}
+
 /* The cassette bytes occupy application scratch banks, outside all guest maps. */
-static int mount_record(char *name) {
+static int select_cwd(void) {
     RosContext context;
-    unsigned bank = 0, pos = 0, take, i;
-    int n, rc;
-    context.op = FS_CONTEXT_GET;
+    int rc;
+    context.op=FS_CONTEXT_GET;
     if (ros_context(&context)) return FS_DISK;
-    strcpy(file.src, context.cwd);
-    file.op = FS_STAT;
-    rc = ros_file(&file);
-    if (rc < 0) return rc;
-    file.cwd = file.entry.cluster;
+    file.cwd=0;
+    strcpy(file.src,context.cwd);
+    file.op=FS_STAT;
+    rc=ros_file(&file);
+    if (!rc) file.cwd=file.entry.cluster;
+    return rc;
+}
+
+static int mount_record(char *name) {
+    unsigned bank = tape_banks, pos = tape_tail, take, i;
+    int n, rc;
+    file.op=FS_STAT;
     strcpy(file.src, name);
     rc = ros_file(&file);
     if (rc < 0) return rc;
     if (file.entry.attr & FAT16_ATTR_DIR) return FAT16_ERR_ISDIR;
-    if (file.entry.size > 64000UL * TAPE_BANKS) return FS_RANGE;
+    if (file.entry.size > 64000UL * (TAPE_BANKS-bank) - pos) return FS_RANGE;
     file.op = FS_READ;
     file.offset = 0;
     while (file.offset < file.entry.size) {
@@ -71,36 +179,113 @@ static int mount_record(char *name) {
 static int at_end(void) { return tape_bank == tape_banks && tape_pos == tape_tail; }
 
 static unsigned cassette(unsigned addr, unsigned op) {
-    unsigned bank = DATA + descriptor_bank;
-    switch (op) {
-    case 0:
-        ri_write(bank, addr, (mounted ? 19 : 0) | (motor ? 8 : 0) |
-                 (at_end() ? 32 : 0) | (motor && !at_end() ? 64 : 0));
+    unsigned bank = DATA + descriptor_bank, value;
+    if (op==0) {
+        value = (mounted || record_name[0]) ? 1 : 0;
+        if (mounted) value |= 2;
+        if (record_name[0]) value |= 4;
+        else if (mounted) value |= 16;
+        if (motor) value |= 8;
+        if ((mounted || record_name[0]) && at_end()) value |= 32;
+        if (motor==1 && !at_end()) value |= 64;
+        if (motor==2 && write_bank<TAPE_BANKS) value |= 128;
+        ri_write(bank,addr,value);
         return 0;
-    case 3: motor = 0; return 0;
     }
-    if (!mounted) return 11;
-    if (op == 2 || op == 5) return 13;
-    if (op == 1) { motor = 1; return 0; }
-    if (op != 4) return 1;
-    if (!motor) return 12;
+    if (op==3) {
+        if (motor==2) { written_banks=write_bank; written_tail=write_off; }
+        motor=0;
+        return 0;
+    }
+    if (!mounted && !record_name[0]) return 11;
+    if (op==2 || op==5) {
+        if (!record_name[0]) return 13;
+        if (op==2) {
+            if (motor==1) return 12;
+            if (!motor) { write_bank=written_banks; write_off=written_tail; motor=2; }
+            return 0;
+        }
+        if (motor!=2) return 12;
+        value=ri_read(bank,addr);
+        if (value>255 || write_bank>=TAPE_BANKS) {
+            motor=0; /* Discard this incomplete recording. */
+            return value>255 ? 3 : 15;
+        }
+        ri_write(RECORD+write_bank,write_off,value);
+        if (++write_off==CELLS) { ++write_bank; write_off=0; }
+        return 0;
+    }
+    if (op==1) {
+        if (!mounted || motor==2) return 12;
+        motor=1;
+        return 0;
+    }
+    if (op!=4) return 1;
+    if (motor!=1) return 12;
     if (at_end()) return 14;
-    ri_write(bank, addr, ri_read(TAPE + tape_bank, tape_pos));
-    if (++tape_pos == CELLS) { ++tape_bank; tape_pos = 0; }
+    ri_write(bank, addr, ri_read(TAPE+tape_bank,tape_pos));
+    if (++tape_pos==CELLS) { ++tape_bank; tape_pos=0; }
     return 0;
+}
+
+/* Enter DOS only after restoring its interrupt vector. FS_CREATE has already
+ * reserved a new name without replacement; publish complete records together. */
+static int publish_recording(void) {
+    unsigned bank, pos, end, i;
+    int rc;
+    if (!written_banks && !written_tail) {
+        file.op=FS_ABORT;
+        return ros_file(&file);
+    }
+    for (bank=0; bank<=written_banks; ++bank) {
+        end=bank==written_banks ? written_tail : CELLS;
+        for (pos=0; pos<end; pos+=file.count) {
+            file.count=end-pos;
+            if (file.count>ROS_CHUNK) file.count=ROS_CHUNK;
+            for (i=0; i<file.count; ++i) file.data[i]=ri_read(RECORD+bank,pos+i);
+            file.op=FS_WRITE;
+            rc=ros_file(&file);
+            if (rc) { file.op=FS_ABORT; ros_file(&file); return rc; }
+        }
+    }
+    file.op=FS_CLOSE;
+    return ros_file(&file);
 }
 
 static unsigned mailbox(unsigned cmd) {
     unsigned bank = DATA + descriptor_bank;
-    if (descriptor_bank >= 4 || descriptor_off > CELLS-4) return 2;
-    if (ri_read(bank, descriptor_off) != 1 || ri_read(bank, descriptor_off+1) != 4) return 2;
-    if (cmd == 0x400) return cassette(descriptor_off+3, ri_read(bank, descriptor_off+2));
-    if (cmd != 10) return 1;
-    /* HOST_IDLE has no nested pointers. Translate its descriptor before yielding. */
+    unsigned length=4, hz, rc;
+    if (cmd==3 || cmd==4) length=8;
+    else if (cmd!=0x400 && cmd!=10 && cmd!=2) return 1;
+    if (descriptor_bank>=4 || descriptor_off>CELLS-length || (!descriptor_bank && descriptor_off<32)) return 4;
+    if (ri_read(bank,descriptor_off)!=1) return 2;
+    if (ri_read(bank,descriptor_off+1)!=length) return 3;
+    if (cmd==2) {
+        ri_write(bank,descriptor_off+2,0x2002); /* HOST_IDLE and tick clock */
+        ri_write(bank,descriptor_off+3,256);
+        return 0;
+    }
+    if (cmd==0x400) return cassette(descriptor_off+3,ri_read(bank,descriptor_off+2));
+    /* These three commands contain no nested pointers. NEXT_TICK waits on
+     * the physical clock. The tick count on the form begins at guest boot. */
     ri_write(0,27,bank);
     ri_write(0,28,descriptor_off);
-    ri_write(0,29,10);
-    return ri_read(0,30);
+    ri_write(0,29,cmd);
+    rc=ri_read(0,30);
+    if (rc || cmd==10) return rc;
+    hz=ri_read(bank,descriptor_off+6);
+    if (!hz) return 9;
+    if (cmd==3) {
+        unsigned long fraction=(unsigned long)clock_fraction+1000;
+        ++clock_ticks;
+        clock_ms+=fraction/hz;
+        clock_fraction=fraction%hz;
+    }
+    ri_write(bank,descriptor_off+2,(unsigned)clock_ticks);
+    ri_write(bank,descriptor_off+3,clock_ticks>>16);
+    ri_write(bank,descriptor_off+4,(unsigned)clock_ms);
+    ri_write(bank,descriptor_off+5,clock_ms>>16);
+    return 0;
 }
 
 static void maps(void) {
@@ -131,12 +316,25 @@ static void hex4(unsigned n) {
 }
 
 int main(int argc, char **argv) {
-    int rc;
-    if (argc > 2) { puts("Usage: RIPPLE1 [cassette.RIT]"); return 1; }
-    if (argc == 2) {
-        rc = mount_record(argv[1]);
-        if (rc) { say("RIPPLE1: "); say(argv[1]); say(": "); puts(ros_file_error(rc)); return 1; }
-        say("Mounted "); say(argv[1]); puts(" (read-only). G 0:4 loads the next record.");
+    int rc, i;
+    rc=select_cwd();
+    if (rc) { puts(ros_file_error(rc)); return 1; }
+    for (i=1; i<argc; ++i) {
+        if (!strcmp(argv[i],"/REC") || !strcmp(argv[i],"/rec")) {
+            if (i+2!=argc) goto usage;
+            strcpy(record_name,argv[++i]);
+            file.op=FS_CREATE;
+            file.replace=0;
+            strcpy(file.src,record_name);
+            rc=ros_file(&file);
+            if (rc) { say("RIPPLE1: "); puts(ros_file_error(rc)); return 1; }
+            say("Recording to "); say(record_name); puts(" on return to DOS.");
+            break;
+        }
+        if (!strcmp(argv[i],"/?")) goto usage;
+        rc = mount_record(argv[i]);
+        if (rc) { say("RIPPLE1: "); say(argv[i]); say(": "); puts(ros_file_error(rc)); return 1; }
+        say("Mounted "); say(argv[i]); puts(" (read-only). G 0:4 loads the next record.");
     }
     puts("rOS keys: Ctrl-C or F5 stops visitor code. F6 or RESET restarts; Q returns to DOS.");
     ri_clear();
@@ -144,6 +342,9 @@ int main(int argc, char **argv) {
     ri_install();
     ri_enter();
     return 0;
+usage:
+    puts("Usage: RIPPLE1 [cassette.RIT ...] [/REC new.RIT]");
+    return 1;
 }
 
 /* r points to the complete guest register file on the private IRQ stack.
@@ -156,6 +357,8 @@ static void suspend(unsigned *r, unsigned why, unsigned bank, unsigned pc) {
     unsigned i;
     for (i=0; i<REGS; ++i) ri_write(DATA+3,FRAME+i,r[i]);
     ri_write(DATA+3,FRAME+32,pc); ri_write(DATA+3,FRAME+33,bank);
+    memcpy(&stopped_controller,&controller,sizeof(controller));
+    memset(&controller,0,sizeof(controller));
     visiting=0; stepping=0; reason=why; motor=0;
     for (i=0; i<REGS; ++i) r[i]=0;
     r[PC]=1; /* firmware stop vector */
@@ -164,12 +367,15 @@ static void suspend(unsigned *r, unsigned why, unsigned bank, unsigned pc) {
 static void resume(unsigned *r, unsigned step) {
     unsigned i;
     for (i=0; i<REGS; ++i) r[i]=ri_read(DATA+3,FRAME+i);
+    memcpy(&controller,&stopped_controller,sizeof(controller));
     visiting=1; stepping=step; reason=0;
 }
 
 static void warm_reset(unsigned *r) {
     unsigned i;
     ri_install();
+    memset(&controller,0,sizeof(controller));
+    timer_restarted=0;
     for (i=0;i<34;++i) ri_write(DATA+3,FRAME+i,0);
     for (i=0;i<4;++i) ri_write(DATA+3,i,0);
     for (i=0;i<32;++i) { r[i]=0; ri_write(DATA,i,0); }
@@ -225,6 +431,12 @@ static unsigned device_read(unsigned addr) {
     case 3: if (!queued) poll_key(0); return queued!=0;
     case 4: return ri_read(0,4);
     case 11: return reason;
+    case 21: return controller.pending;
+    case 22: return controller.enable;
+    case 23: return controller.cause != 0;
+    case 24: return controller.vector_bank;
+    case 25: return controller.vector_pc;
+    case 26: return controller.cause;
     case 27: return descriptor_bank;
     case 28: return descriptor_off;
     case 30: return status;
@@ -241,7 +453,11 @@ static void device_write(unsigned addr, unsigned value) {
         if (value>1) fault="display mode is unavailable";
         break;
     case 17: case 18: case 19: case 20: fault="raw disk is unavailable"; break;
-    case 21: if (value) fault="guest interrupts are unavailable"; break;
+    case 21: controller.pending |= value; break;
+    case 22: controller.enable=value; break;
+    case 23: if (value && controller.cause) controller.ack=1; break;
+    case 24: controller.vector_bank=value; break;
+    case 25: controller.vector_pc=value; break;
     case 27: descriptor_bank=value; break;
     case 28: descriptor_off=value; break;
     case 29: status=mailbox(value); break;
@@ -252,23 +468,30 @@ static void device_write(unsigned addr, unsigned value) {
 unsigned ri_handle(unsigned *r) {
     unsigned op[4], bank=r[PCB], pc=r[PC], addr=r[34], value, was_step=stepping, was_running=visiting;
     if (!r[32]) {
-        if (stepping) suspend(r,3,bank,pc);
-        else if (visiting) poll_key(1);
+        if (visiting) poll_key(1);
     } else if (bank>=2 || pc>=CELLS) fault="guest instruction address is out of range";
     else {
         ri_fetch(CODE+bank,pc,op);
-        if ((r[32]==2 || r[32]==3) && !r[33] && addr<512 && op[1]<32) {
+        if ((r[32]==2 || r[32]==3) && !r[33] && addr<512 && op[1]<32 &&
+            op[0]==(r[32]==2 ? 0x11 : 0x12)) {
             if (r[32]==2) r[op[1]]=device_read(addr);
             else if (addr!=11) device_write(addr,r[op[1]]);
             else {
                 value=r[op[1]];
                 if (value==3 || value==6) {
-                    if (reason) { resume(r,value==6); return stepping ? ONE_STEP : RUNNING; }
+                    if (reason) { resume(r,value==6); return schedule(); }
                 } else if (value==4) { warm_reset(r); return NEXT; }
                 else if (value==5) return EXIT_GUEST;
                 else if (value==1) { visiting=1; reason=0; }
                 else if (value==2) { visiting=0; reason=0; }
             }
+            next_pc(r);
+        } else if ((r[32]==2 || r[32]==3) && addr>=CELLS && r[33]<3 &&
+                   op[0]==(r[32]==2 ? 0x11 : 0x12) && op[1]<32) {
+            /* Bare Ripple I lays adjacent banks end-to-end, including the
+             * 1,536 high offsets that the native user MMU would reject. */
+            if (r[32]==2) r[op[1]]=ri_read(DATA+r[33]+1,addr-CELLS);
+            else ri_write(DATA+r[33]+1,addr-CELLS,r[op[1]]);
             next_pc(r);
         } else if (r[32]==5) {
             switch (op[0]) {
@@ -279,20 +502,31 @@ unsigned ri_handle(unsigned *r) {
                     fault="invalid code deposit";
                 else ri_deposit(CODE+r[op[2]],r[op[3]],r+X0);
                 break;
+            case 0x22:
+                interrupt_return(r);
+                break;
+            case 0x23:
+                if (op[1]>=32 || op[1]==PC || op[1]==PCB) fault="invalid CSRR destination";
+                else r[op[1]]=control_read(op[2]);
+                break;
             case 0x24:
-                if (op[2]!=5 && op[2]!=6) fault="guest control register is unavailable";
+                if (op[1]>=32) fault="invalid CSRW source";
+                else control_write(op[2],r[op[1]]);
                 break;
             default: fault="unsupported privileged instruction";
             }
-            next_pc(r);
+            if (op[0]!=0x22) next_pc(r);
         } else fault="unmapped address or unsupported instruction";
-        if (fault) {
-            fault_pc=pc; fault_bank=bank; fault_cause=r[32];
-            fault_space=r[33]; fault_address=addr;
-            return EXIT_GUEST;
-        }
+        if (!fault && !was_step && was_running && visiting && !(r[32]==2 && (addr==2 || addr==3))) poll_key(1);
+    }
+    if (fault) {
+        fault_pc=pc; fault_bank=bank; fault_cause=r[32];
+        fault_space=r[33]; fault_address=addr;
+        return EXIT_GUEST;
+    }
+    if (was_running && visiting) {
+        interrupt_boundary(r);
         if (was_step) suspend(r,3,r[PCB],r[PC]);
-        else if (was_running && visiting && !(r[32]==2 && (addr==2 || addr==3))) poll_key(1);
     }
     if (reset_requested) {
         reset_requested=0; stop_requested=0;
@@ -302,12 +536,18 @@ unsigned ri_handle(unsigned *r) {
         if (visiting) suspend(r,1,r[PCB],r[PC]);
     }
     r[0]=0;
-    return visiting ? RUNNING : NEXT;
+    return schedule();
 }
 
 /* Called after switching the physical CPU and interrupt vector back to DOS. */
 int ri_result(void) {
-    if (!fault) return 0;
+    int rc=0;
+    if (record_name[0]) {
+        rc=publish_recording();
+        if (rc) { say("Recording: "); puts(ros_file_error(rc)); }
+        else if (written_banks || written_tail) { say("Saved "); puts(record_name); }
+    }
+    if (!fault) return rc!=0;
     say("RIPPLE1: "); say(fault); say(" at I "); hex4(fault_bank); putchar(58); hex4(fault_pc);
     say(" (trap "); hex4(fault_cause); say(", address "); hex4(fault_space); putchar(58);
     hex4(fault_address); puts(").");
