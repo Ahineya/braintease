@@ -278,6 +278,39 @@ filename is reported before the motor starts. There must be an available
 directory slot and enough free clusters for the file.
 See the [cassette format](../docs/arch/ripple-i-cassette.md#wav-and-record-format-version-1).
 
+## Run a Ripple I inside DOS
+
+At `C:\>`, type `RIPPLE1` for a cold machine with an empty recorder, or
+`RIPPLE1 FIRST42.RIT` to mount a saved record read-only. Relative paths use
+the DOS working directory. The stock serial monitor opens at `[I 1:0000]`.
+For the reference cassette, enter one command per line.
+
+```text
+G 0:4
+G 1:0200
+REGS
+Q
+```
+
+The loader reports `Tape OK.`. The program adds 21 + 21 and stops at
+`BRK`; `REGS` shows `RV0=002A`. Each `G 0:4` reads the next record at the
+current position. Relaunching with the same file rewinds it. The virtual
+reader holds up to 576,000 bytes, enough for any single Ripple I record.
+
+**Hosted controls in iTerm.** Use **Ctrl-C** or **F5** to stop running visitor code. **F6** resets it.
+The original firmware prints its standalone key legend at startup; Ctrl-] is reserved by the DOS launcher. In rOS,
+use the monitor commands `S` (single step), `C` (continue), `PC`, `REGS`,
+`RESET` (warm reset, retaining work RAM), and `Q` (back to DOS).
+While stopped, the register snapshot at `D 3:0100–011F` is editable with
+`W`. Step and continue pick up those edits.
+
+The RXE owns the CPU until it returns to DOS. Native guest instructions use
+two mapped code banks and four data banks of 64,000 addresses each. The
+supervisor handles the serial console, read-only recorder, and debug controls.
+The physical timer can stop a tight loop. The first release targets TTY
+programs. Graphics, sound, raw disk access, and a guest's own interrupts or
+MMU are outside this profile. The optional side panel is a future controller.
+
 ## Work on the system
 
 | Directory | Contents |

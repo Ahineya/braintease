@@ -37,3 +37,4 @@ Escape returns from graphics and network programs to DOS.
   In \GAMES\FREIGHT, BLDSOKO then SOKO       Play the 107 SokEvo disk puzzles.
   SOKO BAY01.SOK          Play the original two-crate room in \GAMES\FREIGHT.
   TYPE \OBERON\GUIDE.TXT   Edit the example or assemble the compiler.
+  RIPPLE1 [FIRST42.RIT]    Ripple I monitor. G 0:4 loads a record; Q exits.
