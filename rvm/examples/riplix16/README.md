@@ -19,6 +19,33 @@ cargo build --release --locked --manifest-path src/ripple-asm/Cargo.toml --bins
 
 The [AhiBasic cassette](basic/README.md) boots the shared assembly interpreter on Ripple I and saves editable programs to visitor tapes.
 
+## Run on the Brainfuck CPU
+
+From the repository root:
+
+```sh
+./rvm/examples/riplix16/run-bf.command
+./rvm/examples/riplix16/run-bf.command --text40
+./rvm/examples/riplix16/run-bf.command < rvm/examples/riplix16/bf-demo.txt
+```
+
+The launcher builds the tools and the current monitor, then runs it with RBF.
+The demo deposits four instructions into I 1:0200. They double 21, print the
+result as ASCII (`*`), and return to the monitor before `Q` quits.
+
+`export_bf.py` also accepts an existing Ripple I monitor binary from RVM:
+
+```sh
+python3 rvm/examples/riplix16/export_bf.py monitor.bin src/ripple-asm/target/release/rlink monitor.bf
+target/release/rbf monitor.bf --jit --tty-stdin
+```
+
+The exporter verifies that the linked instructions are byte-identical and
+initializes the data section at D0:0408 on the BF tape. The CPU uses two code
+banks, four data banks and IRQ support. RBF reserves the panel register at
+D0:000B, so front-panel STOP, STEP and warm RESET require host support.
+Cassette operation has not been verified on this backend.
+
 ## Local cassette recorder
 
 `run.command` starts with a recorder connected and its deck empty. To try
