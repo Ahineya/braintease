@@ -28,6 +28,27 @@ The launcher sends Ctrl-C to the guest terminal. Ctrl-] exits the host VM.
 The machine has eight instruction banks and 64 data banks of 64,000 addresses
 each. The shell starts on the terminal.
 
+## Boot on the Brainfuck CPU
+
+Run `./ripple-ii/run-bf.command` for the serial DOS prompt. The launcher copies
+the work disk into a disposable session. When the work disk is absent or in use, it builds
+a fresh volume there. Use `--disk FILE` to select another FAT16 disk.
+Changes made at the DOS prompt last until this session exits.
+
+The default BIOS, IO.SYS and KERNEL.SYS use the guest's FAT16 cluster chain
+and the bulk storage device to transfer SYS1 instructions and data. COMMAND.COM
+and the application files come from the drive. RBF executes the guest on the
+16-bit Brainfuck CPU with IRQ support, eight instruction banks and 64 RAM
+banks of 64,000 addresses each. The first launch also builds the host tools.
+
+Use `--stock` for the original BIOS and the system files already on the disk.
+Its scalar loader reads eight individual octets for each guest instruction.
+To exercise the bulk boot in batch mode from the repository root:
+
+```sh
+printf 'TYPE ROS.INI\rEXIT\r' | ./ripple-ii/run-bf.command
+```
+
 ## Explore the applications
 
 At the DOS prompt, type `APPS` to browse the collection a page at a time.

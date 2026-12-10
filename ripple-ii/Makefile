@@ -18,6 +18,10 @@ DRIVERS := $(addprefix $(BUILD)/common/,putchar.pobj getchar.pobj puts.pobj stri
 DOS_IO := $(addprefix $(BUILD)/sdk/,int21.pobj files.pobj file_error.pobj putchar.pobj getchar.pobj tty_write.pobj) $(BUILD)/common/puts.pobj
 FORMAT := $(addprefix $(BUILD)/common/,__char_patch.pobj string.pobj malloc.pobj printf.pobj ctype.pobj stdlib.pobj softfloat.pobj)
 LOADER := $(addprefix $(BUILD)/ros/,fat16.pobj loader.pobj imem.pobj)
+ifeq ($(ROS_BULK_BOOT),1)
+$(BUILD)/ros/loader.asm: APP_FLAGS += -D ROS_BULK_BOOT=1
+LOADER += $(BUILD)/common/vm_bulk.pobj
+endif
 SYSTEM := IO.SYS KERNEL.SYS COMMAND.COM
 EXAMPLES := $(ROOT)/c-test/examples
 CATALOG := apps/catalog.tsv tools/catalog.py
@@ -194,3 +198,6 @@ $(BUILD)/FSCHECK.RXE: $(BUILD)/tools/filecheck.pobj
 
 $(BUILD)/FSCHECK.RXE $(addprefix $(BUILD)/,$(filter-out BASIC.RXE OBC.RXE,$(PROGRAMS))): $(BUILD)/sdk/crt0_ros.pobj $(BUILD)/sdk/start.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
 	$(RLINK) $(BUILD)/sdk/crt0_ros.pobj $(filter-out $(BUILD)/sdk/crt0_ros.pobj,$(filter %.pobj,$^)) $(BUILD)/apps.par -f rxe $(LDFLAGS) -o "$@"
+
+$(BUILD)/bios.bf: $(BUILD)/bios.bin ../rvm/examples/riplix16/export_bf.py $(RLINK)
+	python3 ../rvm/examples/riplix16/export_bf.py --ripple-ii "$<" "$(RLINK)" "$@"

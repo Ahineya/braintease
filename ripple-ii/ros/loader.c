@@ -5,6 +5,9 @@
 #include "imem.h"
 #include "disk.h"
 #include <stdio.h>
+#ifdef ROS_BULK_BOOT
+#include <vm_bulk.h>
+#endif
 
 static uint16_t le16(unsigned char *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -47,6 +50,40 @@ static uint_least8_t seq_get(Fat16Fs *fs, uint16_t *clus, uint32_t *pos) {
     return disk_read8(coff + (*pos - 1));
 }
 
+#ifdef ROS_BULK_BOOT
+/* A SYS1 instruction occupies eight octets. Its 24-octet header and FAT16
+ * clusters are instruction-aligned, even on a fragmented volume. */
+static int load_span(Fat16Fs *fs, uint16_t *clus, uint32_t *pos,
+                     unsigned bank, uint16_t bank_size, uint32_t remaining,
+                     unsigned format) {
+    unsigned addr = 0;
+    unsigned width = format == VM_BULK_CODE_WORDS ? 8 : 1;
+    unsigned limit = format == VM_BULK_CODE_WORDS ? VM_BULK_MAX_INSTRUCTIONS : VM_BULK_MAX_CELLS;
+    while (remaining) {
+        uint32_t count;
+        if (*pos == fs->cluster_bytes) {
+            *clus = fat16_fat_next(fs, *clus);
+            *pos = 0;
+        }
+        if (*clus < 2 || *clus >= 0xfff0) return -1;
+        count = (fs->cluster_bytes - *pos) / width;
+        if (count > remaining) count = remaining;
+        if (count > limit) count = limit;
+        if (count > bank_size - addr) count = bank_size - addr;
+        if (!count || vm_bulk_read(fat16_cluster_off(fs, *clus) + *pos,
+                    bank, addr, count, format) != VM_DEVICE_OK) return -1;
+        *pos += count * width;
+        remaining -= count;
+        addr += (unsigned)count;
+        if (addr == bank_size) {
+            ++bank;
+            addr = 0;
+        }
+    }
+    return 0;
+}
+#endif
+
 /* Separate from sys1_load_and_enter so the inner STORC loop is not
  * drowning in that function's spill slots (tens of thousands of insns).
  * STORC's addr is 16-bit; walk PCB when `i` reaches bank_size (COMMAND.COM
@@ -84,7 +121,9 @@ static void load_code(Fat16Fs *fs, uint16_t *clus, uint32_t *pos,
 int sys1_load_and_enter(Fat16Fs *fs, Fat16DirEnt *ent) {
     unsigned char raw[24];
     Sys1Header hdr;
+#ifndef ROS_BULK_BOOT
     uint32_t i;
+#endif
     int n;
     uint16_t clus;
     uint32_t pos;
@@ -105,6 +144,13 @@ int sys1_load_and_enter(Fat16Fs *fs, Fat16DirEnt *ent) {
         pos = pos - fs->cluster_bytes;
     }
 
+#ifdef ROS_BULK_BOOT
+    if (load_span(fs, &clus, &pos, hdr.code_bank, hdr.bank_size, hdr.insn_count, VM_BULK_CODE_WORDS) ||
+        load_span(fs, &clus, &pos, hdr.gp_bank, hdr.bank_size, hdr.data_size, VM_BULK_OCTETS)) {
+        puts("SYS disk transfer failed");
+        return -1;
+    }
+#else
     load_code(fs, &clus, &pos, hdr.code_bank, hdr.bank_size, hdr.insn_count);
 
     i = 0;
@@ -113,6 +159,7 @@ int sys1_load_and_enter(Fat16Fs *fs, Fat16DirEnt *ent) {
         i = i + 1;
     }
 
+#endif
     ros_enter(hdr.code_bank, (unsigned)hdr.entry, hdr.gp_bank, hdr.sb_bank);
     return -1;
 }
