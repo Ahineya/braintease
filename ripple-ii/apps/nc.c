@@ -185,8 +185,8 @@ static void draw(void) {
     render_panel(0); render_panel(1);
     at(21,1); say(NORMAL); say("\033[K"); say(" Tab  Other panel     Enter  Open     Backspace  Parent     Arrows  Select");
     status(message);
-    at(23,1); say(BAR); cell(" F3/V View    F5/C Copy    F6/M Move/Rename    F7/N Mkdir    F8/D Delete",79);
-    at(24,1); say(NORMAL); say(" F10/Q Quit");
+    at(23,1); say(BAR); cell(" F3 View    F5 Copy    F6 Move/Rename    F7 Mkdir    F8 Delete    F10 Quit",79);
+    at(24,1); say(NORMAL); say("    V          C          M                 N           D             Q");
 }
 static int confirm(char *verb, char *name) {
     int c;

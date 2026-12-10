@@ -55,6 +55,14 @@ def check(vm, build, temp, disk):
     last = out.rsplit("Ripple II  /  Commander", 1)[1]
     assert "C:\\APPS\\TEXT40" in last and "> C:\\" in last and last.count("> CUBE.RXE") == 2
 
+    # Keep every function key on the bar and its letter under the command name.
+    screen = re.sub(r"\x1b\[[0-9;]*m", "", last)
+    labels, letters = re.search(r"\x1b\[23;1H([^\x1b]+)\x1b\[24;1H([^\x1b]+)", screen).groups()
+    assert len(labels) < 80 and letters.split() == list("VCMNDQ")
+    for key, name, letter in zip((3, 5, 6, 7, 8, 10),
+                                 ("View", "Copy", "Move/Rename", "Mkdir", "Delete", "Quit"), "VCMNDQ"):
+        assert f"F{key} {name}" in labels and letters[labels.index(name)] == letter
+
     # Drive the full-screen modals. Right panel starts in the shell's cwd.
     out = boot("CD MANY\nNC\n\t\x1b[18~MYDIR\n\x1b[17~NEWDIR\n"
                "\x1b[19~n\x1b[19~yqMD NEWDIR\nRD NEWDIR\n")
