@@ -1,0 +1,136 @@
+"""Boot the fork on disposable disks and check archives independently of guest FAT code."""
+import binascii
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import wave
+
+HERE = Path(__file__).resolve().parents[1]
+REFERENCE = HERE.parent / "rvm/examples/riplix16/first-42.wav"
+FIRST = bytes.fromhex("5249543100000100000203001a7c00000e00070015000000"
+                      "0100050007000700190000000000000094ed")
+
+
+def file_bytes(image, name):
+    bps, spc, reserved, fats, entries = struct.unpack_from("<HBHBH", image, 11)
+    fat_size = struct.unpack_from("<H", image, 22)[0] * bps
+    fat = image[reserved * bps:reserved * bps + fat_size]
+    root = reserved * bps + fats * fat_size
+    assert fat == image[root - fat_size:root]
+    data = root + ((entries * 32 + bps - 1) // bps) * bps
+    for pos in range(root, root + entries * 32, 32):
+        if image[pos] == 0:
+            break
+        if image[pos:pos + 11] != name:
+            continue
+        cluster, size = struct.unpack_from("<HI", image, pos + 26)
+        raw = bytearray()
+        while 2 <= cluster < 0xfff0:
+            offset = data + (cluster - 2) * bps * spc
+            raw.extend(image[offset:offset + bps * spc])
+            cluster = struct.unpack_from("<H", fat, cluster * 2)[0]
+            assert len(raw) < size + bps * spc
+        assert cluster >= 0xfff8 and len(raw) >= size
+        return raw[:size]
+    return None
+
+
+def packet(data):
+    return data + struct.pack("<H", binascii.crc_hqx(data, 0xffff))
+
+
+def recording(path, records):
+    # Use the original tape's one and zero tones to generate independent records.
+    with wave.open(str(REFERENCE), "rb") as source:
+        pcm = source.readframes(source.getnframes())
+        params = source.getparams()
+    bit_size = 147 * 2
+    leader = pcm[:300 * bit_size]
+    tones = [pcm[300 * bit_size:301 * bit_size], pcm[:bit_size]]
+    with wave.open(str(path), "wb") as out:
+        out.setparams(params)
+        for record in records:
+            out.writeframesraw(leader)
+            for byte in record:
+                bits = [0, *[(byte >> i) & 1 for i in range(8)], 1]
+                out.writeframesraw(b"".join(tones[b] for b in bits))
+
+
+def check(vm, build, temp):
+    disk = temp / "work.img"
+    def install():
+        subprocess.run(["make", "-s", "-C", HERE, "disk", f"DISK={disk}", f"BUILD={build}"], check=True)
+
+    def boot(commands, tape=None):
+        cmd = [vm, build / "bios.bin", "--disk", disk, "--jit", "--headless", "--net", "off",
+               "--recorder", "--bank-size", "64000", "--code-memory", "512000", "--memory", "4096000",
+               "--timeout", "70", "--input", commands + "EXIT\n"]
+        if tape:
+            cmd += ["--tape", tape]
+        run = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=80)
+        assert "Goodbye." in run.stdout
+        return run.stdout
+
+    install()
+    original = disk.read_bytes()
+    text = boot("TAPE GET HELLO.RXE\nTAPE GET FIRST42.RIT\nTAPE GET PASTEND.RIT\n", REFERENCE)
+    assert "File already exists" in text and "Saved FIRST42.RIT" in text and "End of tape" in text
+    saved = disk.read_bytes()
+    assert file_bytes(saved, b"FIRST42 RIT") == FIRST
+    assert file_bytes(saved, b"HELLO   RXE") == file_bytes(original, b"HELLO   RXE")
+    assert file_bytes(saved, b"PASTEND RIT") is None
+    # Simulate a disk from the previous OS release, then run the real update.
+    previous = temp / "README.TXT"
+    previous.write_bytes(b"Earlier system release")
+    subprocess.run(["node", HERE / "tools/mkfat16.mjs", "--update", "-o", disk, previous], check=True)
+    install()
+    assert file_bytes(disk.read_bytes(), b"README  TXT") == (HERE / "README.TXT").read_bytes()
+    text = boot("DIR\nTAPE GET EMPTY.RIT\nFORTH\n21 21 + .\nBYE\nHELLO\n")
+    assert re.search(r"FIRST42\s+RIT\s+42", text) and "Recorder is empty" in text
+    assert "42  ok" in text and "Hello from RXE" in text
+    assert file_bytes(disk.read_bytes(), b"FIRST42 RIT") == FIRST
+
+    # Exercise a file spanning clusters, even when the free chain is fragmented.
+    # A four-MiB FAT16 fixture uses 512-byte clusters instead of the default 2048.
+    js = """
+    import fs from 'node:fs';
+    import {fat16Image} from './tools/mkfat16.mjs';
+    const [disk, build] = process.argv.slice(1);
+    const files = ['IO.SYS', 'KERNEL.SYS', 'COMMAND.COM'].map(name => ({
+      name, data: fs.readFileSync(build + '/' + name)
+    }));
+    const image = fat16Image(files, {totalSectors: 8192, sectorsPerCluster: 1});
+    const fat = 512, bytes = image.readUInt16LE(22) * 512;
+    let endMarker = fat + 2 * bytes;
+    while (image[endMarker]) endMarker += 32;
+    image.write('PHANTOM TXT', endMarker + 32, 'ascii');
+    let free = 2;
+    while (image.readUInt16LE(fat + 2 * free)) ++free;
+    for (const base of [fat, fat + bytes]) image.writeUInt16LE(0xfff7, base + 2 * (free+1));
+    fs.writeFileSync(disk, image);
+    """
+    subprocess.run(["node", "--input-type=module", "-e", js, disk, build], cwd=HERE, check=True)
+    payload = bytes(range(256)) * 2
+    record = packet(b"RIT1" + struct.pack("<4H", 1, 2, 0x200, len(payload)//2))
+    for i in range(0, len(payload), 128):
+        record += packet(struct.pack("<H", i//128) + payload[i:i+128])
+    bad = bytearray(FIRST)
+    bad[-1] ^= 1
+    tape = temp / "three records.wav"
+    recording(tape, [bad, record, FIRST])
+    text = boot("TAPE GET BAD.RIT\nTAPE GET BANK.RIT\nTAPE GET AGAIN.RIT\nDIR\n", tape)
+    assert "Tape checksum error" in text and "Saved BANK.RIT" in text and "Saved AGAIN.RIT" in text
+    image = disk.read_bytes()
+    assert file_bytes(image, b"PHANTOM TXT") is None and "PHANTOM" not in text
+    assert file_bytes(image, b"BAD     RIT") is None
+    assert file_bytes(image, b"BANK    RIT") == record
+    assert file_bytes(image, b"AGAIN   RIT") == FIRST
+    print("Boot, RXE return, persistent disk and cassette archives verified.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="ripple-ii-test-") as temp:
+        check(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(temp))
