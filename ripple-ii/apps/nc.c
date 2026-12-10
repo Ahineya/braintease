@@ -31,10 +31,10 @@ static Panel panels[2];
 static unsigned active;
 static int held;
 static char message[320];
-#define PAPER "\033[0;37;44m"
-#define HEADER "\033[1;36;44m"
-#define FOCUS "\033[0;30;46m"
-#define BAR "\033[0;30;47m"
+#define PAPER "\033[0;38;5;195;48;5;17m"
+#define HEADER "\033[1;38;5;87;48;5;17m"
+#define FOCUS "\033[0;38;5;16;48;5;81m"
+#define BAR "\033[0;38;5;16;48;5;252m"
 #define NORMAL "\033[0m"
 
 static void say(char *s) { while (*s) putchar(*s++); }
@@ -163,7 +163,7 @@ static void render_panel(unsigned side) {
         Fat16DirEnt *e = &p->visible[i];
         at(5+i, col);
         if (idx < p->total && idx == p->pos.current)
-            say(side == active ? FOCUS : "\033[1;37;44m");
+            say(side == active ? FOCUS : HEADER);
         else say(PAPER);
         putchar(idx == p->pos.current && idx < p->total ? '>' : ' ');
         if (idx >= p->total) cell("", 38);
@@ -185,8 +185,8 @@ static void draw(void) {
     render_panel(0); render_panel(1);
     at(21,1); say(NORMAL); say("\033[K"); say(" Tab  Other panel     Enter  Open     Backspace  Parent     Arrows  Select");
     status(message);
-    at(23,1); say(BAR); cell(" F3 View    F5 Copy    F6 Move/Rename    F7 Mkdir    F8 Delete    F10 Quit",79);
-    at(24,1); say(NORMAL); say("  V           C           M                 N           D           Q");
+    at(23,1); say(BAR); cell(" F3/V View    F5/C Copy    F6/M Move/Rename    F7/N Mkdir    F8/D Delete",79);
+    at(24,1); say(NORMAL); say(" F10/Q Quit");
 }
 static int confirm(char *verb, char *name) {
     int c;
