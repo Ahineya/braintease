@@ -740,7 +740,7 @@ The tape has no list of what is on it. The recorder has a counter, and you have 
 
 >! A recording goes over whatever was there before. If you rewind and then record, the new program lands on top of the first one, and if it is longer, on the beginning of the second as well. When a cassette holds something you can't bear to lose, break off the little tab at the back. The recorder will then refuse, however nicely you ask.
 
-> Inside another computer, a cassette that you put in with `--tape` has its tab broken off already. To record a second program after the first, do it before you switch off.
+> Inside another computer, a cassette that you put in with `--tape` can only be played, as if its tab were broken off. To add something to it on another evening, use `run.command --append-tape "My first 42.wav"`. The tape is then already at the end of what you have, with RECORD pressed.
 
 ## tape-trouble | When It Doesn't Work
 
