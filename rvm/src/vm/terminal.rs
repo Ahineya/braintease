@@ -237,9 +237,9 @@ impl VM {
         let _ = io::stderr().execute(event::DisableMouseCapture);
         let _ = terminal::disable_raw_mode();
         self.terminal_raw_mode = false;
-        if self.panel.is_some() {
-            self.tty_input_enabled = false;
-        }
+        // A graphics guest can immediately request TTY input again. Its
+        // first status read must re-enable raw mode on the host terminal.
+        self.tty_input_enabled = false;
     }
 
     /// Enter TEXT40 terminal mode
@@ -296,9 +296,7 @@ impl VM {
         let _ = io::stderr().flush();
 
         self.terminal_raw_mode = false;
-        if self.panel.is_some() {
-            self.tty_input_enabled = false;
-        }
+        self.tty_input_enabled = false;
         self.terminal_saved_screen = false;
     }
 }
@@ -324,6 +322,21 @@ pub fn install_terminal_cleanup_hook() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_to_graphics_releases_the_tty_input_flag() {
+        for mode in [DISP_TTY, DISP_TEXT40] {
+            let mut vm = VM::with_memory_size(64, 4096);
+            vm.display_mode = mode;
+            vm.terminal_raw_mode = true;
+            vm.tty_input_enabled = true;
+            vm.input_buffer.push_back(b'q');
+            vm.handle_display_mode_change(DISP_RGB565_EXT).unwrap();
+            assert!(!vm.terminal_raw_mode);
+            assert!(!vm.tty_input_enabled);
+            assert_eq!(vm.input_buffer.pop_front(), Some(b'q'));
+        }
+    }
 
     #[test]
     fn terminal_mouse_packets_survive_host_event_decoding() {
