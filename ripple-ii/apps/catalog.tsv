@@ -11,6 +11,8 @@ ECHO	Console	tty_echo	Character echo. Q quits.
 LINEECHO	Console	tty_simple_echo	Line echo. Type quit and Enter.
 TTYECHO	Console	tty_interactive	Interactive echo with backspace. Q quits.
 FIVEKEYS	Console	tty_test_prepopulated	Read and print five characters.
+REDAS	Languages	redas	Red Assembly. Assemble a source file and its listing. Also runs as ASM.
+LINK	Languages	link	Link objects into a runnable .RXE program.
 BF	Languages	brainfuck	Type a Brainfuck program on one line.
 CALC	Languages	simple_forth	Tiny stack calculator. One token per line. q quits.
 FORTH	Languages	forth	Define words, use the stack and enter BYE to leave.

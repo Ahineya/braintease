@@ -2,10 +2,13 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef RIPPLE_II
 #include <unistd.h>
+#endif
 #include "tools.h"
 const char *source_file = "rcc-tools";
 unsigned long source_line;
+#ifndef RIPPLE_II
 static char *temporary, *destination;
 
 static void cleanup(void)
@@ -14,15 +17,35 @@ static void cleanup(void)
         unlink(temporary);
 }
 
+#endif
+
 void fatal(const char *format, ...)
 {
     va_list args;
+#ifdef RIPPLE_II
+    extern void _exit(int);
+    printf("%s:%lu: ", source_file, source_line);
+    va_start(args, format);
+    while (*format) {
+        if (format[0] == '%' && format[1] == 's') {
+            const char *s = va_arg(args, const char *);
+            while (*s)
+                putchar(*s++);
+            format += 2;
+        } else
+            putchar(*format++);
+    }
+    va_end(args);
+    putchar('\n');
+    _exit(1);
+#else
     fprintf(stderr, "%s:%lu: ", source_file, source_line);
     va_start(args, format);
     vfprintf(stderr, format, args);
     va_end(args);
     fputc('\n', stderr);
     exit(1);
+#endif
 }
 
 void *allocate_zeroed(size_t n)
@@ -119,6 +142,9 @@ FILE *open_input(const char *name)
 FILE *open_output(const char *name)
 {
     FILE *f;
+#ifdef RIPPLE_II
+    f = fopen(name, "wb");
+#else
     if (temporary)
         fatal("output already open");
     destination = copy_string(name);
@@ -126,6 +152,7 @@ FILE *open_output(const char *name)
     sprintf(temporary, "%s.tmp.%u", name, (unsigned)getpid());
     atexit(cleanup);
     f = fopen(temporary, "wb");
+#endif
     if (!f)
         fatal("cannot create output '%s'", name);
     return f;
@@ -135,10 +162,12 @@ void finish_output(FILE *f)
 {
     if (fflush(f) || ferror(f) || fclose(f))
         fatal("cannot write output");
+#ifndef RIPPLE_II
     if (rename(temporary, destination))
         fatal("cannot publish output '%s'", destination);
     free(temporary);
     temporary = NULL;
+#endif
 }
 
 void magic(FILE *f, const char *s)
@@ -179,7 +208,7 @@ void get_record(FILE *f, struct record *r)
 
 /* Assembly can contain millions of short lines. Keep one buffer per scan,
  * rather than allocating and freeing several buffers for every instruction. */
-char *readline(FILE *f, struct array *buffer)
+char *readline(FILE *f, struct array *buffer, bool keep_comments)
 {
     int ch;
     bool comment = false;
@@ -193,9 +222,9 @@ char *readline(FILE *f, struct array *buffer)
     while ((ch = getc(f)) != EOF && ch != '\n') {
         if (ch == ';')
             comment = true;
-        if (comment)
+        if (comment && !keep_comments)
             continue;
-        if (buffer->count == 65535UL)
+        if (!comment && buffer->count == 65535UL)
             fatal("assembly line exceeds 65535 characters");
         if (buffer->count + 1 == buffer->capacity) {
             size_t capacity = buffer->capacity * 2;

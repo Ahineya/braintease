@@ -228,14 +228,14 @@ test('CLI updates atomically with backups and skips unchanged disks', () => {
   }
 });
 
-test('extend an original work disk without relocating a visitor file', () => {
-  const files = [{ name: 'MY.RIT', data: Buffer.from('visitor recording') }];
-  const old = fat16Image(files, {totalSectors: 20480});
-  const grown = extendWorkDisk(old);
-  assert.equal(grown.length, 16 * 1024 * 1024);
-  assert.deepEqual(grown.subarray(36, old.length), old.subarray(36));
-  assert.deepEqual(grown, fat16Image(files));
-  assert.strictEqual(extendWorkDisk(grown), grown);
+test('grow both previous work disks while preserving nested guest files', () => {
+  const files = [{name: 'DEMOS/MY.RIT', data: Buffer.from('visitor recording')}];
+  const expected = fat16Image(files, {totalSectors: 65536, sectorsPerFat: 64});
+  for (const totalSectors of [20480, 32768]) {
+    const grown = extendWorkDisk(fat16Image(files, {totalSectors}));
+    assert.deepEqual(grown, expected);
+    assert.strictEqual(extendWorkDisk(grown), grown);
+  }
 });
 
 test('flat work disk migrates cataloged programs, preserves visitor files and edited INI', () => {

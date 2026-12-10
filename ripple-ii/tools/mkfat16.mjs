@@ -15,6 +15,10 @@ const MEDIA = 0xf8;
 const SECS_PER_FAT = 32;
 const TOTAL_SECS = 32768; // 16 MiB
 
+const workGeometry = {totalSectors: 65536, sectorsPerFat: 64}; // 32 MiB
+// The original editable example ended in HALT. Upgrade only the shipped bytes.
+const oldAddition = '00f88d04b9f1874f02e3d96a10375325330933211a0fa29e29e1e27f03780bee';
+
 function canon83(name) {
   const upper = name.toUpperCase();
   const extension = path.extname(upper);
@@ -206,7 +210,7 @@ export function updateFat16Image(source, files) {
     if (slot === undefined || (image.readUInt8(slot + 11) & 0x18) ||
         image.readUInt32LE(slot + 28) > 16384) return '';
     const data = fileChain(slot).map(c => image.subarray(startOf(c), startOf(c) + clusterBytes));
-    return Buffer.concat(data).toString('ascii', 0, image.readUInt32LE(slot + 28));
+    return Buffer.concat(data).toString('latin1', 0, image.readUInt32LE(slot + 28));
   }
   const legacy = new Set();
   if (files.some(f => f.migrateFromRoot)) {
@@ -240,7 +244,10 @@ export function updateFat16Image(source, files) {
         if (identical(slot, fileChain(slot), file.data)) continue;
       }
     }
-    if (target !== undefined && file.seed) continue;
+    if (target !== undefined && file.seed) {
+      if (file.name.toUpperCase() !== 'ADD42.ASM' ||
+          createHash('sha256').update(rootText('ADD42.ASM'), 'latin1').digest('hex') !== oldAddition) continue;
+    }
     const blocks = fileChain(slot);
     if (target !== undefined && identical(slot, blocks, file.data)) continue;
     for (const c of blocks) {
@@ -267,19 +274,24 @@ export function updateFat16Image(source, files) {
   return image;
 }
 
-// The original 10 MiB work disk reserved enough FAT entries for 16 MiB.
-// Extending its data area preserves every existing cluster address.
+// Move the FAT copies and data area together. All directory cluster numbers survive.
 export function extendWorkDisk(image) {
-  const oldSectors = 20480;
-  if (image.length !== oldSectors * BPS || image.readUInt16LE(11) !== BPS ||
+  const oldSectors = image.length / BPS;
+  if (![20480, 32768].includes(oldSectors) || image.readUInt16LE(11) !== BPS ||
       image[13] !== SPC || image.readUInt16LE(14) !== RESERVED || image[16] !== NUM_FATS ||
       image.readUInt16LE(17) !== ROOT_ENT || image.readUInt16LE(19) !== oldSectors ||
       image.readUInt16LE(22) !== SECS_PER_FAT || image.readUInt32LE(32) !== oldSectors ||
       image.readUInt16LE(510) !== 0xaa55) return image;
-  const grown = Buffer.alloc(TOTAL_SECS * BPS);
-  image.copy(grown);
-  grown.writeUInt16LE(TOTAL_SECS, 19);
-  grown.writeUInt32LE(TOTAL_SECS, 32);
+  const {totalSectors, sectorsPerFat} = workGeometry;
+  const grown = Buffer.alloc(totalSectors * BPS);
+  const oldFat = SECS_PER_FAT * BPS, newFat = sectorsPerFat * BPS, start = RESERVED * BPS;
+  image.copy(grown, 0, 0, start);
+  for (let i = 0; i < NUM_FATS; i++)
+    image.copy(grown, start + i * newFat, start + i * oldFat, start + (i + 1) * oldFat);
+  image.copy(grown, start + NUM_FATS * newFat, start + NUM_FATS * oldFat);
+  grown.writeUInt16LE(0, 19);
+  grown.writeUInt16LE(sectorsPerFat, 22);
+  grown.writeUInt32LE(totalSectors, 32);
   return grown;
 }
 
@@ -367,7 +379,7 @@ function main(args) {
   const install = plan ? plan.changed : files;
   if (plan && !install.length) return;
   const existing = update && fs.existsSync(output) ? fs.readFileSync(output) : undefined;
-  const image = existing ? updateFat16Image(workDisk ? extendWorkDisk(existing) : existing, install) : fat16Image(install);
+  const image = existing ? updateFat16Image(workDisk ? extendWorkDisk(existing) : existing, install) : fat16Image(install, workDisk ? workGeometry : undefined);
   if (existing?.equals(image)) {
     if (plan) plan.record();
     console.log(`unchanged ${output}`);

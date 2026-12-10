@@ -1,5 +1,7 @@
 #include <ctype.h>
+#ifndef RIPPLE_II
 #include <errno.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "tools.h"
@@ -35,7 +37,25 @@ static struct assembly_symbol *symbol_buckets[4096];
 static struct array symbols;
 static unsigned long code_count, data_count, data_extent;
 static bool data_section, emit_records;
-static FILE *object_output;
+static FILE *object_output, *listing;
+static const char *listing_source;
+
+static void list_hex(unsigned long n, unsigned digits)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    while (digits) {
+        digits--;
+        putc(hex[(n >> (digits * 4)) & 15], listing);
+    }
+}
+
+static void list_source(void)
+{
+    if (listing_source)
+        fputs(listing_source, listing);
+    listing_source = NULL;
+    putc('\n', listing);
+}
 static struct symbol_prefix *prefixes;
 
 union symbol_cell {
@@ -116,6 +136,9 @@ static struct assembly_symbol *intern_symbol(const char *text)
 
 static long parse_integer(const char *s)
 {
+#ifdef RIPPLE_II
+    return tool_integer(s);
+#else
     char *end;
     long n;
     errno = 0;
@@ -123,6 +146,7 @@ static long parse_integer(const char *s)
     if (!*s || *end || errno == ERANGE)
         fatal("invalid integer '%s'", s);
     return n;
+#endif
 }
 
 static unsigned parse_register(const char *s)
@@ -151,7 +175,20 @@ static unsigned parse_register(const char *s)
 
 static void emit_record(struct record *r)
 {
-    if (emit_records)
+    if (listing) {
+        fputs("I ", listing);
+        list_hex(code_count, 6);
+        putc(' ', listing);
+        list_hex(r->op, 4);
+        putc(' ', listing);
+        list_hex(r->a, 4);
+        putc(' ', listing);
+        list_hex(r->b, 4);
+        putc(' ', listing);
+        list_hex(r->c, 4);
+        fputs(r->kind ? " R  " : "    ", listing);
+        list_source();
+    } else if (emit_records)
         put_record(object_output, r);
     code_count++;
 }
@@ -167,9 +204,11 @@ static void emit_nop(void)
 static void reserve_payload(unsigned count)
 {
     struct record bridge = {0};
+    const char *source = listing_source;
     unsigned at = (unsigned)((code_count & CHUNK_MASK));
     if (at + count <= PAYLOAD)
         return;
+    listing_source = NULL; /* Padding precedes the source instruction in the listing. */
     while ((code_count & CHUNK_MASK) < PAYLOAD)
         emit_nop();
     bridge.op = OP_JAL;
@@ -178,6 +217,7 @@ static void reserve_payload(unsigned count)
     bridge.value = (code_count & ~CHUNK_MASK) + CHUNK;
     emit_record(&bridge);
     emit_nop();
+    listing_source = source;
 }
 
 static void parse_reference(struct record *r, char *text, unsigned kind)
@@ -465,12 +505,30 @@ static void scan_assembly(FILE *f, bool data_output)
     data_section = false;
     if (fseek(f, 0, SEEK_SET))
         fatal("assembly input must be seekable");
-    while ((s = readline(f, &line_buffer)))
+    while ((s = readline(f, &line_buffer, listing != NULL))) {
+        unsigned long offset = data_count;
+        char *original = listing ? copy_string(s) : NULL;
+        char *comment = strchr(s, ';');
+        if (comment)
+            *comment = 0;
+        listing_source = original;
         parse_line(s, data_output);
+        if (listing_source) {
+            if (data_count != offset) {
+                fputs("D ", listing);
+                list_hex(offset, 6);
+                fputs("                        ", listing);
+            } else
+                fputs("                                ", listing);
+            list_source();
+        }
+        if (original)
+            free(original);
+    }
     free(line_buffer.data);
     if (ferror(f))
         fatal("cannot read assembly input");
-    if (!data_output && code_count)
+    if (!listing && !data_output && code_count)
         while ((code_count & CHUNK_MASK))
             emit_nop();
 }
@@ -494,7 +552,7 @@ static void write_symbol(struct assembly_symbol *n)
 
 int assembler(int argc, char **argv)
 {
-    const char *input = NULL, *dest = NULL;
+    const char *input = NULL, *dest = NULL, *list_path = NULL;
     FILE *f;
     size_t i;
     unsigned long ns = 0, ne = 0;
@@ -502,13 +560,17 @@ int assembler(int argc, char **argv)
     for (i = 1; i < (size_t)argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < (size_t)argc)
             dest = argv[++i];
+        else if (!strcmp(argv[i], "-l") && i + 1 < (size_t)argc)
+            list_path = argv[++i];
         else if (argv[i][0] == '-' || input)
-            fatal("usage: rcc-as [-o OBJECT] ASSEMBLY");
+            fatal("usage: rcc-as [-o OBJECT] [-l LISTING] ASSEMBLY");
         else
             input = argv[i];
     }
     if (!input || !dest || !strcmp(input, dest))
         fatal("assembly input and separate -o output are required");
+    if (list_path && (!strcmp(list_path, input) || !strcmp(list_path, dest)))
+        fatal("listing requires a separate output");
     source_file = input;
     f = open_input(input);
     /* Scan 1 assigns addresses and collects forward references. */
@@ -543,7 +605,22 @@ int assembler(int argc, char **argv)
     emit_records = true;
     scan_assembly(f, false);
     scan_assembly(f, true);
-    fclose(f);
     finish_output(object_output);
+    if (list_path) {
+        listing = open_output(list_path);
+#ifdef RIPPLE_II
+        fputs("RedAs / Red Assembly  ", listing);
+#else
+        fputs("Ripple assembly listing  ", listing);
+#endif
+        fputs(input, listing);
+        fputs("\nSection offsets in hex. R = operand resolved by LINK.\n"
+              "  Offset   Op    A    B    C    Source\n",
+              listing);
+        scan_assembly(f, false);
+        finish_output(listing);
+        listing = NULL;
+    }
+    fclose(f);
     return 0;
 }

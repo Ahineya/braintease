@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "tools.h"
+#ifdef RIPPLE_II
+#include "sys.h"
+#endif
 static struct array objects;
 static unsigned long total_code, total_data, dispatcher;
 static struct array initializers;
@@ -170,9 +173,13 @@ static void resolve(struct object *o, struct record *r)
             t.value = dispatcher;
         } else if (!strcmp(name, "__rcc_layout_stack_bank") ||
                    !strcmp(name, "__rcc_layout_heap_bank")) {
+#ifdef RIPPLE_II
+            unsigned long stack = ROS_SB_APP;
+#else
             unsigned long stack = 1 + (total_data + BANK - 1) / BANK;
             if (stack < 2)
                 stack = 2;
+#endif
             if (r->kind != RDATA || r->op != OP_LI)
                 fatal("layout constant requires LI");
             r->b = (unsigned)(!strcmp(name, "__rcc_layout_stack_bank") ? stack
@@ -218,9 +225,12 @@ static void resolve(struct object *o, struct record *r)
             fatal("data relocation names code or invalid data");
         if (r->op != OP_LI)
             fatal("data projection requires LI");
-        if (r->kind == RDBANK)
+        if (r->kind == RDBANK) {
             r->b = (unsigned)(location / BANK);
-        else if (r->kind == RDOFF)
+#ifdef RIPPLE_II
+            r->b += ROS_GP_APP;
+#endif
+        } else if (r->kind == RDOFF)
             r->b = (unsigned)(location % BANK);
         else {
             if (location >= BANK)
@@ -477,6 +487,10 @@ int linker(int argc, char **argv)
     }
     select_objects();
     layout();
+#ifdef RIPPLE_II
+    if (total_data > BANK || total_code > 3UL * BANK)
+        fatal("program exceeds the rOS application banks");
+#endif
     if (!find(entry, &t, true) || t.kind)
         fatal("undefined code entry '%s'", entry);
     entry_at = t.object->base + t.value;

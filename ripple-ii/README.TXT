@@ -4,6 +4,9 @@ Try these commands:
   APPS             Browse the program catalog. Space pages, Q leaves.
   NC               Open the two-panel file manager. Tab swaps panels; Q quits.
   RIFT ADD42.ASM   Edit the sample. Press i to type, Esc, F2 to save, q to quit.
+  REDAS ADD42.ASM  Red Assembly. Make ADD42.RPO and ADD42.LST. ASM also works.
+  TYPE ADD42.LST   See the instruction words alongside the source.
+  LINK ADD42.RPO   Make ADD42.RXE. Type ADD42 to run it and return to DOS.
   DIR              List files on this disk.
   DIR \APPS        List the five program folders.
   PATH             Show the executable search path from C:\ROS.INI.

@@ -93,6 +93,9 @@ def check(vm, build, temp):
     assert "42  ok" in text and "Hello from RXE" in text
     assert file_bytes(disk.read_bytes(), b"FIRST42 RIT") == FIRST
 
+    from test_devtools import check as check_devtools
+    check_devtools(vm, build, temp, disk)
+
     from test_nc import check as check_nc
     nc_disk = temp / "commander.img"
     nc_disk.write_bytes(disk.read_bytes())

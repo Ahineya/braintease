@@ -2,7 +2,11 @@
 #define RCC_PORTABLE_ASM_TOOLS_H
 #include <stdbool.h>
 #include <stddef.h>
+#ifdef RIPPLE_II
+#include "tool_io.h"
+#else
 #include <stdio.h>
+#endif
 
 struct array {
     void *data;
@@ -26,7 +30,7 @@ FILE *open_output(const char *);
 void finish_output(FILE *);
 void magic(FILE *, const char *);
 /* Reuses caller-owned storage; the returned line is valid until the next read. */
-char *readline(FILE *, struct array *);
+char *readline(FILE *, struct array *, bool keep_comments);
 char *trim(char *);
 /* Every object is independently packed into 256-instruction chunks. Payload
  * occupies 0..253; an inserted non-linking jump at 254 crosses to the next

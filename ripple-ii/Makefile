@@ -34,6 +34,29 @@ $(BUILD)/ROS.INI: $(CATALOG)
 	@mkdir -p "$(@D)"
 	@python3 tools/catalog.py ini > "$@"
 
+PORTABLE := $(ROOT)/rcc-portable/asm
+$(BUILD)/portable/%.asm: $(PORTABLE)/%.c $(PORTABLE)/tools.h $(HEADERS) $(RCC) Makefile
+	@mkdir -p "$(@D)"
+	$(RCC) compile "$<" -o "$@" --bank-size 64000 -D RIPPLE_II=1 $(INCLUDES)
+$(BUILD)/apps/redas.asm $(BUILD)/apps/link.asm $(BUILD)/sdk/tool_io.asm: APP_FLAGS := -D RIPPLE_II=1 -I $(PORTABLE)
+$(BUILD)/apps/redas.asm $(BUILD)/apps/link.asm $(BUILD)/sdk/tool_io.asm: $(PORTABLE)/tools.h
+TOOL_IO := $(BUILD)/sdk/tool_io.pobj $(BUILD)/portable/common.pobj
+$(BUILD)/REDAS.RXE: $(BUILD)/portable/assemble.pobj $(TOOL_IO)
+$(BUILD)/LINK.RXE: $(BUILD)/portable/link.pobj $(TOOL_IO)
+HOSTCC ?= cc
+ifeq ($(shell uname -s),Darwin)
+HOSTCC := xcrun --sdk macosx clang
+HOSTFLAGS := -isysroot $(shell xcrun --sdk macosx --show-sdk-path)
+endif
+$(BUILD)/bootstrap-as: $(wildcard $(PORTABLE)/*.c) $(PORTABLE)/tools.h
+	@mkdir -p "$(@D)"
+	$(HOSTCC) $(HOSTFLAGS) -std=c99 -O2 $(filter %.c,$^) -o "$@"
+$(BUILD)/ENTRY.ASM: sdk/entry.asm sdk/int21.asm
+	@mkdir -p "$(@D)"
+	cat $^ > "$@"
+$(BUILD)/ENTRY.RPO: $(BUILD)/ENTRY.ASM $(BUILD)/bootstrap-as
+	$(BUILD)/bootstrap-as assemble "$<" -o "$@"
+
 INI := $(ROOT)/libraries/ini
 $(BUILD)/ini.asm: $(INI)/ini.c $(INI)/ini.h $(RCC) Makefile
 	@mkdir -p "$(@D)"
@@ -61,8 +84,8 @@ FILES := $(SYSTEM) $(PROGRAMS)
 .PRECIOUS: $(BUILD)/%.asm
 .DELETE_ON_ERROR:
 
-disk: images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) samples/ADD42.ASM
+disk: $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM
 
 test: images $(BUILD)/FSCHECK.RXE $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs

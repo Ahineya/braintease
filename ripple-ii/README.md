@@ -16,10 +16,10 @@ From the repository root on macOS or Linux, run
 ```
 
 The launcher builds any missing tools with Cargo, assembles the system, and
-boots `ripple-ii/media/work.img`. It needs Python 3, Make and Node.js.
-The drive is a 16 MiB FAT16 volume. The launcher extends the original 10 MiB
-work disk on its first collection update. Visitor files keep their cluster
-addresses, and the installer keeps the previous disk as a backup.
+boots `ripple-ii/media/work.img`. It needs Python 3, Make, Node.js and a host C compiler.
+The drive is a 32 MiB FAT16 volume. The launcher grows earlier 10 and 16 MiB
+work disks when installing the tools. Visitor files keep their cluster
+numbers, and the installer keeps the previous disk as a backup.
 `EXIT` shuts down the guest. Use `--disk PATH` to boot an existing alternate
 image with its own files. Relative paths are resolved from the caller's directory.
 
@@ -106,6 +106,33 @@ discard edits. F1 shows the keys. Starting `RIFT` without a filename opens
 a blank document and F2 asks for its name. The editor uses the existing Rift
 text engine for editing, rendering, search and undo. The rOS frontend works
 on one document on the guest disk.
+
+### Assemble and link inside DOS
+
+At the root prompt, edit the second 21 in the ADDI instruction with Rift, save,
+and return to DOS. Build and run the program on the same disk:
+
+```text
+REDAS ADD42.ASM
+TYPE ADD42.LST
+LINK ADD42.RPO
+ADD42
+```
+
+The original prints `*` (ASCII 42). Changing the immediate to 22 prints `+`
+(ASCII 43). In the listing the final word of ADDI changes from 0015 to 0016.
+The listing shows hexadecimal offsets relative to the object's code or data,
+the four instruction words, labels and source comments. R marks operands
+that LINK resolves. The editable example is in the root. The SDK keeps a
+distribution copy in `\SDK\ADD42.ASM`.
+
+RedAs (Red Assembly) writes an RPO1 object and listing beside the source.
+Both `REDAS` and its short name `ASM` run the same guest assembler. LINK accepts a main
+object followed by additional .RPO objects and optional .RPA libraries, and
+writes a same-stem .RXE beside the main object. Define the label `start` and
+end your routine with RET. LINK includes `\SDK\ENTRY.RPO`, which calls
+`start` and returns to DOS through INT21. Save RA and RAB around nested CALLs.
+Both tools run as guest RXEs using the portable toolchain and the rOS file API.
 
 ### Guest command-line arguments
 
