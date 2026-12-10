@@ -70,6 +70,9 @@ statement:
     LI A0, flow_text_20
     CALL keyword
     BNE RV0, R0, do_new
+    LI A0, exec_keyword
+    CALL keyword
+    BNE RV0, R0, do_exec
     LI A0, flow_text_21
     CALL keyword
     BNE RV0, R0, do_files
@@ -1143,3 +1146,124 @@ flow_text_32:
 ; 'STEP'
 flow_text_33:
     .word 83,84,69,80,0
+
+; EXEC command$ [, result]. Stage the shell request, then yield the RXE slot.
+; The resident shell preserves the live code and D32..38, including the
+; program, stack, variables, arrays, strings and the DOS argument block.
+.code
+do_exec:
+    CALL string_expr
+    STORE RV0, SB, SP
+    ADDI SP, SP, 1
+    LI A0, 14
+    LI A1, exec_context
+    CALL service
+    BLT RV0, R0, disk_error
+    ADDI SP, SP, -1
+    LOAD T0, SB, SP
+    LI T1, exec_context
+    ADDI T1, T1, 257
+    LI T2, 37
+    LOAD T3, T2, T0
+    BEQ T3, R0, syntax
+exec_copy:
+    LOAD T3, T2, T0
+    STORE T3, GP, T1
+    ADDI T0, T0, 1
+    ADDI T1, T1, 1
+    BNE T3, R0, exec_copy
+
+    LI T1, exec_result
+    STORE R0, GP, T1
+    LI A0, 44
+    CALL take
+    BEQ RV0, R0, exec_end_args
+    CALL is_string
+    BNE RV0, R0, syntax
+    CALL lvalue
+    LI T1, exec_result
+    STORE RV0, GP, T1
+exec_end_args:
+    CALL end_required
+    LI T1, exec_context
+    ADDI T1, T1, 514
+    LI T0, 7
+    STORE T0, GP, T1
+    ADDI T1, T1, 1
+    LI T0, %bank(exec_resume)
+    STORE T0, GP, T1
+    ADDI T1, T1, 1
+    LI T0, %offset(exec_resume)
+    STORE T0, GP, T1
+    LI A0, 16
+    LI A1, exec_context
+    CALL service
+    BLT RV0, R0, disk_error
+    LI T0, exec_registers
+    STORE SP, GP, T0
+    ADDI T0, T0, 1
+    STORE FP, GP, T0
+    ADDI T0, T0, 1
+    STORE S0, GP, T0
+    ADDI T0, T0, 1
+    STORE S1, GP, T0
+    ADDI T0, T0, 1
+    STORE S2, GP, T0
+    ADDI T0, T0, 1
+    STORE S3, GP, T0
+    LI A1, 0
+    BEQ R0, R0, dos_exit
+exec_resume:
+    LI T0, exec_registers
+    LOAD SP, GP, T0
+    ADDI T0, T0, 1
+    LOAD FP, GP, T0
+    ADDI T0, T0, 1
+    LOAD S0, GP, T0
+    ADDI T0, T0, 1
+    LOAD S1, GP, T0
+    ADDI T0, T0, 1
+    LOAD S2, GP, T0
+    ADDI T0, T0, 1
+    LOAD S3, GP, T0
+    LI A0, 14
+    LI A1, exec_context
+    CALL service
+    BLT RV0, R0, disk_error
+    LI T0, exec_context
+    ADDI T0, T0, 513
+    LOAD RV0, GP, T0
+    LI RV1, 0
+    LI T1, exec_result
+    LOAD T0, GP, T1
+    BEQ T0, R0, exec_check
+    CALL store_number
+    BEQ R0, R0, stmt_done
+exec_check:
+    BEQ RV0, R0, stmt_done
+    STORE RV0, SB, SP
+    ADDI SP, SP, 1
+    LI A0, exec_exit_text
+    CALL say
+    ADDI SP, SP, -1
+    LOAD RV0, SB, SP
+    LI RV1, 0
+    CALL number_out
+    CALL newline
+    LI A0, exec_failed
+    BEQ R0, R0, fail
+
+.data
+exec_registers:
+    .space 6
+exec_result:
+    .space 1
+exec_context:
+    .space 1090
+exec_keyword:
+    .word 69,88,69,67,0
+; Child exit status
+exec_exit_text:
+    .word 67,104,105,108,100,32,101,120,105,116,32,115,116,97,116,117,115,32,0
+exec_failed:
+    .word 69,88,69,67,32,102,97,105,108,101,100,0

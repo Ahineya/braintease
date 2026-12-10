@@ -1,0 +1,12 @@
+10 REM Rebuild the interpreter from the RedAs sources in this directory.
+20 DATA "BASIC","FLOW","EVAL","NUMBERS","DISK","STRINGS","MATH"
+30 OBJECTS$=""
+40 FOR I=1 TO 7
+50 READ MODULE$
+60 PRINT "Assembling ";MODULE$;".ASM"
+70 EXEC "REDAS "+MODULE$+".ASM"
+80 OBJECTS$=OBJECTS$+" "+MODULE$+".RPO"
+90 NEXT I
+100 PRINT "Linking BASIC.RXE"
+110 EXEC "LINK"+OBJECTS$
+120 PRINT "Built BASIC.RXE"

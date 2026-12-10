@@ -69,6 +69,13 @@ unsigned int21_dispatch(unsigned ah, unsigned a1, unsigned a2, unsigned a3) {
     return (unsigned)-1;
 }
 
+/* The shell has restored a suspended RXE's instructions and private data.
+ * Its continuation reinstates the application's stack and saved registers. */
+int k_resume(unsigned bank, unsigned pc) {
+    ros_save_and_enter(bank, pc, ROS_GP_APP, ROS_SB_APP);
+    return (int)ros_take_status();
+}
+
 int k_exit(int status) {
     ros_set_status((unsigned)status);
     return 0;

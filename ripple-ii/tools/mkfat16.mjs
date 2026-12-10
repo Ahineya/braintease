@@ -16,8 +16,11 @@ const SECS_PER_FAT = 32;
 const TOTAL_SECS = 32768; // 16 MiB
 
 const workGeometry = {totalSectors: 65536, sectorsPerFat: 64}; // 32 MiB
-// The original editable example ended in HALT. Upgrade only the shipped bytes.
-const oldAddition = '00f88d04b9f1874f02e3d96a10375325330933211a0fa29e29e1e27f03780bee';
+// Upgrade out-of-date source only when the visitor still has the shipped bytes.
+const oldSeedHashes = new Map([
+  ['ADD42.ASM', '00f88d04b9f1874f02e3d96a10375325330933211a0fa29e29e1e27f03780bee'],
+  ['BASIC/FLOW.ASM', '9ba31bc1b87989457421f84acc81fbd9fb6a0a6e7ca16930468dd3bf37cd84cb'],
+]);
 
 function canon83(name) {
   const upper = name.toUpperCase();
@@ -244,11 +247,19 @@ export function updateFat16Image(source, files) {
         if (identical(slot, fileChain(slot), file.data)) continue;
       }
     }
-    if (target !== undefined && file.seed) {
-      if (file.name.toUpperCase() !== 'ADD42.ASM' ||
-          createHash('sha256').update(rootText('ADD42.ASM'), 'latin1').digest('hex') !== oldAddition) continue;
-    }
     const blocks = fileChain(slot);
+    if (target !== undefined && file.seed) {
+      const oldHash = oldSeedHashes.get(file.name.toUpperCase());
+      if (!oldHash) continue;
+      const hash = createHash('sha256');
+      let remaining = image.readUInt32LE(slot + 28);
+      for (const c of blocks) {
+        const bytes = Math.min(clusterBytes, remaining);
+        hash.update(image.subarray(startOf(c), startOf(c) + bytes));
+        remaining -= bytes;
+      }
+      if (hash.digest('hex') !== oldHash) continue;
+    }
     if (target !== undefined && identical(slot, blocks, file.data)) continue;
     for (const c of blocks) {
       if (released.has(c)) throw new Error('Shared file cluster chain');

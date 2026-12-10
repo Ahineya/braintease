@@ -29,4 +29,5 @@ Escape returns from graphics and network programs to DOS.
   \BASIC\LOUT      Play the Rockwell paper-tape edition of Lights Out.
   \BASIC\SORT      Run the translated AhiBasic bubble sort.
   \BASIC\SHELF \APPS   Run a BASIC directory-listing script.
+  CD \BASIC, then BUILD   Rebuild BASIC with its own BASIC script.
   TYPE \BASIC\GUIDE.TXT   Edit, run, save, or rebuild BASIC inside rOS.

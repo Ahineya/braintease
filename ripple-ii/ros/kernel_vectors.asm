@@ -23,6 +23,9 @@ k_exit_vec:
 k_tape_get_vec:
     JAL R0, R0, k_tape_get
 
+k_resume_vec:
+    JAL R0, R0, k_resume
+
 int21_handler:
     STORE RA, SB, SP
     ADDI SP, SP, 1

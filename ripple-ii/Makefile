@@ -145,7 +145,7 @@ $(BUILD)/IO.SYS: $(BUILD)/ros/io_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj $(DRIVE
 $(BUILD)/KERNEL.SYS: $(BUILD)/ros/kernel_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj $(DRIVERS) $(addprefix $(BUILD)/ros/,io_disk.pobj bootmsg.pobj kernel.pobj files.pobj newfile.pobj tape.pobj tape_io.pobj) $(LOADER) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f sys $(LDFLAGS) --code-bank-base 2 --gp-bank 4 --sb-bank 2 -o "$@"
 
-$(BUILD)/COMMAND.COM: $(BUILD)/sdk/crt0_sys.pobj $(BUILD)/ini.pobj $(DOS_IO) $(addprefix $(BUILD)/ros/,bootmsg.pobj kernel_api.pobj util.pobj shell.pobj) $(FORMAT) $(RLINK)
+$(BUILD)/COMMAND.COM: $(BUILD)/sdk/crt0_sys.pobj $(BUILD)/ini.pobj $(DOS_IO) $(addprefix $(BUILD)/ros/,bootmsg.pobj kernel_api.pobj swap.pobj swap_words.pobj util.pobj shell.pobj) $(FORMAT) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f sys $(LDFLAGS) --code-bank-base 3 --gp-bank 6 --sb-bank 7 -o "$@"
 
 # Archive members are extracted only for symbols an application uses.

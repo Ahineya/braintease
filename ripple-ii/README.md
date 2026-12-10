@@ -142,9 +142,13 @@ A saved program also runs from DOS by name or through PATH. DOS looks
 for an extensionless executable, RXE, COM, then BAS within each directory.
 A script can read arguments with `ARGC` and `ARG$(n)`, enumerate a folder
 with `FILES`, and call the rOS file services with `MKDIR` and `COPY`.
+`EXEC command$` runs a guest executable or BASIC script and stops on failure.
+`EXEC command$,RC` puts the signed exit status in RC and continues.
 
 The installed BASIC.RXE is itself assembled and linked by **guest RedAs and
 LINK** on a disposable boot volume. The editable modules ship in `\BASIC`.
+From that directory, run `BUILD` to rebuild all seven modules and link
+`BASIC.RXE`. Then run `BASIC.RXE SORT.BAS` to try the result.
 [The guest guide](basic/GUIDE.TXT) includes the complete rebuild, the
 fixed-point numeric limits, and an exercise changing the READY prompt.
 The sample listings in [basic/examples](basic/examples) include the
@@ -184,6 +188,13 @@ a path with a slash selects the root, and a relative path uses the request's
   path and a private resume cookie, then return. COMMAND.COM loads the child,
   then reloads its caller with the saved cookie and child's exit status. The
   guest runs one application at a time. NC uses this for launching files.
+- A caller can instead set `FS_CONTEXT_EXEC` with a command line and a
+  `RosExecCookie`, then exit. The shell saves the loaded instructions and
+  the indicated consecutive data banks starting at D32, runs the child,
+  and restores the caller at its continuation. D8 through D31 hold suspended
+  images, including nested calls, until the children return. The continuation
+  restores its own stack and registers and reads the child status from the
+  context. BASIC uses this even when LINK replaces its running RXE on disk.
 
 | Try | What to do |
 | --- | --- |

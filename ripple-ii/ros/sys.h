@@ -54,6 +54,7 @@
 #define K_SLOT_EXIT 7
 #define K_SLOT_INT21 8
 #define K_SLOT_TAPE_GET 9
+#define K_SLOT_RESUME 10
 
 #define INT21_BREAK   0x0B  /* Poll for Ctrl-C, retaining ordinary input. */
 #define INT21_GETCHAR 0x01

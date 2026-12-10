@@ -42,10 +42,28 @@ calling directory. For example, save this in a file called BACKUP.BAS:
 
 Try BACKUP SQUARES.BAS SQUARES.BAK at the DOS prompt.
 
+EXEC runs a DOS program or another BASIC script and continues on return.
+Use the same command line you would type at DOS, including arguments.
+The child uses the current directory and PATH. Variables and loops survive.
+A nonzero exit stops the script at the EXEC line. To handle it yourself:
+
+  10 EXEC "REDAS ADD42.ASM",RC
+  20 IF RC<>0 THEN PRINT "Assembly failed":END
+  30 EXEC "LINK ADD42.RPO"
+
 Rebuild the interpreter from DOS
 -------------------------------
-The source files are ordinary RedAs assembly. Assemble each to get
-an object and a listing. LINK supplies the rOS startup object.
+BUILD.BAS drives RedAs and LINK from BASIC. At DOS type:
+
+  CD \BASIC
+  BUILD
+  BASIC.RXE SORT.BAS
+
+SORT should print 1, 3, 4, 5, 6, 7 on separate lines. Use TYPE BUILD.BAS
+to read the build script. Each module gets its own object and listing.
+If assembly fails, correct the source in Rift and type BUILD again.
+
+The equivalent steps by hand are:
 
   CD \BASIC
   REDAS BASIC.ASM
@@ -60,7 +78,7 @@ an object and a listing. LINK supplies the rOS startup object.
 
 This produces C:\BASIC\BASIC.RXE. Try changing your own READY prompt:
 RIFT BASIC.ASM, search for 82,69,65,68,89,10,0 and insert 63, before 82.
-Save, run REDAS BASIC.ASM, repeat LINK, and launch BASIC here. You will
+Save, type BUILD at DOS, then launch BASIC.RXE here. You will
 see ?READY. DOS keeps the distribution interpreter in \APPS\LANG.
 
 This edition accepts numbered programs and the core vocabulary emitted

@@ -44,3 +44,8 @@ k_tape_get:
     LI T0, 2
     LI T1, 9
     JALR R0, T0, T1
+
+k_resume:
+    LI T0, 2
+    LI T1, 10
+    JALR R0, T0, T1

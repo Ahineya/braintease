@@ -1,5 +1,6 @@
 #include "files.h"
 #include "arguments.h"
+#include "sys.h"
 #include "newfile.h"
 #include "disk.h"
 #include <ctype.h>
@@ -114,6 +115,12 @@ static int copy_contents(NewFile *dest, Fat16DirEnt *src) {
     return file_publish(dest);
 }
 
+static int terminated_path(const char *s) {
+    unsigned i;
+    for (i = 0; i < ROS_PATH; ++i) if (!s[i]) return 1;
+    return 0;
+}
+
 int fs_request(RosFile *q) {
     Fat16Fs fs;
     NewFile from, to;
@@ -122,8 +129,17 @@ int fs_request(RosFile *q) {
     int rc, exists;
     if (op == ROS_ARGS_VECTOR) return startup_vector((RosStartup *)q);
     if (op >= ROS_ARGS_GET && op <= ROS_ARGS_GET_CHILD) return argument_request((RosArguments *)q);
-    if (op == FS_CONTEXT_GET || op == FS_CONTEXT_SET) {
-        if (op == FS_CONTEXT_SET) memcpy(&session, q, sizeof(session));
+    if (op == FS_CONTEXT_GET || op == FS_CONTEXT_SET || op == FS_CONTEXT_EXEC) {
+        if (op == FS_CONTEXT_EXEC) {
+            RosContext *ctx = (RosContext *)q;
+            RosExecCookie *frame = (RosExecCookie *)ctx->cookie;
+            if (writing) return FS_BUSY;
+            if (!ctx->child[0] || !terminated_path(ctx->child) || !terminated_path(ctx->cwd) ||
+                frame->resume_bank < ROS_IMEM_APP || frame->resume_bank >= 8 ||
+                frame->resume_pc >= 64000U || frame->data_banks < 2 ||
+                frame->data_banks > 32) return FS_RANGE;
+        }
+        if (op != FS_CONTEXT_GET) memcpy(&session, q, sizeof(session));
         else memcpy(q, &session, sizeof(session));
         return 0;
     }

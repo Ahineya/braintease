@@ -65,9 +65,27 @@ def check(vm, build, temp, master):
     assert '10 PRINT "ANSWER ";21+22' in out, out
     # Rebuild a visitor's *edited* interpreter, using Rift and the shipped sources.
     modules = ("BASIC", "FLOW", "EVAL", "NUMBERS", "DISK", "STRINGS", "MATH")
-    out = boot([r"CD \BASIC", "RIFT BASIC.ASM", "/82,69,65,68,89,10,0\ri63,\x1b:wq\r"
-                + "REDAS BASIC.ASM", *[f"REDAS {m}.ASM" for m in modules[1:]],
-                "LINK " + " ".join(m + ".RPO" for m in modules), "BASIC", "PRINT 21+21", "BYE"])
-    assert all(f"RedAs wrote {m}.RPO and {m}.LST." in out for m in modules), out[-1000:]
-    assert "Wrote BASIC.RXE." in out and "\n 42 \n?READY" in out, out[-1000:]
+    out = boot([r"CD \BASIC", "RIFT BASIC.ASM", "/82,69,65,68,89,10,0\ri63,\x1b:wq\rBUILD",
+                "BASIC", "PRINT 21+21", "BYE", "BASIC SORT.BAS", r"COPY BASIC.RXE \FIRST.RXE"])
+    assert all(f"RedAs wrote {m}.RPO and {m}.LST." in out for m in modules), out[-1200:]
+    assert "Built BASIC.RXE" in out and "\n 42 \n?READY" in out and "\n 7 \n" in out, out[-1200:]
+    # Rebuild the running image itself. Its code must still return to the next BASIC line.
+    out = boot([r"CD \BASIC", "BASIC BUILD.BAS", r"COPY BASIC.RXE \KEEP.RXE"])
+    assert "Built BASIC.RXE" in out, out[-1200:]
+    keep = file_bytes(disk.read_bytes(), b"KEEP    RXE")
+    assert keep and keep == file_bytes(disk.read_bytes(), b"FIRST   RXE")
+    # Bad source with an old .RPO present must never reach LINK or touch the executable.
+    out = boot([r"CD \BASIC", "RIFT FLOW.ASM", "iBOGUS\r\x1b:wq\rBUILD",
+                r"COPY BASIC.RXE \AFTER.RXE"])
+    assert "unknown instruction 'BOGUS'" in out and "?EXEC failed in line 70" in out, out[-1000:]
+    assert "Linking BASIC.RXE" not in out and file_bytes(disk.read_bytes(), b"AFTER   RXE") == keep
+    # Preserve FOR, GOSUB, DATA, aggregate values and argument state across nested EXECs.
+    out = boot(["BASIC", '10 PRINT ARG$(1)', '20 EXEC "HELLO"', 'SAVE CHILD.BAS', "NEW",
+                '10 DIM S$(1):S$(1)="saved":DATA 7,8', '20 FOR I=1 TO 2:GOSUB 100:NEXT I',
+                '30 PRINT S$(1);ARG$(1):END', '100 EXEC "CHILD "+CHR$(34)+"two words"+CHR$(34)',
+                '110 READ V:PRINT V:RETURN', 'SAVE PARENT.BAS', 'BYE', 'PARENT works',
+                'BASIC', 'EXEC "MISSING",RC:PRINT RC', 'PRINT 1+1', 'BYE'])
+    assert out.count("Hello from RXE") == 2 and out.count("\ntwo words\n") == 2, out[-1500:]
+    assert "savedworks" in out and "\n 7 \n" in out and "\n 8 \n" in out, out[-1500:]
+    assert "Bad command or file name" in out and "\n-3 \n" in out and "\n 2 \n" in out, out[-1000:]
     print("Guest BASIC, translated sort, both Lights Out listings, Rift editing, persistence and DOS scripts verified.")

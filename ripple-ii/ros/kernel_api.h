@@ -3,6 +3,7 @@
 
 int k_tape_get(unsigned cwd, const char *name);
 int k_exec(char *path);
+int k_resume(unsigned bank, unsigned pc);
 int k_exit(int status);
 
 #endif
