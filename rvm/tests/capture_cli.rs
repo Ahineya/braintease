@@ -152,3 +152,59 @@ fn invalid_display_initialization_cannot_report_a_successful_capture() {
     assert!(!f.0.join("invalid.png").exists());
     assert!(String::from_utf8_lossy(&result.stderr).contains("nonzero"));
 }
+
+#[test]
+fn append_tape_starts_at_the_last_sample_and_preserves_existing_recordings() {
+    use rvm::cassette::Recorder;
+
+    let f = Fixture::new();
+    scene(&f);
+    let name = "My demos.wav";
+    let path = f.0.join(name);
+    assert!(!f.run(&["--append-tape", name]).status.success());
+    assert!(!path.exists());
+
+    let first = include_bytes!("../examples/riplix16/first-42.wav");
+    fs::write(&path, first).unwrap();
+    assert!(f.run(&["--append-tape", name]).status.success());
+    for flags in [
+        &["--record-tape", name][..],
+        &["--append-tape", name, "--tape", name],
+        &["--append-tape", name, "--audio-wav", name],
+    ] {
+        assert!(!f.run(flags).status.success());
+    }
+    assert_eq!(fs::read(&path).unwrap(), first.as_slice());
+
+    let mut deck = Recorder::append_for_terminal(&path).unwrap();
+    deck.command(2, 0).unwrap(); // Start motor for recording.
+    deck.tick(44_100); // One second of leader.
+    deck.tick(1_470); // One 300-baud serial frame.
+    deck.command(5, 0x42).unwrap();
+    drop(deck);
+
+    let appended = fs::read(&path).unwrap();
+    assert_eq!(appended.len(), first.len() + 2 * (44_100 + 1_470));
+    assert_eq!(&appended[44..first.len()], &first[44..]);
+    let reopened = Recorder::append_for_terminal(&path).unwrap().state();
+    assert_eq!(reopened["position"], (appended.len() - 44) / 2);
+    assert_eq!(reopened["position"], reopened["length"]);
+}
+
+#[test]
+fn append_rejects_playback_only_wavs_without_overwriting_trailing_chunks() {
+    let f = Fixture::new();
+    scene(&f);
+    let mut tagged = include_bytes!("../examples/riplix16/first-42.wav").to_vec();
+    tagged.extend(b"JUNK\x04\0\0\0demo");
+    let riff_size = (tagged.len() - 8) as u32;
+    tagged[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    let path = f.0.join("tagged.wav");
+    fs::write(&path, &tagged).unwrap();
+
+    assert!(f.run(&["--tape", "tagged.wav"]).status.success());
+    let failed = f.run(&["--append-tape", "tagged.wav"]);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("write protected"));
+    assert_eq!(fs::read(&path).unwrap(), tagged);
+}

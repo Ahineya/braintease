@@ -40,6 +40,16 @@ keyboard maps them to media controls. To read the recording in the same session,
 press F8, then F9, then enter `G 0:4`. In a later session open it with
 `--tape "My demos.wav"`. Each call transfers one record at 300 baud.
 
+To add another recording after switching off, reopen the same cassette:
+
+```sh
+./run.command --append-tape "My demos.wav"
+```
+
+The recorder starts at the end of the existing audio with Record armed.
+Set the range and enter `G 0:3` as usual. To load the records in
+order, reopen with `--tape "My demos.wav"` and enter `G 0:4` once per record.
+
 A direct terminal call to either tape vector prints **Tape OK.** or the
 four-digit status, for example **Tape error 000B.** (empty deck) or
 **Tape error 000C.** (wrong transport). The panel operator can inspect

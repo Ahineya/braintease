@@ -125,12 +125,16 @@ pub struct Cli {
     pub recorder: bool,
 
     /// Mount a 44.1 kHz mono cassette WAV, rewound, protected and ready to play.
-    #[arg(long, value_name = "WAV", conflicts_with = "record_tape")]
+    #[arg(long, value_name = "WAV", group = "cassette_file")]
     pub tape: Option<PathBuf>,
 
     /// Create a new cassette WAV and arm Record. The file must not already exist.
-    #[arg(long, value_name = "NEW_WAV")]
+    #[arg(long, value_name = "NEW_WAV", group = "cassette_file")]
     pub record_tape: Option<PathBuf>,
+
+    /// Open an existing writable cassette WAV and arm Record at its end.
+    #[arg(long, value_name = "WAV", group = "cassette_file")]
+    pub append_tape: Option<PathBuf>,
 
     /// NIC policy: auto (default), host, shared, off, or an external helper socket
     #[arg(long)]

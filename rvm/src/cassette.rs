@@ -191,19 +191,41 @@ pub struct Recorder {
     silence: bool,
 }
 impl Recorder {
-    pub fn for_terminal(play: Option<&Path>, record: Option<&Path>) -> Result<Self, String> {
-        let mut deck = Self {
+    fn empty_terminal() -> Self {
+        Self {
             host_clock: Some(Instant::now()),
             ..Self::default()
-        };
-        if let Some(path) = play {
-            deck.medium = Some(Medium::open(path, true)?);
-            deck.arm = Arm::Play;
-        } else if let Some(path) = record {
-            deck.medium = Some(Medium::blank(path)?);
-            deck.arm = Arm::Record;
         }
-        Ok(deck)
+    }
+
+    fn terminal_recording(medium: Medium) -> Result<Self, String> {
+        if medium.protected {
+            return Err("Cassette is write protected".into());
+        }
+        Ok(Self {
+            pos: medium.samples,
+            medium: Some(medium),
+            arm: Arm::Record,
+            ..Self::empty_terminal()
+        })
+    }
+
+    pub fn append_for_terminal(path: &Path) -> Result<Self, String> {
+        Self::terminal_recording(Medium::open(path, false)?)
+    }
+
+    pub fn for_terminal(play: Option<&Path>, record: Option<&Path>) -> Result<Self, String> {
+        if let Some(path) = play {
+            Ok(Self {
+                medium: Some(Medium::open(path, true)?),
+                arm: Arm::Play,
+                ..Self::empty_terminal()
+            })
+        } else if let Some(path) = record {
+            Self::terminal_recording(Medium::blank(path)?)
+        } else {
+            Ok(Self::empty_terminal())
+        }
     }
     pub fn state(&self) -> serde_json::Value {
         serde_json::json!({"name":self.medium.as_ref().and_then(|m|m.path.file_stem()?.to_str()),

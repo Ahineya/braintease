@@ -13,7 +13,7 @@ tape=
 tape_option=
 
 usage() {
-    echo "Usage: $0 [--tty|--text40] [--window] [--visual] [--mute] [--network] [--disk FILE] [--tape WAV | --record-tape NEW_WAV] [--program RLINK_FILE]" >&2
+    echo "Usage: $0 [--tty|--text40] [--window] [--visual] [--mute] [--network] [--disk FILE] [--tape WAV | --record-tape NEW_WAV | --append-tape WAV] [--program RLINK_FILE]" >&2
     exit 2
 }
 # Ghostty can start in a different directory.
@@ -31,12 +31,12 @@ while [ "$#" -gt 0 ]; do
         --visual) visual=yes ;;
         --mute) audio=off ;;
         --network) network=shared ;;
-        --disk|--program|--tape|--record-tape)
+        --disk|--program|--tape|--record-tape|--append-tape)
             [ -n "${2:-}" ] || usage
             case "$1" in
                 --disk) disk=$(absolute_path "$2") ;;
                 --program) program=$(absolute_path "$2") ;;
-                --tape|--record-tape)
+                --tape|--record-tape|--append-tape)
                     [ -z "$tape" ] || usage
                     tape_option=$1
                     tape=$(absolute_path "$2") ;;

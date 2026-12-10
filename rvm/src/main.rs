@@ -5,6 +5,7 @@ use colored::*;
 use constants::DEFAULT_MEMORY_SIZE;
 use crossterm::{cursor, style::ResetColor, terminal, ExecutableCommand};
 use debug::Debugger;
+use rvm::cassette::Recorder;
 use rvm::{constants, debug, devices, display_rgb565, runner, tui_debugger, vm};
 use std::fs;
 use std::io::{self, Write};
@@ -74,7 +75,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let propagate_exit_code = cli.exit_code;
     let disk_path = cli.disk.clone();
     let file_path = cli.binary_file.clone();
-    if let Some(tape) = cli.tape.as_ref().or(cli.record_tape.as_ref()) {
+    let tape_path = cli.tape.as_ref()
+        .or(cli.record_tape.as_ref())
+        .or(cli.append_tape.as_ref());
+    if let Some(tape) = tape_path {
         for output in [&cli.disk, &cli.audio_wav, &cli.raw_frame, &cli.screenshot, &cli.report]
             .into_iter().flatten()
         {
@@ -198,9 +202,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         process::exit(1);
     }
 
-    if cli.recorder || cli.tape.is_some() || cli.record_tape.is_some() {
-        let recorder = rvm::cassette::Recorder::for_terminal(cli.tape.as_deref(), cli.record_tape.as_deref())
-            .map_err(|e| format!("Cassette: {e}"))?;
+    if cli.recorder || tape_path.is_some() {
+        let recorder = match cli.append_tape.as_deref() {
+            Some(path) => Recorder::append_for_terminal(path),
+            None => Recorder::for_terminal(cli.tape.as_deref(), cli.record_tape.as_deref()),
+        }
+        .map_err(|e| format!("Cassette: {e}"))?;
         vm.devices.cassette = Some(std::sync::Arc::new(std::sync::Mutex::new(recorder)));
     }
 
