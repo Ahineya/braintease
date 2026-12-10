@@ -1,0 +1,7 @@
+10 REM Compile, assemble and link the graphical freight room entirely in DOS.
+20 EXEC "\APPS\LANG\OBC SOKO.MOD"
+30 EXEC "REDAS SOKO.ASM"
+40 EXEC "REDAS DOCK.ASM"
+50 EXEC "REDAS TILES.ASM"
+60 EXEC "LINK SOKO.RPO DOCK.RPO TILES.RPO"
+70 PRINT "Built SOKO.RXE"

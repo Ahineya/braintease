@@ -18,12 +18,30 @@ const TOTAL_SECS = 32768; // 16 MiB
 const workGeometry = {totalSectors: 65536, sectorsPerFat: 64}; // 32 MiB
 // Upgrade out-of-date source only when the visitor still has the shipped bytes.
 const oldSeedHashes = new Map([
-  ['ADD42.ASM', '00f88d04b9f1874f02e3d96a10375325330933211a0fa29e29e1e27f03780bee'],
-  ['BASIC/FLOW.ASM', '9ba31bc1b87989457421f84acc81fbd9fb6a0a6e7ca16930468dd3bf37cd84cb'],
-  ['OBERON/OBLEX.ASM', '2b2fc0975f63373505bccb630b5c2961445ac6cd6a5bb9a3c96afd1342cb751e'],
-  ['OBERON/OBPARSE.ASM', '37d998c06b48caa1825acda38898cb038ee5e52460d5e0d7f4d0f3c9d6286185'],
-  ['OBERON/BUILDOB.BAS', '99ee48fda1d20999acd93739b92fd2dfa39eb10fa2d363d8edd1b8e17a64cffc'],
-  ['OBERON/CONSOLE.ASM', 'cf7b9b873cc8d2df84a2ff3cd85c6029614d04ce10df740e247e2444035fc1ba'],
+  ['ADD42.ASM', [
+    '00f88d04b9f1874f02e3d96a10375325330933211a0fa29e29e1e27f03780bee',
+  ]],
+  ['BASIC/FLOW.ASM', [
+    '9ba31bc1b87989457421f84acc81fbd9fb6a0a6e7ca16930468dd3bf37cd84cb',
+  ]],
+  ['OBERON/OBLEX.ASM', [
+    '2b2fc0975f63373505bccb630b5c2961445ac6cd6a5bb9a3c96afd1342cb751e',
+    'c50856873e10b29e2db21de3d0616664a25a0f66fc627be7f4cd2549e316a3b5',
+  ]],
+  ['OBERON/OBPARSE.ASM', [
+    '37d998c06b48caa1825acda38898cb038ee5e52460d5e0d7f4d0f3c9d6286185',
+    'e36539343cd260fa8dc87f89474ba629d127faf7183a040c00170558383ce7d5',
+  ]],
+  ['OBERON/BUILDOB.BAS', [
+    '7e77fb5d7e8f4dcc905fa9217d8a6f00ccef9c0bf78c4f04525d6f81ec506f92',
+    '99ee48fda1d20999acd93739b92fd2dfa39eb10fa2d363d8edd1b8e17a64cffc',
+  ]],
+  ['OBERON/CONSOLE.ASM', [
+    'cf7b9b873cc8d2df84a2ff3cd85c6029614d04ce10df740e247e2444035fc1ba',
+  ]],
+  ['OBERON/OBFLOW.ASM', [
+    '48f7c2a30d45a0dce337243226ecaa25df4a14d42141adc581675c4dd4da3820',
+  ]],
 ]);
 
 function canon83(name) {
@@ -253,8 +271,8 @@ export function updateFat16Image(source, files) {
     }
     const blocks = fileChain(slot);
     if (target !== undefined && file.seed) {
-      const oldHash = oldSeedHashes.get(file.name.toUpperCase());
-      if (!oldHash) continue;
+      const shippedHashes = oldSeedHashes.get(file.name.toUpperCase());
+      if (!shippedHashes) continue;
       const hash = createHash('sha256');
       let remaining = image.readUInt32LE(slot + 28);
       for (const c of blocks) {
@@ -262,7 +280,7 @@ export function updateFat16Image(source, files) {
         hash.update(image.subarray(startOf(c), startOf(c) + bytes));
         remaining -= bytes;
       }
-      if (hash.digest('hex') !== oldHash) continue;
+      if (!shippedHashes.includes(hash.digest('hex'))) continue;
     }
     if (target !== undefined && identical(slot, blocks, file.data)) continue;
     for (const c of blocks) {

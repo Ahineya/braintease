@@ -59,6 +59,7 @@ module_end:
     LI A0, 46  ; .
     CALL expect_token
     BNE S1, R0, trailing_text
+    CALL emit_bounds_handler
     ADDI SP, SP, -1
     LOAD RAB, SB, SP
     ADDI SP, SP, -1
@@ -550,7 +551,7 @@ factor_name:
     BLT RV0, R0, factor_call
     LI T0, 40
     BEQ S1, T0, not_callable
-    CALL emit_slot_address
+    CALL designator
     LI A0, load_variable
     CALL emit_text
     BEQ R0, R0, integer_factor

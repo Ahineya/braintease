@@ -74,9 +74,9 @@ open_comment:
     LI A0, oblex_str_1
     BEQ R0, R0, compile_error
 lex_start:
-    CALL is_letter
-    BNE RV0, R0, lex_name
-    CALL is_digit
+    CALL lex_class
+    LI T0, 2
+    BEQ RV0, T0, lex_name
     BNE RV0, R0, lex_number
     ADDI S0, S0, 1
     ; Two-character punctuation must be contiguous. Tokens 300..302
@@ -109,9 +109,7 @@ name_loop:
     ADDI T5, T5, 1
     ADDI S0, S0, 1
     LOAD S1, GP, S0
-    CALL is_letter
-    BNE RV0, R0, name_loop
-    CALL is_digit
+    CALL lex_class
     BNE RV0, R0, name_loop
     STORE R0, GP, T4
     LI T4, keywords
@@ -187,13 +185,16 @@ number_store:
 number_next:
     ADDI S0, S0, 1
     LOAD S1, GP, S0
-    CALL is_digit
-    BNE RV0, R0, number_loop
+    CALL lex_class
+    LI T0, 1
+    BEQ RV0, T0, number_loop
     BNE T4, S2, number_end
     LI T0, 48
     STORE T0, GP, T4
     ADDI T4, T4, 1
 number_end:
+    LI T7, literal_value
+    STORE T5, GP, T7
     STORE R0, GP, T4
     LI S1, 257
 lex_done:
@@ -206,17 +207,27 @@ big_literal:
     LI A0, oblex_str_4
     BEQ R0, R0, compile_error
 
-; Character predicates preserve the scanner's working registers.
-is_letter:
-    ORI T0, S1, 32
-    ADDI T0, T0, -97
-    LI T1, 26
-    SLTU RV0, T0, T1
-    RET
-is_digit:
-    ADDI T0, S1, -48
-    LI T1, 10
-    SLTU RV0, T0, T1
+; The Oberon procedure may use scratch registers. T4/T5 hold the
+; current spelling cursor and length/value across this call.
+lex_class:
+    STORE RA, SB, SP
+    ADDI SP, SP, 1
+    STORE RAB, SB, SP
+    ADDI SP, SP, 1
+    STORE T4, SB, SP
+    ADDI SP, SP, 1
+    STORE T5, SB, SP
+    ADDI SP, SP, 1
+    MOVE A0, S1
+    CALL OB_ObChar_Kind_F1
+    ADDI SP, SP, -1
+    LOAD T5, SB, SP
+    ADDI SP, SP, -1
+    LOAD T4, SB, SP
+    ADDI SP, SP, -1
+    LOAD RAB, SB, SP
+    ADDI SP, SP, -1
+    LOAD RA, SB, SP
     RET
 consume_char:
     ADDI S0, S0, 1
@@ -266,6 +277,8 @@ report_expected:
     LI A0, expected_message
     BEQ R0, R0, compile_error
 .data
+literal_value:
+    .space 1
 names_end:
     .space 1
 names:

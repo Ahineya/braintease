@@ -39,6 +39,49 @@ def check(vm, build, temp, master):
     out = boot(r"CD \OBERON", "BUILDOB", r"COPY OBC.RXE \LOCAL.RXE", "BUILD", "ANSWER")
     assert file_bytes(disk.read_bytes(), b"LOCAL   RXE") == (build / "OBC.RXE").read_bytes()
     assert "Built OBC.RXE" in out and "\n44\n" in out, out[-1800:]
+    # Now use that rebuilt compiler on its own Oberon module once more.
+    out = boot(r"CD \OBERON", "BUILDOB", r"COPY OBC.RXE \AGAIN.RXE")
+    assert "OBC wrote OBCHAR.ASM" in out and "Built OBC.RXE" in out, out[-1200:]
+    assert file_bytes(disk.read_bytes(), b"AGAIN   RXE") == (build / "OBC.RXE").read_bytes()
+
+    arrays = """MODULE Test; IMPORT Console;
+PROCEDURE Sum(n: INTEGER): INTEGER;
+VAR before: INTEGER; a, b: ARRAY 3 OF INTEGER; one: ARRAY 1 OF INTEGER;
+    after: INTEGER;
+BEGIN
+  before := 9; after := 1; a[0] := 1; a[2] := 0; b[a[0]] := n;
+  one[0] := 0;
+  IF n > 0 THEN one[0] := Sum(n - 1) END;
+  a[2] := b[a[0]] + one[0]
+  RETURN a[2] + before - 9 + after - 1
+END Sum;
+BEGIN Console.Int(Sum(4)); Console.Ln() END Test.
+"""
+    def run_array(source, runner="TEST"):
+        install("TEST.MOD", source)
+        return boot("OBC TEST.MOD", "REDAS TEST.ASM", r"LINK TEST.RPO \OBERON\CONSOLE.RPO", runner)
+
+    assert "\n10\n" in run_array(arrays)
+    install("TRY.BAS", '10 EXEC "TEST",RC\n20 PRINT RC\n')
+    for old, new in [("a[0] := 1", "a[0-1] := 1"), ("RETURN a[2]", "RETURN a[3]")]:
+        out = run_array(arrays.replace(old, new), "TRY")
+        assert "Oberon: array index out of bounds" in out and "\n 1 \n" in out, out[-900:]
+    last_asm = output("ASM")
+    for old, new, error in [
+        ("ARRAY 1", "ARRAY 0", "positive integer literal"),
+        ("ARRAY 3", "ARRAY 3000", "locals exceed 4096"),
+        ("before := 9", "before[0] := 9", "cannot index an INTEGER"),
+        ("a[0] := 1", "a := 1", "array needs an index"),
+        ("a[0] := 1", "a[TRUE] := 1", "expected an INTEGER expression"),
+    ]:
+        install("TEST.MOD", arrays.replace(old, new))
+        out = boot("OBC TEST.MOD")
+        assert error in out and output("ASM") == last_asm, out[-700:]
+
+    from test_freight import check as check_freight
+    out = boot(r"CD \OBERON", "BLDSOKO")
+    assert "Built SOKO.RXE" in out, out[-1200:]
+    check_freight(vm, build, temp, disk)
 
     out = boot(r"CD \OBERON", "BLDWALK", "WALK", "wDsAq")
     initial = "#####\n#@..#\n#.#.#\n#...#\n#####\n"

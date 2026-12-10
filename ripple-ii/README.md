@@ -161,12 +161,20 @@ In DOS, `CD \OBERON`, run `BUILD`, then `ANSWER`. Edit `ANSWER.MOD` in Rift
 and repeat. `OBC file.MOD` writes a sibling RedAs listing (`.ASM`); RedAs
 produces the per-instruction `.LST` and relocatable `.RPO`. The build links
 two separately compiled modules with the small Console library. `BUILDOB`
-assembles the compiler itself in the guest. The [guest guide](oberon/GUIDE.TXT)
+rebuilds the compiler in the guest, including the scanner's character
+classifier written in Oberon. The [guest guide](oberon/GUIDE.TXT)
 describes the grammar, calling convention, and link-time export checks.
 
 For the Sokoban walking room, run `BLDWALK` and then `WALK` in the same
 directory. Use W/A/S/D to move and Q to return to DOS. Edit `ROOM.MOD`
 to change the collision rule used by both the player and the drawing.
+
+For **Ripple Freight**, run `BLDSOKO` and `SOKO` from `C:\OBERON`.
+Push both crates onto the delivery pads using the arrow keys or WASD.
+R restarts the room and Q returns to DOS. The rules and two local
+48-element arrays live in [SOKO.MOD](oberon/SOKO.MOD). Its RedAs
+display adapter draws 16-pixel tiles into a 192×128 RGB565 framebuffer
+and plays the bump, push, and delivery sounds on the guest PCM device.
 
 ### Guest command-line arguments
 
