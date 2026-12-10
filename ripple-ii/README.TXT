@@ -3,7 +3,9 @@ Welcome to Ripple II rOS!
 Try these commands:
   APPS             Browse all 45 executable programs. Space pages, Q leaves.
   DIR              List files on this disk.
-  HELLO            Run the hello-world program.
+  DIR \APPS        List the five program folders.
+  PATH             Show the executable search path from C:\ROS.INI.
+  HELLO            Run the hello-world program from any directory.
   SIERP            Draw a Sierpinski triangle.
   CUBE             Rotate a wireframe on the TEXT40 screen.
   DVUS             Play the two-block puzzle on the RGB screen.

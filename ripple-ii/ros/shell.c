@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <string.h>
+#include "ini.h"
 #include "fat16.h"
 #include "newfile.h"
 #include "util.h"
@@ -10,7 +12,7 @@
 
 #define PAGE_HEIGHT 22
 #define MAX_ARGS 8
-#define ARG_LEN 32
+#define LINE_SIZE 256
 #define PATH_PARTS 8
 
 static Fat16Fs g_fs;
@@ -20,6 +22,7 @@ static int g_nparts;
 static int g_page;
 static int g_lines;
 static int g_abort;
+static char search_path[LINE_SIZE];
 
 static void print_cwd(void) {
     int i;
@@ -70,37 +73,16 @@ static void page_begin(int on) {
     g_abort = 0;
 }
 
-static int split_args(char *line, char args[MAX_ARGS][ARG_LEN]) {
-    int n;
-    int i;
-    int a;
-    int c;
-
-    n = 0;
-    i = 0;
-    while (line[i] && n < MAX_ARGS) {
-        while (line[i] == ' ' || line[i] == '\t') {
-            i = i + 1;
-        }
-        if (!line[i]) {
-            break;
-        }
-        a = 0;
-        if (line[i] == '|') {
-            args[n][0] = '|';
-            args[n][1] = 0;
-            n = n + 1;
-            i = i + 1;
-            continue;
-        }
-        while (line[i] && line[i] != ' ' && line[i] != '\t' && line[i] != '|' && a < ARG_LEN - 1) {
-            c = line[i];
-            args[n][a] = (char)c;
-            a = a + 1;
-            i = i + 1;
-        }
-        args[n][a] = 0;
-        n = n + 1;
+static int split_args(const char *line, char **args, char *words) {
+    int n = 0;
+    while (n < MAX_ARGS) {
+        while (*line == ' ' || *line == '\t') ++line;
+        if (!*line) break;
+        args[n++] = words;
+        if (*line == '|') *words++ = *line++;
+        else while (*line && *line != ' ' && *line != '\t' && *line != '|')
+            *words++ = *line++;
+        *words++ = 0;
     }
     return n;
 }
@@ -121,6 +103,7 @@ static void help(void) {
     puts("MORE file           Show a text file, paged");
     puts("CLS                 Clear the screen");
     puts("TAPE GET name       Copy next Ripple I record to a new file");
+    puts("PATH [dir;dir...]   Show or change the program search path");
     puts("APPS                Browse the disk program catalog");
     puts("HELP                This list");
     puts("EXIT                Leave the shell");
@@ -180,6 +163,7 @@ static int walk_cd(char *path) {
             n = n + 1;
             i = i + 1;
         }
+        if (path[i] && !is_path_sep(path[i])) return FAT16_ERR;
         part[n] = 0;
 
         if (n == 1 && part[0] == '.') {
@@ -309,9 +293,11 @@ static void cmd_dir(char *path, int page) {
         return;
     }
     printf(" Directory of ");
-    print_cwd();
-    if (path && path[0] && !is_path_sep((int)(unsigned char)path[0])) {
-        printf("\\%s", path);
+    if (path && is_path_sep(path[0])) {
+        printf("C:%s", path);
+    } else {
+        print_cwd();
+        if (path && path[0]) printf("%s%s", g_nparts ? "\\" : "", path);
     }
     more_nl();
     if (g_abort) {
@@ -393,8 +379,107 @@ static void cmd_type(char *path, int page) {
     }
 }
 
+/* DOS accepts both C:\absolute and C:relative on its single drive. */
+static const char *drive_path(const char *path) {
+    if (path[0] && path[1] == ':')
+        return toupper(path[0]) == 'C' ? path + 2 : NULL;
+    return path;
+}
+
+static void read_config(void) {
+    Fat16DirEnt ent;
+    char text[1025];
+    char section[LINE_SIZE + 17];
+    IniReader ini;
+    int rc;
+    if (fat16_lookup(&g_fs, 0, "ROS.INI", &ent) != FAT16_OK) return;
+    if ((ent.attr & FAT16_ATTR_DIR) || ent.size >= sizeof(text) ||
+        fat16_read_at(&g_fs, ent.cluster, ent.size, 0, (unsigned char *)text, ent.size) != (int)ent.size) {
+        puts("Cannot read ROS.INI");
+        return;
+    }
+    ini_init_view(&ini, text, ent.size, section, sizeof(section) - 1, 64);
+    while ((rc = ini_next(&ini)) > 0) {
+        if (str_eq_i(ini_section(&ini), "shell") && str_eq_i(ini_key(&ini), "path")) {
+            if (strlen(ini_value(&ini)) >= sizeof(search_path)) {
+                rc = INI_LIMIT;
+                break;
+            }
+            strcpy(search_path, ini_value(&ini));
+        }
+    }
+    if (rc < 0) {
+        search_path[0] = 0;
+        printf("Invalid ROS.INI at line %lu\n", ini_line(&ini));
+    }
+}
+
+/* Resolve against the shell's working directory. The kernel's existing EXEC
+ * takes a root-relative path, so pass it the fully qualified candidate. */
+static int try_program(const char *directory, const char *command) {
+    char file[2 * LINE_SIZE + PATH_PARTS * 13 + 8];
+    const char *dir = drive_path(directory);
+    const char *leaf = command;
+    const char *p, *dot;
+    char *suffix;
+    Fat16DirEnt ent;
+    int i;
+    if (!dir) return 0;
+    for (p = command; *p; ++p)
+        if (is_path_sep(*p)) leaf = p + 1;
+    dot = strchr(leaf, '.');
+    if (!*leaf || (dot && (dot == leaf || dot - leaf > 8 || strlen(dot + 1) > 3 || strchr(dot + 1, '.'))) ||
+        (!dot && strlen(leaf) > 8)) return 0;
+    file[0] = 0;
+    if (!is_path_sep(*dir) && !is_path_sep(*command)) {
+        for (i = 0; i < g_nparts; ++i) {
+            strcat(file, "\\");
+            strcat(file, g_parts[i]);
+        }
+    }
+    if (*dir && !is_path_sep(*dir)) strcat(file, "\\");
+    strcat(file, dir);
+    if (!is_path_sep(*command) && (!*file || !is_path_sep(file[strlen(file)-1]))) strcat(file, "\\");
+    strcat(file, command);
+    suffix = file + strlen(file);
+    for (i = 0; i < (dot ? 1 : 3); ++i) {
+        if (i == 1) strcpy(suffix, ".RXE");
+        if (i == 2) strcpy(suffix, ".COM");
+        if (fat16_resolve(&g_fs, 0, file, &ent) == FAT16_OK && !(ent.attr & FAT16_ATTR_DIR)) {
+            if (k_exec(file) == FAT16_ERR) puts("Cannot execute file");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void execute(const char *typed) {
+    const char *command = drive_path(typed);
+    const char *start, *end, *next;
+    char dir[LINE_SIZE];
+    if (command && try_program("", command)) return;
+    if (command == typed && !strchr(typed, '/') && !strchr(typed, '\\')) {
+        start = search_path;
+        while (*start) {
+            end = start;
+            while (*end && *end != ';') ++end;
+            next = *end ? end + 1 : end;
+            while (start < end && (*start == ' ' || *start == '\t')) ++start;
+            while (end > start && (end[-1] == ' ' || end[-1] == '\t')) --end;
+            if (end > start) {
+                memcpy(dir, start, end - start);
+                dir[end - start] = 0;
+                if (try_program(dir, typed)) return;
+            }
+            start = next;
+        }
+    }
+    puts("Bad command or file name");
+}
+
 static void run_line(char *line) {
-    char args[MAX_ARGS][ARG_LEN];
+    char *args[MAX_ARGS];
+    char words[LINE_SIZE + MAX_ARGS];
     int n;
     int i;
     int page;
@@ -402,10 +487,8 @@ static void run_line(char *line) {
     int r;
     char *cmd;
     char *arg = 0;
-    char name[16];
-    int nn;
 
-    n = split_args(line, args);
+    n = split_args(line, args, words);
     if (n == 0) {
         return;
     }
@@ -425,6 +508,12 @@ static void run_line(char *line) {
         return;
     }
 
+    if (str_eq_i(cmd, "path")) {
+        if (n == 1) printf("PATH=%s\n", search_path);
+        else if (n == 2) strcpy(search_path, str_eq_i(args[1], ";") ? "" : args[1]);
+        else puts("Usage: PATH [dir;dir...]");
+        return;
+    }
     if (str_eq_i(cmd, "apps")) {
         cmd_type("\\APPS.TXT", 1);
         return;
@@ -468,6 +557,10 @@ static void run_line(char *line) {
         i = i + 1;
     }
 
+    if (arg) {
+        arg = (char *)drive_path(arg);
+        if (!arg) { puts("Invalid drive"); return; }
+    }
     if (str_eq_i(cmd, "dir")) {
         cmd_dir(arg, page || more);
         return;
@@ -497,39 +590,11 @@ static void run_line(char *line) {
         return;
     }
 
-    r = k_exec(cmd);
-    if (r == FAT16_ERR_NOTFOUND) {
-        i = 0;
-        while (cmd[i] && cmd[i] != '.' && i < 8) {
-            i = i + 1;
-        }
-        if (cmd[i] != '.') {
-            nn = 0;
-            while (nn < i) {
-                name[nn] = cmd[nn];
-                nn = nn + 1;
-            }
-            name[nn] = '.';
-            name[nn + 1] = 'R';
-            name[nn + 2] = 'X';
-            name[nn + 3] = 'E';
-            name[nn + 4] = 0;
-            r = k_exec(name);
-            if (r == FAT16_ERR_NOTFOUND) {
-                name[nn + 1] = 'C';
-                name[nn + 2] = 'O';
-                name[nn + 3] = 'M';
-                r = k_exec(name);
-            }
-        }
-    }
-    if (r == FAT16_ERR_NOTFOUND || r == FAT16_ERR) {
-        printf("Bad command or file name\n");
-    }
+    execute(cmd);
 }
 
 int main(void) {
-    char line[80];
+    char line[LINE_SIZE];
     int r;
 
     r = fat16_mount(&g_fs);
@@ -543,13 +608,14 @@ int main(void) {
 
     boot_banner("Ripple II rOS");
     boot_palette();
+    read_config();
     printf("  Volume %s\n", g_fs.label);
     puts("  Type APPS for the program catalog or HELP for commands.");
 
     while (1) {
         print_cwd();
         printf("> ");
-        read_line(line, 80);
+        read_line(line, sizeof(line));
         run_line(line);
     }
     return 0;

@@ -18,8 +18,20 @@ def entries():
     return rows
 
 
+FOLDERS = {"Console": "CONSOLE", "Languages": "LANG", "TEXT40": "TEXT40",
+           "RGB565": "RGB565", "Network": "NETWORK"}
+
+
+def configuration(rows):
+    folders = dict.fromkeys(FOLDERS[row["Group"]] for row in rows)
+    print("[shell]")
+    print("path=" + ";".join("\\APPS\\" + folder for folder in folders))
+
+
 def makefile(rows):
     print("PROGRAMS :=", " ".join(row["DOS"] + ".RXE" for row in rows))
+    disk_files = [f'$(BUILD)/{r["DOS"]}.RXE:APPS/{FOLDERS[r["Group"]]}/{r["DOS"]}.RXE' for r in rows]
+    print("APP_FILES :=", " ".join(disk_files))
     for row in rows:
         name, source, group = row["DOS"], row["Source"], row["Group"]
         # Local editions take precedence. Other examples build from the archive.
@@ -43,10 +55,10 @@ def catalog(rows):
     print("At C:\\>, type the name at the left to launch a program.")
     print("Escape returns from graphics and network programs to DOS.")
     for group, programs in groupby(rows, lambda row: row["Group"]):
-        print("\n" + group)
+        print(f"\n{group}   C:\\APPS\\{FOLDERS[group]}")
         for row in programs:
             print(f'  {row["DOS"]:<9} {row["What to try"]}')
 
 
 if __name__ == "__main__":
-    {"make": makefile, "text": catalog}[sys.argv[1]](entries())
+    {"make": makefile, "text": catalog, "ini": configuration}[sys.argv[1]](entries())

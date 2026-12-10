@@ -2,15 +2,16 @@
 #include "ini.h"
 #include <stdlib.h>
 #include <string.h>
-struct IniReader {
-    char *text, *position, *end, *key, *value;
-    char *section;
-    size_t max_line;
-    unsigned long max_entries;
-    unsigned long line;
-    unsigned long entries;
-    int error;
-};
+void ini_init_view(IniReader *r, char *text, size_t length,
+                   char *section, size_t max_line, unsigned long max_entries) {
+    memset(r, 0, sizeof(*r));
+    r->text = r->position = text;
+    r->end = text + length;
+    r->section = section;
+    r->max_line = max_line;
+    r->max_entries = max_entries;
+    text[length] = section[0] = 0;
+}
 static int space(int c) { return c == ' ' || c == '\t' || c == '\r'; }
 static char *trim(char *s) {
     char *e;
@@ -28,15 +29,13 @@ IniReader *ini_reader_with_limits(const char *text, size_t length,
     IniReader *r = calloc(1, sizeof(*r));
     size_t section_size = max_line < length ? max_line : length;
     if (!r) return NULL;
-    r->max_line = max_line; r->max_entries = max_entries;
     if (length > max_input || length == (size_t)-1) { r->error = INI_LIMIT; return r; }
     if (!text && length) { r->error = INI_SYNTAX; return r; }
     r->text = malloc(length + 1);
     r->section = calloc(section_size + 1, 1);
     if (!r->text || !r->section) { ini_free(r); return NULL; }
     if (length) memcpy(r->text, text, length);
-    r->text[length] = 0;
-    r->position = r->text; r->end = r->text + length;
+    ini_init_view(r, r->text, length, r->section, max_line, max_entries);
     return r;
 }
 void ini_free(IniReader *r) { if (r) { free(r->section); free(r->text); free(r); } }

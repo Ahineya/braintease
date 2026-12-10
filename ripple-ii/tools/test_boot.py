@@ -76,11 +76,11 @@ def check(vm, build, temp):
 
     install()
     original = disk.read_bytes()
-    text = boot("TAPE GET HELLO.RXE\nTAPE GET FIRST42.RIT\nTAPE GET PASTEND.RIT\n", REFERENCE)
+    text = boot("TAPE GET README.TXT\nTAPE GET FIRST42.RIT\nTAPE GET PASTEND.RIT\n", REFERENCE)
     assert "File already exists" in text and "Saved FIRST42.RIT" in text and "End of tape" in text
     saved = disk.read_bytes()
     assert file_bytes(saved, b"FIRST42 RIT") == FIRST
-    assert file_bytes(saved, b"HELLO   RXE") == file_bytes(original, b"HELLO   RXE")
+    assert file_bytes(saved, b"README  TXT") == file_bytes(original, b"README  TXT")
     assert file_bytes(saved, b"PASTEND RIT") is None
     # Simulate a disk from the previous OS release, then run the real update.
     previous = temp / "README.TXT"

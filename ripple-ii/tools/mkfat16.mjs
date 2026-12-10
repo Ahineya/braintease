@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Create a deterministic FAT16 disk image with files in its root directory.
+// Create a deterministic FAT16 disk image with files and directories.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +41,7 @@ export function fat16Image(files, {totalSectors = TOTAL_SECS, sectorsPerFat = SE
       || clusterCount + 2 > sectorsPerFat * BPS / 2) {
     throw new Error('Invalid FAT16 geometry');
   }
-  if (files.length > ROOT_ENT) throw new Error(`FAT root directory holds at most ${ROOT_ENT} files`);
+  if (files.filter(f => !/[\\/]/.test(f.name)).length > ROOT_ENT) throw new Error(`FAT root directory holds at most ${ROOT_ENT} files`);
   const requiredClusters = files.reduce((total, file) => total + Math.ceil(file.data.length / clusterBytes), 0);
   if (requiredClusters > clusterCount) throw new Error('Files exceed FAT16 image capacity');
 
@@ -75,26 +75,10 @@ export function fat16Image(files, {totalSectors = TOTAL_SECS, sectorsPerFat = SE
   fatSet(0, 0xff00 | MEDIA);
   fatSet(1, 0xffff);
 
-  let nextCluster = 2;
-  for (const [index, { name, data }] of files.entries()) {
-    const first = data.length ? nextCluster : 0;
-    for (let offset = 0; offset < data.length; offset += clusterBytes) {
-      const cluster = nextCluster++;
-      image.set(data.subarray(offset, offset + clusterBytes), dataOffset + (cluster - 2) * clusterBytes);
-      fatSet(cluster, offset + clusterBytes < data.length ? nextCluster : 0xffff);
-    }
-    const entry = rootOffset + index * 32;
-    image.write(canon83(name), entry, 'ascii');
-    image.writeUInt8(0x20, entry + 11);
-    image.writeUInt16LE(first, entry + 26);
-    image.writeUInt32LE(data.length, entry + 28);
-  }
-  return image;
+  return files.length ? updateFat16Image(image, files) : image;
 }
 
-// Replace root files without reformatting: directories, unrelated chains,
-// metadata and unused sectors retain their original bytes. Work on a copy so
-// validation/allocation failures cannot partially modify the source image.
+// Stage all changes on a copy before publishing the image.
 export function updateFat16Image(source, files) {
   const image = Buffer.isBuffer(source) ? Buffer.from(source) : source.fork();
   if (image.length < 512 || image.readUInt16LE(510) !== 0xaa55) {
@@ -132,65 +116,148 @@ export function updateFat16Image(source, files) {
       image.writeUInt16LE(value, fatStart + index * fatBytes + cluster * 2);
     }
   }
+  const startOf = cluster => dataStart + (cluster - 2) * clusterBytes;
+  function chain(first) {
+    const seen = new Set();
+    for (let c = first; c < 0xfff8; c = fat.readUInt16LE(c * 2)) {
+      if (c < 2 || c >= clusterLimit || seen.has(c)) throw new Error('Invalid cluster chain');
+      seen.add(c);
+    }
+    return [...seen];
+  }
+  let candidate = 2;
+  function allocate() {
+    while (candidate < clusterLimit && fat.readUInt16LE(candidate * 2)) ++candidate;
+    if (candidate >= clusterLimit) throw new Error('Files exceed available FAT16 space');
+    const c = candidate++;
+    fatSet(c, 0xffff);
+    image.fill(0, startOf(c), startOf(c) + clusterBytes);
+    return c;
+  }
+
+  // The root has fixed slots; subdirectories use ordinary cluster chains.
+  function findEntry(dir, name, create = false) {
+    const dirChain = dir ? chain(dir) : [];
+    const ranges = dir ? dirChain.map(c => [startOf(c), startOf(c) + clusterBytes])
+                       : [[rootStart, rootEnd]];
+    let free;
+    scan: for (let i = 0; i < ranges.length; ++i) {
+      const [start, end] = ranges[i];
+      for (let pos = start; pos < end; pos += 32) {
+        const first = image.readUInt8(pos);
+        if (first === 0 || first === 0xe5) free ??= pos;
+        if (!first) {
+          const next = pos + 32 < end ? pos + 32 : ranges[i + 1]?.[0];
+          if (create && free === pos && next !== undefined) image.writeUInt8(0, next);
+          break scan;
+        }
+        if (first !== 0xe5 && image.subarray(pos, pos + 11).toString('ascii') === name) return pos;
+      }
+    }
+    if (!create) return undefined;
+    if (free === undefined) {
+      if (!dir) throw new Error('FAT root directory is full');
+      const c = allocate();
+      fatSet(dirChain[dirChain.length - 1], c);
+      free = startOf(c);
+    }
+    image.fill(0, free, free + 32);
+    image.write(name, free, 'ascii');
+    return free;
+  }
+
+  function subdirectory(parent, name) {
+    const slot = findEntry(parent, name);
+    if (slot !== undefined) {
+      if ((image.readUInt8(slot + 11) & 0x18) !== 0x10) throw new Error('Expected a directory: ' + name);
+      const first = image.readUInt16LE(slot + 26);
+      if (first < 2 || first >= clusterLimit) throw new Error('Invalid directory cluster');
+      return first;
+    }
+    const entry = findEntry(parent, name, true);
+    const c = allocate();
+    for (const [pos, label, first] of [[entry, name, c], [startOf(c), '.'.padEnd(11), c],
+                                        [startOf(c) + 32, '..'.padEnd(11), parent]]) {
+      image.write(label, pos, 'ascii');
+      image.writeUInt8(0x10, pos + 11);
+      image.writeUInt16LE(first, pos + 26);
+    }
+    return c;
+  }
+
+  function fileChain(slot) {
+    const first = image.readUInt16LE(slot + 26);
+    const blocks = first ? chain(first) : [];
+    if (blocks.length * clusterBytes < image.readUInt32LE(slot + 28)) throw new Error('Short cluster chain');
+    return blocks;
+  }
+  function identical(slot, blocks, data) {
+    return image.readUInt32LE(slot + 28) === data.length && blocks.every((c, i) => {
+      const part = data.subarray(i * clusterBytes, (i + 1) * clusterBytes);
+      return image.subarray(startOf(c), startOf(c) + part.length).equals(part);
+    });
+  }
+
+  // On old work disks each name in the shipped catalog was a managed root
+  // executable. Only relocate those names, once, even across compiler versions.
+  function rootText(name) {
+    const slot = findEntry(0, canon83(name));
+    if (slot === undefined || (image.readUInt8(slot + 11) & 0x18) ||
+        image.readUInt32LE(slot + 28) > 16384) return '';
+    const data = fileChain(slot).map(c => image.subarray(startOf(c), startOf(c) + clusterBytes));
+    return Buffer.concat(data).toString('ascii', 0, image.readUInt32LE(slot + 28));
+  }
+  const legacy = new Set();
+  if (files.some(f => f.migrateFromRoot)) {
+    const catalog = rootText('APPS.TXT');
+    if (catalog.startsWith('Ripple II application collection') && /^Console\r?$/m.test(catalog)) {
+      for (const match of catalog.matchAll(/^  ([A-Z0-9]{1,8}) +\S/gm)) legacy.add(canon83(match[1] + '.RXE'));
+    } else if (!catalog && rootText('README.TXT').startsWith('Welcome to Ripple II rOS!')) {
+      for (const app of ['HELLO', 'BF', 'SIERP', 'FORTH']) legacy.add(canon83(app + '.RXE'));
+    }
+  }
   const names = new Set();
   const released = new Set();
-  const replacements = files.map(file => {
-    const name = canon83(file.name);
-    if (names.has(name)) throw new Error(`Duplicate replacement: ${file.name}`);
-    names.add(name);
-    let slot;
-    let freeSlot;
-    for (let entry = rootStart; entry < rootEnd; entry += 32) {
-      const first = image.readUInt8(entry);
-      if (first === 0 || first === 0xe5) freeSlot ??= entry;
-      if (first === 0) break;
-      if (first !== 0xe5 && image.subarray(entry, entry + 11).toString('ascii') === name) {
-        if (image.readUInt8(entry + 11) & 0x18) throw new Error(`Not a regular root file: ${file.name}`);
-        slot = entry;
-        break;
+  const writes = [];
+  for (const file of files) {
+    const parts = file.name.split(/[\\/]/);
+    if (parts.some(p => !p || p === '.' || p === '..')) throw new Error('Invalid destination: ' + file.name);
+    const keys = parts.map(canon83);
+    const path = keys.join('/');
+    if (names.has(path)) throw new Error('Duplicate replacement: ' + file.name);
+    names.add(path);
+    const name = keys.pop();
+    const parent = keys.reduce(subdirectory, 0);
+    const target = findEntry(parent, name);
+    const slot = target ?? findEntry(parent, name, true);
+    if (image.readUInt8(slot + 11) & 0x18) throw new Error('Expected a regular file: ' + file.name);
+    if (target === undefined && parent && file.migrateFromRoot && legacy.has(name)) {
+      const old = findEntry(0, name);
+      if (old !== undefined && !(image.readUInt8(old + 11) & 0x18)) {
+        image.set(image.subarray(old, old + 32), slot);
+        image.writeUInt8(0xe5, old);
+        if (identical(slot, fileChain(slot), file.data)) continue;
       }
     }
-    if (slot === undefined) {
-      if (freeSlot === undefined) throw new Error('FAT root directory is full');
-      slot = freeSlot;
-      const wasEnd = image.readUInt8(slot) === 0;
-      image.fill(0, slot, slot + 32);
-      if (wasEnd && slot + 32 < rootEnd) image.writeUInt8(0, slot + 32);
-      image.write(name, slot, 'ascii');
-    } else {
-      let cluster = image.readUInt16LE(slot + 26);
-      let count = 0;
-      while (cluster && cluster < 0xfff8) {
-        if (cluster < 2 || cluster >= clusterLimit || released.has(cluster)) {
-          throw new Error(`Invalid or shared cluster chain: ${file.name}`);
-        }
-        released.add(cluster);
-        cluster = fat.readUInt16LE(cluster * 2);
-        ++count;
-        if (!cluster) throw new Error(`Broken cluster chain: ${file.name}`);
-      }
-      if (count * clusterBytes < image.readUInt32LE(slot + 28)) {
-        throw new Error(`Short cluster chain: ${file.name}`);
-      }
+    if (target !== undefined && file.seed) continue;
+    const blocks = fileChain(slot);
+    if (target !== undefined && identical(slot, blocks, file.data)) continue;
+    for (const c of blocks) {
+      if (released.has(c)) throw new Error('Shared file cluster chain');
+      released.add(c);
     }
-    return { ...file, slot };
-  });
+    writes.push({slot, data: file.data});
+  }
   for (const cluster of released) fatSet(cluster, 0);
-  let candidate = 2;
-  for (const { data, slot } of replacements) {
-    let first = 0;
-    let previous = 0;
+  candidate = 2;
+  for (const {data, slot} of writes) {
+    let first = 0, previous = 0;
     for (let offset = 0; offset < data.length; offset += clusterBytes) {
-      while (candidate < clusterLimit && fat.readUInt16LE(candidate * 2)) ++candidate;
-      if (candidate >= clusterLimit) throw new Error('Files exceed available FAT16 space');
-      const cluster = candidate++;
-      first ||= cluster;
-      if (previous) fatSet(previous, cluster);
-      fatSet(cluster, 0xffff);
-      const start = dataStart + (cluster - 2) * clusterBytes;
-      image.fill(0, start, start + clusterBytes);
-      image.set(data.subarray(offset, offset + clusterBytes), start);
-      previous = cluster;
+      const c = allocate();
+      first ||= c;
+      if (previous) fatSet(previous, c);
+      image.set(data.subarray(offset, offset + clusterBytes), startOf(c));
+      previous = c;
     }
     image.writeUInt8(image.readUInt8(slot + 11) | 0x20, slot + 11);
     image.writeUInt16LE(first, slot + 26);
@@ -253,7 +320,9 @@ function main(args) {
     const source = separator < 0 ? input : input.slice(0, separator);
     const name = separator < 0 ? path.basename(source) : input.slice(separator + 1);
     if (!fs.statSync(source).isFile()) throw new Error(`Not a file: ${source}`);
-    return { name, data: fs.readFileSync(source) };
+    return { name, data: fs.readFileSync(source),
+             seed: workDisk && name.toUpperCase() === 'ROS.INI',
+             migrateFromRoot: workDisk && /^APPS\/[^/]+\/[^/]+\.RXE$/i.test(name) };
   });
   const existing = update && fs.existsSync(output) ? fs.readFileSync(output) : undefined;
   const image = existing ? updateFat16Image(workDisk ? extendWorkDisk(existing) : existing, files) : fat16Image(files);

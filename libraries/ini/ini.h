@@ -14,6 +14,18 @@ IniReader *ini_reader(const char *text, size_t length);
  * bytes. Zero permits no input/line content/assignments respectively. */
 IniReader *ini_reader_with_limits(const char *text, size_t length,
     size_t max_input, size_t max_line, unsigned long max_entries);
+/* Caller-owned reader for systems without a heap. Supply length + 1 writable
+ * cells in text, and max_line + 1 in section. ini_next edits text in place.
+ * The buffers and reader must outlive iteration; never pass them to ini_free. */
+struct IniReader {
+    char *text, *position, *end, *key, *value;
+    char *section;
+    size_t max_line;
+    unsigned long max_entries, line, entries;
+    int error;
+};
+void ini_init_view(IniReader *reader, char *text, size_t length,
+                   char *section, size_t max_line, unsigned long max_entries);
 void ini_free(IniReader *reader);
 int ini_next(IniReader *reader); /* 1 assignment, 0 EOF, negative error */
 unsigned long ini_line(const IniReader *reader);

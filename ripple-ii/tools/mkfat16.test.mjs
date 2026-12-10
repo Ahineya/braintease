@@ -190,7 +190,7 @@ test('invalid chains, inconsistent FATs, directories and full disks fail without
   assert.throws(() => updateFat16Image(disagree, []), /copies disagree/);
   const directory = Buffer.from(source);
   directory[rootFiles(source).get('IO      SYS').entry + 11] = 0x10;
-  assert.throws(() => updateFat16Image(directory, [{ name: 'IO.SYS', data: Buffer.alloc(1) }]), /regular root file/);
+  assert.throws(() => updateFat16Image(directory, [{ name: 'IO.SYS', data: Buffer.alloc(1) }]), /regular file/);
 });
 
 test('CLI updates atomically with backups and skips unchanged disks', () => {
@@ -236,4 +236,40 @@ test('extend an original work disk without relocating a visitor file', () => {
   assert.deepEqual(grown.subarray(36, old.length), old.subarray(36));
   assert.deepEqual(grown, fat16Image(files));
   assert.strictEqual(extendWorkDisk(grown), grown);
+});
+
+test('flat work disk migrates cataloged programs, preserves visitor files and edited INI', () => {
+  const data = s => Buffer.from(s);
+  const old = fat16Image([
+    {name: 'APPS.TXT', data: data('Ripple II application collection\nConsole\n  HELLO     Greeting\n')},
+    {name: 'HELLO.RXE', data: data('old build')},
+    {name: 'USER.RXE', data: data('my program')},
+    {name: 'ROS.INI', data: data('[shell]\npath=\\mine')},
+  ]);
+  const files = [
+    {name: 'ROS.INI', data: data('[shell]\npath=\\apps\\console'), seed: true},
+    {name: 'APPS/CONSOLE/HELLO.RXE', data: data('new build'), migrateFromRoot: true},
+    {name: 'APPS/CONSOLE/USER.RXE', data: data('new bundled program'), migrateFromRoot: true},
+  ];
+  const updated = updateFat16Image(old, files);
+  const root = rootFiles(updated);
+  assert.equal(root.has('HELLO   RXE'), false);
+  for (const name of ['USER    RXE', 'ROS     INI'])
+    assert.deepEqual(root.get(name), rootFiles(old).get(name));
+  assert.equal(updated[root.get('APPS       ').entry + 11], 0x10);
+  assert.deepEqual(updateFat16Image(updated, files), updated);
+});
+
+test('subdirectories grow past one cluster with correct parent links', () => {
+  const files = Array.from({length: 20}, (_, i) => ({name: 'DEMO/SUB/F' + i, data: Buffer.from([i])}));
+  const image = fat16Image(files, {totalSectors: 8192, sectorsPerCluster: 1});
+  const parent = rootFiles(image).get('DEMO       ').chain[0];
+  const start = c => (1 + 2 * 32 + 32 + c - 2) * 512;
+  const sub = image.readUInt16LE(start(parent) + 64 + 26);
+  assert.equal(image.readUInt16LE(start(sub) + 26), sub);
+  assert.equal(image.readUInt16LE(start(sub) + 32 + 26), parent);
+  const next = image.readUInt16LE(512 + 2 * sub);
+  assert.notEqual(next, 0xffff);
+  assert.equal(image.subarray(start(next), start(next) + 3).toString(), 'F14');
+  assert.deepEqual(updateFat16Image(image, files), image);
 });

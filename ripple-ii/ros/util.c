@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <ctype.h>
 
-int str_eq_i(char *a, char *b) {
+int str_eq_i(const char *a, const char *b) {
     int i;
     int ca;
     int cb;
@@ -33,7 +33,7 @@ int read_line(char *buf, int max) {
     int c;
 
     i = 0;
-    while (i < max - 1) {
+    while (1) {
         c = getchar();
         if (c == EOF) {
             break;
@@ -54,6 +54,7 @@ int read_line(char *buf, int max) {
             }
             continue;
         }
+        if (i >= max - 1) continue;
         putchar(c);
         buf[i] = (char)c;
         i = i + 1;

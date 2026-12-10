@@ -30,13 +30,24 @@ include $(BUILD)/catalog.mk
 $(BUILD)/APPS.TXT: $(CATALOG)
 	@mkdir -p "$(@D)"
 	@python3 tools/catalog.py text > "$@"
+$(BUILD)/ROS.INI: $(CATALOG)
+	@mkdir -p "$(@D)"
+	@python3 tools/catalog.py ini > "$@"
+
+INI := $(ROOT)/libraries/ini
+$(BUILD)/ini.asm: $(INI)/ini.c $(INI)/ini.h $(RCC) Makefile
+	@mkdir -p "$(@D)"
+	$(RCC) compile "$<" -o "$@" --bank-size 64000 -I $(INI) $(INCLUDES)
+
+$(BUILD)/ros/shell.asm: APP_FLAGS := -I $(INI)
+$(BUILD)/ros/shell.asm: $(INI)/ini.h
 FILES := $(SYSTEM) $(PROGRAMS)
 .PHONY: disk images tools test
 .PRECIOUS: $(BUILD)/%.asm
 .DELETE_ON_ERROR:
 
-disk: images $(BUILD)/APPS.TXT
-	node tools/mkfat16.mjs --update --backup --work-disk -o "$(DISK)" $(addprefix $(BUILD)/,$(FILES)) README.TXT $(BUILD)/APPS.TXT
+disk: images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
+	node tools/mkfat16.mjs --update --backup --work-disk -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES)
 
 test: images $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs
@@ -90,7 +101,7 @@ $(BUILD)/IO.SYS: $(BUILD)/ros/io_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj $(DRIVE
 $(BUILD)/KERNEL.SYS: $(BUILD)/ros/kernel_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj $(DRIVERS) $(addprefix $(BUILD)/ros/,io_disk.pobj bootmsg.pobj kernel.pobj newfile.pobj tape.pobj tape_io.pobj) $(LOADER) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f sys $(LDFLAGS) --code-bank-base 2 --gp-bank 4 --sb-bank 2 -o "$@"
 
-$(BUILD)/COMMAND.COM: $(BUILD)/sdk/crt0_sys.pobj $(DOS_IO) $(addprefix $(BUILD)/ros/,bootmsg.pobj kernel_api.pobj util.pobj shell.pobj) $(FORMAT) $(RLINK)
+$(BUILD)/COMMAND.COM: $(BUILD)/sdk/crt0_sys.pobj $(BUILD)/ini.pobj $(DOS_IO) $(addprefix $(BUILD)/ros/,bootmsg.pobj kernel_api.pobj util.pobj shell.pobj) $(FORMAT) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f sys $(LDFLAGS) --code-bank-base 3 --gp-bank 6 --sb-bank 7 -o "$@"
 
 # Archive members are extracted only for symbols an application uses.

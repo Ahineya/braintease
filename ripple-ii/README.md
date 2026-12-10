@@ -30,7 +30,36 @@ each. The shell starts on the terminal.
 
 At the DOS prompt, type `APPS` to browse the collection a page at a time.
 Press Space to continue or Q at a page break to return. Type any listed name
-at the prompt to launch it. `TYPE APPS.TXT` prints the full catalog.
+at the prompt to launch it. `TYPE C:\APPS.TXT` prints the full catalog.
+
+The five category directories are under `C:\APPS` on the work disk.
+From any directory you can enter `CUBE`. To explore its neighbors, enter
+`CD \APPS\TEXT40`, then `DIR`. Both slash styles work, as do `.` and `..`.
+
+`PATH` prints the search list. DOS checks the current directory first, then
+each configured directory from left to right. A name with a directory or
+drive prefix picks that location directly. An omitted extension tries the
+exact name, then `.RXE`, then `.COM`.
+
+`PATH \APPS\CONSOLE;\APPS\LANG` changes the list for this session.
+`PATH ;` clears it. For a persistent change, edit the `path` entry under
+`[shell]` in `C:\ROS.INI`. `TYPE C:\ROS.INI` displays the startup settings.
+The launcher installs this file once and preserves subsequent edits.
+The INI accepts semicolon-separated directories and full-line comments
+beginning with `;` or `#`. With an empty or missing path the shell can still
+run an app by its explicit path. For example, `C:\APPS\CONSOLE\HELLO`.
+
+To edit the configuration from the Mac, exit rOS, then run these commands
+from the repository root. Edit the local `ROS.INI` between the two commands.
+
+```sh
+mcopy -i ripple-ii/media/work.img ::/ROS.INI ./ROS.INI
+node ripple-ii/tools/mkfat16.mjs --update --backup -o ripple-ii/media/work.img ./ROS.INI
+```
+
+An upgrade relocates previously bundled root programs into their category
+directories. Visitor files, including cassette records and Forth dictionaries,
+keep their locations.
 
 The disk has 45 executables: all 44 C examples from the original collection
 (including the network subdirectory), plus the rOS greeting, HELLO.

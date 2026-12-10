@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from catalog import entries, EXAMPLES
+from catalog import entries, EXAMPLES, FOLDERS
 
 CONSOLE = {
     "HELLO": ("", "Hello from RXE"),
@@ -40,15 +40,15 @@ def check(vm, build, temp, master):
             "--net", "off", "--audio", "off", "--recorder", "--bank-size", "64000",
             "--code-memory", "512000", "--memory", "4096000", "--timeout", "45", "--report", report]
 
-    def boot(commands):
+    def boot(commands, missing=0):
         guest = subprocess.run([*base, "--input", commands + "EXIT\n"],
                                text=True, capture_output=True, timeout=55)
         assert guest.returncode == 0 and "Goodbye." in guest.stdout, (commands, guest.stdout[-900:], guest.stderr[-500:])
-        assert "Bad command" not in guest.stdout, (commands, guest.stdout[-900:])
+        assert guest.stdout.count("Bad command or file name") == missing, (commands, guest.stdout[-900:])
         return guest.stdout
 
     assert "Ripple II application collection" in boot("APPS\nq")
-    listing = boot("TYPE APPS.TXT\nDIR\n")
+    listing = boot("TYPE APPS.TXT\n" + "".join(f"DIR \\APPS\\{folder}\n" for folder in FOLDERS.values()))
     for name in names:
         assert re.search(rf"^{name}\s+RXE\s+[1-9]", listing, re.M), name
         assert re.search(rf"^  {name}\s+\S", listing, re.M), name
@@ -90,6 +90,32 @@ def check(vm, build, temp, master):
                 keys.write_text(json.dumps([{"tick": 1, "key": 79, "down": True}]))
                 moved = capture(name, 2, "--input-script", keys)
                 assert moved.index((0, 248)) == pixels.index((0, 248)) + 1
+
+    # Same DOS name in two folders. Test search order, explicit paths, .COM,
+    # the working directory, and a hand-edited configuration across an update.
+    here = Path(__file__).resolve().parents[1]
+    installer = ["node", here / "tools/mkfat16.mjs", "--update", "-o", disk]
+    subprocess.run([*installer, f"{build}/HELLO.RXE:APPS/CONSOLE/PICK.RXE",
+                    f"{build}/FIZZBUZZ.RXE:APPS/LANG/PICK.RXE",
+                    f"{build}/HELLO.RXE:APPS/LANG/ALT.COM"], check=True)
+    order = r"\APPS\LANG;\APPS\CONSOLE"
+    output = boot("CD C:\\APPS\\NETWORK\nPATH " + order + "\nPICK\n")
+    assert "FizzBuzz" in output and "Hello from RXE" not in output
+    output = boot("CD apps/console\nPATH " + order + "\nPICK\n")
+    assert "C:\\APPS\\CONSOLE> PICK" in output and "Hello from RXE" in output
+    output = boot("CD APPS/NETWORK\n.\\HELLO\n..\\CONSOLE\\hello\n"
+                  "C:\\APPS\\LANG\\ALT.COM\nPATH ;\nHELLO\nPATH ..\\LANG\nALT\n", missing=2)
+    assert output.count("Hello from RXE") == 3
+    config = temp / "ROS.INI"
+    config.write_bytes(b"; visitor settings\r\n[Shell]\r\nPath = \"\\APPS\\LANG\"\r\n")
+    subprocess.run([*installer, config], check=True)
+    subprocess.run(["make", "-s", "-C", here, "disk", f"DISK={disk}", f"BUILD={build}"], check=True)
+    output = boot("PATH\nPICK\nHELLO\n", missing=1)
+    assert "PATH=\\APPS\\LANG\n" in output and "FizzBuzz" in output
+    config.write_text("[shell]\npath=\\APPS\\LANG\nmalformed\n")
+    subprocess.run([*installer, config], check=True)
+    output = boot("PATH\nHELLO\n\\APPS\\CONSOLE\\HELLO\n", missing=1)
+    assert "Invalid ROS.INI at line 3" in output and "PATH=\n" in output and "Hello from RXE" in output
 
     print(f"{len(names)} DOS programs cataloged. Console output, saved Forth words, graphics frames and return to DOS verified.")
 
