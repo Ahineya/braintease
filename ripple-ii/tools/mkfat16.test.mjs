@@ -273,3 +273,29 @@ test('subdirectories grow past one cluster with correct parent links', () => {
   assert.equal(image.subarray(start(next), start(next) + 3).toString(), 'F14');
   assert.deepEqual(updateFat16Image(image, files), image);
 });
+
+test('a normal boot preserves a guest rename even when an unrelated file is upgraded', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ros-boot-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const disk = path.join(dir, 'disk.img');
+  const app = path.join(dir, 'HELLO.RXE');
+  const kernel = path.join(dir, 'KERNEL.SYS');
+  const install = () => {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./mkfat16.mjs', import.meta.url)),
+      '--update', '--work-disk', '--boot', '-o', disk, kernel, app]);
+    assert.equal(r.status, 0, r.stderr.toString());
+  };
+  fs.writeFileSync(app, 'hello');
+  fs.writeFileSync(kernel, 'first kernel');
+  install();
+  const image = fs.readFileSync(disk);
+  image.write('MINE    RXE', rootFiles(image).get('HELLO   RXE').entry);
+  fs.writeFileSync(disk, image);
+  install();
+  assert.deepEqual(fs.readFileSync(disk), image);
+  fs.writeFileSync(kernel, 'second kernel');
+  install();
+  const files = rootFiles(fs.readFileSync(disk));
+  assert.ok(files.has('MINE    RXE'));
+  assert.ok(!files.has('HELLO   RXE'));
+});

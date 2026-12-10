@@ -12,11 +12,15 @@ static Fat16Fs g_kfs;
 void io_putchar(int c);
 int io_getchar(void);
 
+int fs_from_words(unsigned offset, unsigned bank);
+void fs_end_program(void);
+
 unsigned int21_dispatch(unsigned ah, unsigned a1, unsigned a2, unsigned a3) {
     unsigned i;
     unsigned c;
     unsigned bank;
 
+    if (ah == 0x60) return fs_from_words(a1, a2);
     if (ah == INT21_GETCHAR) {
         return (unsigned)io_getchar();
     }
@@ -41,6 +45,7 @@ unsigned int21_dispatch(unsigned ah, unsigned a1, unsigned a2, unsigned a3) {
         return 0;
     }
     if (ah == INT21_EXIT) {
+        fs_end_program();
         ros_set_status(a1);
         irq_ack();
         ros_restore();

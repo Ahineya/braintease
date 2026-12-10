@@ -6,6 +6,7 @@
 #include "ini.h"
 #include "fat16.h"
 #include "newfile.h"
+#include "files.h"
 #include "util.h"
 #include "kernel_api.h"
 #include "bootmsg.h"
@@ -101,6 +102,11 @@ static void help(void) {
     puts("CD [path]           Change or show directory");
     puts("TYPE file [| MORE]  Show a text file");
     puts("MORE file           Show a text file, paged");
+    puts("COPY src dst        Copy a file (asks before replacing)");
+    puts("REN src name        Rename in place; MOVE src dst moves to a folder or path");
+    puts("MD path / RD path   Create or remove an empty directory");
+    puts("DEL path            Delete a file");
+    puts("NC                  Open the two-panel file manager");
     puts("CLS                 Clear the screen");
     puts("TAPE GET name       Copy next Ripple I record to a new file");
     puts("PATH [dir;dir...]   Show or change the program search path");
@@ -414,6 +420,83 @@ static void read_config(void) {
     }
 }
 
+/* Run a requested child in the existing RXE slot, then reload the caller.
+ * Only the shell owns this stack; children cannot overwrite a parent's cookie. */
+static int launch(char *file, char *cwd, unsigned depth) {
+    RosContext ctx;
+    int status;
+    memset(&ctx, 0, sizeof(ctx));
+    strcpy(ctx.cwd, cwd);
+    for (;;) {
+        ctx.op = FS_CONTEXT_SET;
+        ros_context(&ctx);
+        status = k_exec(file);
+        ctx.op = FS_CONTEXT_GET;
+        ros_context(&ctx);
+        if (!ctx.child[0]) break;
+        ctx.status = depth < 8 ? launch(ctx.child, ctx.cwd, depth + 1) : FS_FULL;
+        ctx.child[0] = 0;
+    }
+    return status;
+}
+
+static void cwd_path(char *path) {
+    int i;
+    strcpy(path, "\\");
+    for (i = 0; i < g_nparts; ++i) {
+        if (i) strcat(path, "\\");
+        strcat(path, g_parts[i]);
+    }
+}
+
+static void mutate(int op, int rename, char **args, int n) {
+    RosFile q;
+    int two = op == FS_COPY || op == FS_MOVE;
+    char *src, *dst, *p, *leaf;
+    char answer[8];
+    int rc;
+    if (n != (two ? 3 : 2)) { puts("Wrong number of paths (see HELP)"); return; }
+    q.cwd = g_cwd;
+    q.replace = 0;
+    src = args[1];
+    strcpy(q.src, src);
+    if (two) {
+        dst = args[2];
+        leaf = src;
+        for (p = src; *p; ++p) if (is_path_sep(*p) || *p == ':') leaf = p + 1;
+        if (rename) {
+            if (strchr(dst, '\\') || strchr(dst, '/') || strchr(dst, ':')) {
+                puts("REN expects a new name. Use MOVE for another folder."); return;
+            }
+            if (leaf-src + strlen(dst) >= sizeof(q.dst)) { puts("Path too long"); return; }
+            memcpy(q.dst, src, leaf-src);
+            strcpy(q.dst + (leaf-src), dst);
+        } else {
+            strcpy(q.src, dst);
+            q.op = FS_STAT;
+            rc = ros_file(&q);
+            strcpy(q.dst, dst);
+            if (!rc && (q.entry.attr & FAT16_ATTR_DIR)) {
+                if (strlen(dst) + strlen(leaf) + 2 > sizeof(q.dst)) { puts("Path too long"); return; }
+                if (*dst && !is_path_sep(dst[strlen(dst)-1]) && dst[strlen(dst)-1] != ':')
+                    strcat(q.dst, "\\");
+                strcat(q.dst, leaf);
+            }
+            strcpy(q.src, src);
+        }
+    }
+    q.op = op;
+    rc = ros_file(&q);
+    if (rc == FS_EXISTS && two && !rename) {
+        printf("Replace %s? [Y/N] ", q.dst);
+        read_line(answer, sizeof(answer));
+        if (!str_eq_i(answer, "Y")) { puts("Cancelled"); return; }
+        q.replace = 1;
+        rc = ros_file(&q);
+    }
+    puts(ros_file_error(rc));
+}
+
 /* Resolve against the shell's working directory. The kernel's existing EXEC
  * takes a root-relative path, so pass it the fully qualified candidate. */
 static int try_program(const char *directory, const char *command) {
@@ -446,7 +529,13 @@ static int try_program(const char *directory, const char *command) {
         if (i == 1) strcpy(suffix, ".RXE");
         if (i == 2) strcpy(suffix, ".COM");
         if (fat16_resolve(&g_fs, 0, file, &ent) == FAT16_OK && !(ent.attr & FAT16_ATTR_DIR)) {
-            if (k_exec(file) == FAT16_ERR) puts("Cannot execute file");
+            RosContext empty;
+            char cwd[ROS_PATH];
+            cwd_path(cwd);
+            if (launch(file, cwd, 0) == FAT16_ERR) puts("Cannot execute file");
+            memset(&empty, 0, sizeof(empty));
+            empty.op = FS_CONTEXT_SET;
+            ros_context(&empty);
             return 1;
         }
     }
@@ -508,6 +597,13 @@ static void run_line(char *line) {
         return;
     }
 
+    if (str_eq_i(cmd, "copy")) { mutate(FS_COPY, 0, args, n); return; }
+    if (str_eq_i(cmd, "move") || str_eq_i(cmd, "ren") || str_eq_i(cmd, "rename")) {
+        mutate(FS_MOVE, !str_eq_i(cmd, "move"), args, n); return;
+    }
+    if (str_eq_i(cmd, "md") || str_eq_i(cmd, "mkdir")) { mutate(FS_MKDIR, 0, args, n); return; }
+    if (str_eq_i(cmd, "rd") || str_eq_i(cmd, "rmdir")) { mutate(FS_RMDIR, 0, args, n); return; }
+    if (str_eq_i(cmd, "del") || str_eq_i(cmd, "erase")) { mutate(FS_DELETE, 0, args, n); return; }
     if (str_eq_i(cmd, "path")) {
         if (n == 1) printf("PATH=%s\n", search_path);
         else if (n == 2) strcpy(search_path, str_eq_i(args[1], ";") ? "" : args[1]);

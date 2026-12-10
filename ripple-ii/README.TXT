@@ -1,7 +1,8 @@
 Welcome to Ripple II rOS!
 
 Try these commands:
-  APPS             Browse all 45 executable programs. Space pages, Q leaves.
+  APPS             Browse the program catalog. Space pages, Q leaves.
+  NC               Open the two-panel file manager. Tab swaps panels; Q quits.
   DIR              List files on this disk.
   DIR \APPS        List the five program folders.
   PATH             Show the executable search path from C:\ROS.INI.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Create a deterministic FAT16 disk image with files and directories.
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {backupImage, pruneImageBackups} from '../../ports/fuzix/tools/image-backup.mjs';
@@ -282,11 +283,46 @@ export function extendWorkDisk(image) {
   return grown;
 }
 
+// Track the distribution installed on this particular image. Guest writes keep
+// its inode. Replacing the disk or losing the receipt triggers a full install.
+function diskIdentity(output) {
+  const stat = fs.statSync(output, {bigint: true});
+  return stat.dev + ':' + stat.ino;
+}
+
+function bootPlan(output, files) {
+  const receipt = output + '.installed.json';
+  let previous = {};
+  if (fs.existsSync(output) && fs.existsSync(receipt)) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+      if (saved.disk === diskIdentity(output) && saved.files) previous = saved.files;
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
+    }
+  }
+  const hashes = Object.fromEntries(files.map(file =>
+    [file.name, createHash('sha256').update(file.data).digest('hex')]));
+  return {
+    changed: files.filter(file => previous[file.name] !== hashes[file.name]),
+    record() {
+      const temp = receipt + '.tmp-' + process.pid;
+      try {
+        fs.writeFileSync(temp, JSON.stringify({disk: diskIdentity(output), files: hashes}), {flag: 'wx'});
+        fs.renameSync(temp, receipt);
+      } finally {
+        if (fs.existsSync(temp)) fs.unlinkSync(temp);
+      }
+    }
+  };
+}
+
 function main(args) {
   let output;
   let update = false;
   let backup = false;
   let workDisk = false;
+  let boot = false;
   const inputs = [];
   let positionalOnly = false;
   for (let i = 0; i < args.length; ++i) {
@@ -294,10 +330,12 @@ function main(args) {
     if (!positionalOnly && arg === '--') {
       positionalOnly = true;
     } else if (!positionalOnly && (arg === '-h' || arg === '--help')) {
-      console.log('Usage: node mkfat16.mjs [--update [--backup] [--work-disk]] -o IMAGE [src:DESTNAME | src ...]');
+      console.log('Usage: node mkfat16.mjs [--update [--backup] [--work-disk [--boot]]] -o IMAGE [src:DESTNAME | src ...]');
       return;
     } else if (!positionalOnly && arg === '--work-disk') {
       workDisk = true;
+    } else if (!positionalOnly && arg === '--boot') {
+      boot = true;
     } else if (!positionalOnly && arg === '--update') {
       update = true;
     } else if (!positionalOnly && arg === '--backup') {
@@ -324,9 +362,14 @@ function main(args) {
              seed: workDisk && name.toUpperCase() === 'ROS.INI',
              migrateFromRoot: workDisk && /^APPS\/[^/]+\/[^/]+\.RXE$/i.test(name) };
   });
+  if (boot && !(workDisk && update)) throw new Error('--boot requires --work-disk and --update');
+  const plan = boot ? bootPlan(output, files) : undefined;
+  const install = plan ? plan.changed : files;
+  if (plan && !install.length) return;
   const existing = update && fs.existsSync(output) ? fs.readFileSync(output) : undefined;
-  const image = existing ? updateFat16Image(workDisk ? extendWorkDisk(existing) : existing, files) : fat16Image(files);
+  const image = existing ? updateFat16Image(workDisk ? extendWorkDisk(existing) : existing, install) : fat16Image(install);
   if (existing?.equals(image)) {
+    if (plan) plan.record();
     console.log(`unchanged ${output}`);
     return;
   }
@@ -348,6 +391,7 @@ function main(args) {
   } finally {
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
   }
+  if (plan) plan.record();
   if (existing && backup) pruneImageBackups(output);
   console.log(`wrote ${output} files ${files.length}`);
 }

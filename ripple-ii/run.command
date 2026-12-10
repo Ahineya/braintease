@@ -36,7 +36,7 @@ with Path(str(disk) + ".lock").open("a") as drive_lock:
                 tools / "src/ripple-asm/target/release/rlink"]
         if any(not path.is_file() for path in bins):
             subprocess.run([*make, "tools"], stdout=sys.stderr, check=True)
-        target = ["images"] if options.disk else ["disk", f"DISK={disk}"]
+        target = ["images"] if options.disk else ["disk", "BOOT_INSTALL=--boot", f"DISK={disk}"]
         subprocess.run([*make, *target], stdout=sys.stderr, check=True)
 
     # Keep the drive locked for the lifetime of the running VM.

@@ -61,8 +61,58 @@ An upgrade relocates previously bundled root programs into their category
 directories. Visitor files, including cassette records and Forth dictionaries,
 keep their locations.
 
-The disk has 45 executables: all 44 C examples from the original collection
-(including the network subdirectory), plus the rOS greeting, HELLO.
+The disk includes all 44 historical C examples, the rOS greeting HELLO, and NC.
+
+### Manage the work disk
+
+Type `nc` at the DOS prompt. The left panel opens at `C:\APPS` and the right
+at your current directory. Each has its own selection and scroll position.
+Use Tab to switch, Up/Down to select, Enter to open, and Backspace to go up.
+Home, End, PgUp and PgDn work in the panels.
+
+| Key | Action |
+| --- | --- |
+| F3 or V | View a file. Space advances a page, PgUp goes back, Q or Esc returns. |
+| F5 or C | Copy a file. Enter accepts the proposed path in the opposite panel. |
+| F6 or M | Move a file or directory. Type a bare new name to rename it in place. |
+| F7 or N | Create a directory in the active panel. |
+| F8 or D | Delete a file or empty directory after confirming. |
+| F10 or Q | Return to DOS. |
+
+For a round trip, open TEXT40 on the left, select CUBE.RXE, press F5 and
+Enter, then Tab and Enter. Escape leaves the cube and restores both panels.
+The copy remains on the disk. Files with .RXE and .COM extensions run in
+the guest. Other files open in the viewer. Esc cancels a destination prompt.
+
+The shell also understands `COPY`, `REN`, `MOVE`, `MD`, `RD` and `DEL`.
+COPY and MOVE accept an existing destination directory. They ask before
+replacing an existing file. RD accepts empty directories. Ordinary boots preserve guest renames and deletions. When distributed files
+change, the launcher installs the new editions at their catalog paths.
+To restore bundled files explicitly, exit rOS and run
+`make -C ripple-ii disk DISK=media/work.img` from the repository root.
+
+### Guest file services
+
+[`sdk/files.h`](sdk/files.h) is the shared ABI for applications and COMMAND.COM.
+Pass a caller-owned request to `ros_file`. Paths are FAT short names. Starting
+a path with a slash selects the root, and a relative path uses the request's
+`cwd` directory cluster (zero selects the root).
+
+- STAT returns the name, attributes, size and first cluster. FIRST and NEXT
+  return one for an entry, zero at end, or a negative error. Keep the cursor
+  between calls. READ takes a path, byte offset and count (up to ROS_CHUNK),
+  and returns the number of octets in the request buffer.
+- CREATE, WRITE, CLOSE stage and publish a new file. Set `replace` on CREATE
+  to replace an existing file on CLOSE. ABORT or exiting before CLOSE discards
+  the staged contents. One writer is active at a time on this single-task OS.
+- COPY, MOVE, MKDIR, DELETE and RMDIR return zero or a negative error. COPY
+  and MOVE take the exact destination filename. Replacement is opt-in.
+  Read-only entries and entries with associated long names are protected
+  against removal and replacement. Directory moves update the on-disk parent.
+- A program can read its launch context, set an absolute child executable
+  path and a private resume cookie, then return. COMMAND.COM loads the child,
+  then reloads its caller with the saved cookie and child's exit status. The
+  guest runs one application at a time. NC uses this for launching files.
 
 | Try | What to do |
 | --- | --- |

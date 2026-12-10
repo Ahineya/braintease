@@ -15,7 +15,7 @@ LDFLAGS := --bank-size 64000
 
 # Keep startup and vector tables first in each ordered list of linker inputs.
 DRIVERS := $(addprefix $(BUILD)/common/,putchar.pobj getchar.pobj puts.pobj string.pobj ctype.pobj stdlib.pobj mmio.pobj) $(BUILD)/sdk/tty_write.pobj
-DOS_IO := $(addprefix $(BUILD)/sdk/,int21.pobj putchar.pobj getchar.pobj tty_write.pobj) $(BUILD)/common/puts.pobj
+DOS_IO := $(addprefix $(BUILD)/sdk/,int21.pobj files.pobj file_error.pobj putchar.pobj getchar.pobj tty_write.pobj) $(BUILD)/common/puts.pobj
 FORMAT := $(addprefix $(BUILD)/common/,__char_patch.pobj string.pobj malloc.pobj printf.pobj ctype.pobj stdlib.pobj softfloat.pobj)
 LOADER := $(addprefix $(BUILD)/ros/,fat16.pobj loader.pobj imem.pobj)
 SYSTEM := IO.SYS KERNEL.SYS COMMAND.COM
@@ -47,9 +47,9 @@ FILES := $(SYSTEM) $(PROGRAMS)
 .DELETE_ON_ERROR:
 
 disk: images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES)
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES)
 
-test: images $(BUILD)/APPS.TXT
+test: images $(BUILD)/FSCHECK.RXE $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs
 	python3 tools/test_boot.py "$(RVM)" "$(BUILD)"
 
@@ -98,7 +98,7 @@ $(BUILD)/bios.bin: $(BUILD)/common/crt0.pobj $(DRIVERS) $(addprefix $(BUILD)/ros
 $(BUILD)/IO.SYS: $(BUILD)/ros/io_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj $(DRIVERS) $(addprefix $(BUILD)/ros/,bootmsg.pobj io.pobj disk.pobj) $(LOADER) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f sys $(LDFLAGS) --code-bank-base 1 --gp-bank 3 --sb-bank 2 -o "$@"
 
-$(BUILD)/KERNEL.SYS: $(BUILD)/ros/kernel_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj $(DRIVERS) $(addprefix $(BUILD)/ros/,io_disk.pobj bootmsg.pobj kernel.pobj newfile.pobj tape.pobj tape_io.pobj) $(LOADER) $(RLINK)
+$(BUILD)/KERNEL.SYS: $(BUILD)/ros/kernel_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj $(DRIVERS) $(addprefix $(BUILD)/ros/,io_disk.pobj bootmsg.pobj kernel.pobj files.pobj newfile.pobj tape.pobj tape_io.pobj) $(LOADER) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f sys $(LDFLAGS) --code-bank-base 2 --gp-bank 4 --sb-bank 2 -o "$@"
 
 $(BUILD)/COMMAND.COM: $(BUILD)/sdk/crt0_sys.pobj $(BUILD)/ini.pobj $(DOS_IO) $(addprefix $(BUILD)/ros/,bootmsg.pobj kernel_api.pobj util.pobj shell.pobj) $(FORMAT) $(RLINK)
@@ -110,5 +110,7 @@ LIB_C += $(patsubst $(COMMON)/%.c,%,$(wildcard $(COMMON)/net/*.c))
 $(BUILD)/apps.par: $(FORMAT) $(addprefix $(BUILD)/common/,$(addsuffix .pobj,$(LIB_C))) $(addprefix $(BUILD)/sdk/,frames.pobj rgb_frame.pobj text_frame.pobj) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f archive -o "$@"
 
-$(addprefix $(BUILD)/,$(PROGRAMS)): $(BUILD)/sdk/crt0_ros.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
+$(BUILD)/FSCHECK.RXE: $(BUILD)/tools/filecheck.pobj
+
+$(BUILD)/FSCHECK.RXE $(addprefix $(BUILD)/,$(PROGRAMS)): $(BUILD)/sdk/crt0_ros.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
 	$(RLINK) $(BUILD)/sdk/crt0_ros.pobj $(filter-out $(BUILD)/sdk/crt0_ros.pobj,$(filter %.pobj,$^)) $(BUILD)/apps.par -f rxe $(LDFLAGS) -o "$@"

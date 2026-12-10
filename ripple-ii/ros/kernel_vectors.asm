@@ -42,3 +42,7 @@ int21_handler:
     ADDI SP, SP, -1
     LOAD RA, SB, SP
     IRET
+
+; Absolute pointer words already occupy A0:A1 in the C ABI.
+fs_from_words:
+    JAL R0, R0, fs_request
