@@ -577,7 +577,8 @@ impl VM {
         if self.mmu.user
             && (matches!(instr.opcode, 0x00 | 0x19 | 0x21 | 0x22 | 0x24 | 0x26)
                 || (instr.opcode == 0x23
-                    && !matches!(instr.word2, CSR_MMU_VERSION | CSR_MMU_FEATURES | CSR_MODE)))
+                    && (self.mmu.intercept_identification
+                        || !matches!(instr.word2, CSR_MMU_VERSION | CSR_MMU_FEATURES | CSR_MODE))))
         {
             self.privilege_fault()?;
             self.executed_instructions += 1;

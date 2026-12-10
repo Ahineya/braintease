@@ -347,8 +347,17 @@ frame. A guest can acknowledge a software or timer interrupt, change the saved
 PC and stack, and return with `IRET`. STOP and BRK preserve that controller
 alongside the visitor's registers. DOS keeps its own vector and interrupt stack.
 
-See [the hosted book checks](HOSTED-BOOK.md) for tested lessons, peripheral
-coverage and the proposed way to handle guests that install their own MMU maps.
+The hosted machine also drives TEXT40, the double-buffered RGB565 screen and
+the extended framebuffer. Its event and keyboard-state commands share the
+display input. The virtual disk is a 512 KiB file at `C:\RIPPLE1.DSK` on the
+outer DOS volume. New work disks receive a blank one. Updating a work disk
+preserves the existing image. Block ports and storage DMA see the same bytes,
+and a guest COMMIT flushes writes while the guest is still running.
+
+A Ripple I supervisor can install its own maps, enter user mode and handle
+system calls and protection faults. Arithmetic, control flow and mapped
+memory operations at both guest levels execute on the Ripple II CPU.
+[Hosted book checks and hardware coverage](HOSTED-BOOK.md)
 
 ## Work on the system
 

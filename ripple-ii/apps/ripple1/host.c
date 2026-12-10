@@ -26,6 +26,12 @@ void ri_enter(void);
 void ri_fetch(unsigned bank, unsigned addr, unsigned *ins);
 void ri_deposit(unsigned bank, unsigned addr, unsigned *ins);
 
+void ri_flush(unsigned flags);
+int ri_disk_mount(void);
+unsigned ri_disk_read(unsigned addr);
+void ri_disk_write(unsigned addr,unsigned value);
+unsigned ri_disk_present(void);
+unsigned ri_disk_dma(unsigned write,unsigned *d);
 static RosFile file;
 static unsigned tape_banks, tape_tail, tape_bank, tape_pos, mounted, motor;
 /* D55..63 stage output. Only motor-off advances the publish boundary. */
@@ -48,6 +54,9 @@ typedef struct {
 } GuestIrq;
 static GuestIrq controller, stopped_controller;
 static unsigned timer_restarted;
+#include "display.inc"
+#include "nested.inc"
+unsigned ri_extensions(void);
 
 static unsigned control_read(unsigned csr) {
     switch (csr) {
@@ -64,6 +73,9 @@ static unsigned control_read(unsigned csr) {
     case 10: return controller.pending;
     case 11: return 2;
     }
+    if (csr==12) return 1;
+    if (csr==28) return 7;
+    if (csr>=13 && csr<=27) return inner.csr[csr];
     fault="guest control register is unavailable";
     return 0;
 }
@@ -71,6 +83,15 @@ static unsigned control_read(unsigned csr) {
 static void control_write(unsigned csr, unsigned value) {
     if ((csr<=2 || (csr>=7 && csr<=9)) && !controller.cause) {
         fault="no guest interrupt frame"; return;
+    }
+    if ((csr>=13 && csr<=21) || csr==25 || csr==27) {
+        if ((csr==13 && value>3) || (csr==25 && (!controller.cause || value>1 ||
+            (value && !(inner.csr[13]&1)))) || (csr==27 && value>3)) {
+            fault="invalid guest map control"; return;
+        }
+        if (csr!=27) inner.csr[csr]=value;
+        if (csr!=27 || value) select_maps();
+        return;
     }
     switch (csr) {
     case 0: controller.epc=value; break;
@@ -104,6 +125,9 @@ static void interrupt_return(unsigned *r) {
     r[PC]=controller.epc; r[PCB]=controller.epcb; r[28]=controller.sb;
     r[29]=controller.sp; r[30]=controller.fp;
     controller.enable=controller.saved_enable;
+    inner.csr[26]=inner.csr[25];
+    inner.csr[22]=inner.csr[23]=inner.csr[24]=inner.csr[25]=0;
+    if (inner.csr[26] || (inner.csr[13]&2)) select_maps();
     controller.cause=controller.ack=0;
     controller.epc=controller.epcb=controller.sb=controller.sp=controller.fp=controller.saved_enable=0;
 }
@@ -127,6 +151,8 @@ static void interrupt_boundary(unsigned *r) {
     if (controller.stack_top) {
         r[28]=controller.stack_bank; r[29]=controller.stack_top; r[30]=controller.stack_top;
     }
+    inner.csr[25]=inner.csr[26];
+    if (inner.csr[26]) { inner.csr[26]=0; select_maps(); }
     r[PCB]=controller.vector_bank; r[PC]=controller.vector_pc;
 }
 
@@ -252,20 +278,22 @@ static int publish_recording(void) {
     return ros_file(&file);
 }
 
+#include "forms.inc"
+
 static unsigned mailbox(unsigned cmd) {
     unsigned bank = DATA + descriptor_bank;
-    unsigned length=4, hz, rc;
-    if (cmd==3 || cmd==4) length=8;
-    else if (cmd!=0x400 && cmd!=10 && cmd!=2) return 1;
+    unsigned length=form_length(cmd), hz, rc;
+    if (!length) return 1;
     if (descriptor_bank>=4 || descriptor_off>CELLS-length || (!descriptor_bank && descriptor_off<32)) return 4;
     if (ri_read(bank,descriptor_off)!=1) return 2;
     if (ri_read(bank,descriptor_off+1)!=length) return 3;
     if (cmd==2) {
-        ri_write(bank,descriptor_off+2,0x2002); /* HOST_IDLE and tick clock */
+        ri_write(bank,descriptor_off+2,0x241f | (ri_disk_present() ? 0x200 : 0));
         ri_write(bank,descriptor_off+3,256);
         return 0;
     }
     if (cmd==0x400) return cassette(descriptor_off+3,ri_read(bank,descriptor_off+2));
+    if (cmd!=3 && cmd!=4 && cmd!=10) return translated_form(cmd,length);
     /* These three commands contain no nested pointers. NEXT_TICK waits on
      * the physical clock. The tick count on the form begins at guest boot. */
     ri_write(0,27,bank);
@@ -317,6 +345,9 @@ static void hex4(unsigned n) {
 
 int main(int argc, char **argv) {
     int rc, i;
+    if (!(ri_extensions()&8)) { puts("RIPPLE1: update RVM for hosted MMU support"); return 1; }
+    if (ri_disk_mount()<0) { puts("RIPPLE1: invalid RIPPLE1.DSK"); return 1; }
+    video_attach();
     rc=select_cwd();
     if (rc) { puts(ros_file_error(rc)); return 1; }
     for (i=1; i<argc; ++i) {
@@ -350,13 +381,15 @@ usage:
 /* r points to the complete guest register file on the private IRQ stack.
  * Words 32..34 are fault cause, bank and offset. Timer entry has cause zero. */
 static void next_pc(unsigned *r) {
-    if (++r[PC] == CELLS) { r[PC]=0; ++r[PCB]; }
+    if (r[PC]>=CELLS-1) { r[PC]=0; ++r[PCB]; }
+    else ++r[PC];
 }
 
 static void suspend(unsigned *r, unsigned why, unsigned bank, unsigned pc) {
     unsigned i;
     for (i=0; i<REGS; ++i) ri_write(DATA+3,FRAME+i,r[i]);
     ri_write(DATA+3,FRAME+32,pc); ri_write(DATA+3,FRAME+33,bank);
+    memcpy(&stopped_inner,&inner,sizeof(inner)); memset(&inner,0,sizeof(inner)); select_maps();
     memcpy(&stopped_controller,&controller,sizeof(controller));
     memset(&controller,0,sizeof(controller));
     visiting=0; stepping=0; reason=why; motor=0;
@@ -367,6 +400,7 @@ static void suspend(unsigned *r, unsigned why, unsigned bank, unsigned pc) {
 static void resume(unsigned *r, unsigned step) {
     unsigned i;
     for (i=0; i<REGS; ++i) r[i]=ri_read(DATA+3,FRAME+i);
+    memcpy(&inner,&stopped_inner,sizeof(inner)); select_maps();
     memcpy(&controller,&stopped_controller,sizeof(controller));
     visiting=1; stepping=step; reason=0;
 }
@@ -374,6 +408,7 @@ static void resume(unsigned *r, unsigned step) {
 static void warm_reset(unsigned *r) {
     unsigned i;
     ri_install();
+    memset(&inner,0,sizeof(inner)); select_maps();
     memset(&controller,0,sizeof(controller));
     timer_restarted=0;
     for (i=0;i<34;++i) ri_write(DATA+3,FRAME+i,0);
@@ -430,18 +465,23 @@ static unsigned device_read(unsigned addr) {
     case 2: return input();
     case 3: if (!queued) poll_key(0); return queued!=0;
     case 4: return ri_read(0,4);
+    case 6: return mode;
+    case 7: case 8: return ri_read(0,addr);
+    case 16: return resolution;
+    case 17: case 18: case 19: case 20: return ri_disk_read(addr);
     case 11: return reason;
     case 21: return controller.pending;
     case 22: return controller.enable;
     case 23: return controller.cause != 0;
     case 24: return controller.vector_bank;
     case 25: return controller.vector_pc;
-    case 26: return controller.cause;
+    case 26: return controller.cause==17 ? 0 : controller.cause;
     case 27: return descriptor_bank;
     case 28: return descriptor_off;
     case 30: return status;
     case 31: return 1;
     }
+    if (addr>=32 && addr<rgb_end) return ri_read(0,addr);
     return ri_read(DATA,addr);
 }
 
@@ -449,10 +489,8 @@ static void device_write(unsigned addr, unsigned value) {
     switch (addr) {
     case 0: ri_write(0,0,value); break;
     case 5: ri_write(0,5,value); break;
-    case 6:
-        if (value>1) fault="display mode is unavailable";
-        break;
-    case 17: case 18: case 19: case 20: fault="raw disk is unavailable"; break;
+    case 6: case 8: case 9: case 16: video_control(addr,value); break;
+    case 17: case 18: case 19: case 20: ri_disk_write(addr,value); break;
     case 21: controller.pending |= value; break;
     case 22: controller.enable=value; break;
     case 23: if (value && controller.cause) controller.ack=1; break;
@@ -462,17 +500,31 @@ static void device_write(unsigned addr, unsigned value) {
     case 28: descriptor_off=value; break;
     case 29: status=mailbox(value); break;
     }
-    ri_write(DATA,addr,value);
+    if (addr>=32 && addr<rgb_end) ri_write(0,addr,value);
+    else ri_write(DATA,addr,value);
 }
 
 unsigned ri_handle(unsigned *r) {
     unsigned op[4], bank=r[PCB], pc=r[PC], addr=r[34], value, was_step=stepping, was_running=visiting;
     if (!r[32]) {
         if (visiting) poll_key(1);
-    } else if (bank>=2 || pc>=CELLS) fault="guest instruction address is out of range";
-    else {
-        ri_fetch(CODE+bank,pc,op);
-        if ((r[32]==2 || r[32]==3) && !r[33] && addr<512 && op[1]<32 &&
+    } else {
+        GuestPage page;
+        unsigned handled;
+        op[0]=0;
+        if (r[32]!=4 && r[32]!=1) {
+            if (inner.csr[26]) {
+                if (walk(bank,pc,1,8,&page)) ri_fetch(page.bank,page.base+(pc&511),op);
+                else fault="invalid guest instruction mapping";
+            } else if (bank<2 && (bank==0 || pc<CELLS))
+                ri_fetch(CODE+bank+(pc>=CELLS),pc>=CELLS ? pc-CELLS : pc,op);
+            else fault="guest instruction address is out of range";
+        }
+        handled=nested_fault(r,op);
+        if (handled==1) return schedule();
+        if (handled==2 || fault) goto boundary;
+        if (r[32]==4) fault="guest instruction address is out of range";
+        else if ((r[32]==2 || r[32]==3) && !r[33] && addr<CELLS && op[1]<32 &&
             op[0]==(r[32]==2 ? 0x11 : 0x12)) {
             if (r[32]==2) r[op[1]]=device_read(addr);
             else if (addr!=11) device_write(addr,r[op[1]]);
@@ -505,6 +557,13 @@ unsigned ri_handle(unsigned *r) {
             case 0x22:
                 interrupt_return(r);
                 break;
+            case 0x26:
+                if (!(inner.csr[13]&1) || op[1] || op[2]>=32 || op[3]>=32) fault="invalid guest ENTERU";
+                else {
+                    unsigned dest=r[op[3]];
+                    r[PCB]=r[op[2]]; r[PC]=dest; inner.csr[26]=1; select_maps();
+                }
+                break;
             case 0x23:
                 if (op[1]>=32 || op[1]==PC || op[1]==PCB) fault="invalid CSRR destination";
                 else r[op[1]]=control_read(op[2]);
@@ -515,10 +574,12 @@ unsigned ri_handle(unsigned *r) {
                 break;
             default: fault="unsupported privileged instruction";
             }
-            if (op[0]!=0x22) next_pc(r);
-        } else fault="unmapped address or unsupported instruction";
+            if (op[0]!=0x22 && op[0]!=0x26) next_pc(r);
+        } else if (inner.csr[13]&1) exception(r);
+        else fault="unmapped address or unsupported instruction";
         if (!fault && !was_step && was_running && visiting && !(r[32]==2 && (addr==2 || addr==3))) poll_key(1);
     }
+boundary:
     if (fault) {
         fault_pc=pc; fault_bank=bank; fault_cause=r[32];
         fault_space=r[33]; fault_address=addr;
@@ -542,6 +603,7 @@ unsigned ri_handle(unsigned *r) {
 /* Called after switching the physical CPU and interrupt vector back to DOS. */
 int ri_result(void) {
     int rc=0;
+    video_detach();
     if (record_name[0]) {
         rc=publish_recording();
         if (rc) { say("Recording: "); puts(ros_file_error(rc)); }

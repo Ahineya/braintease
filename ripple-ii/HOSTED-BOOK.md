@@ -1,71 +1,62 @@
 # The Ripple book on the hosted Ripple I
 
-The December 10 draft contains 73 assembly listings. For this check we assembled
-its actual coding sheets, entered them at the stock serial monitor in
-`RIPPLE1.RXE`, and compared what came back with the author's standalone runner.
-Each run booted a disposable Ripple II DOS volume. The draft tested had SHA-256
+All 73 assembly listings in the December 10 draft run from the original serial
+monitor inside RIPPLE1.RXE. The audit used coding sheets from manuscript SHA-256
 `b1445d2936b648d909c4187718fcf4c80de361e9608464adbd9e663519afe1c1`.
+Each listing started on a disposable Ripple II DOS disk.
 
-| Result | Listings | What was checked |
+| Result | Listings | Observation |
 | --- | ---: | --- |
-| Matched the available observations | 51 | Output through BRK or RET, requested registers, and requested code and data cells. Some listings promise only a stop or a return. |
-| Deliberately endless | 2 | Both responded to STOP. The unacknowledged IRQ handler accumulated visits in S0 while the interrupted program made zero progress in S1. The STOP point depends on keyboard timing. |
-| Host-specific capability result | 1 | “What can you do?” succeeds and reports a 256-key namespace. Its capability word is 2002 hex for the beat and HOST_IDLE. |
-| Require other hardware or semantics | 19 | See the groups below. |
+| Finished with the available observations | 70 | Compared the requested output, registers, code, data and pictures with the standalone runner. Some lessons specify only that the visitor returns or stops. |
+| Ran until STOP | 2 | The monitor regained control of both intentional loops. The keyboard STOP is asynchronous. |
+| Reported the hosted hardware profile | 1 | The capability request succeeds, with 256 keys and capability word `261F` hex when the private disk is installed. |
 
-“An interruption” printed `A*B`. “Five visits” reached five interrupts after
-243 iterations of its work instruction. “Two programs at once” changed the
-saved return address on each context switch. Its complete A/B output and both
-memory notebooks matched the standalone machine. The alternating output was
-also checked with the Rust interpreter. “One second, please” observed 35 beats
-and 1,000 milliseconds. The debug instruction timer and the beat clock are
-independent.
+## Observations worth repeating
 
-## Remaining 19 listings
-
-| Count | Examples | What is needed |
-| ---: | --- | --- |
-| 8 | Hello, in the middle; The paint chart; A carpet; Two dots, allegedly; Sunset; A thousand cells in one go; Ripples; The sketching machine | Guest TEXT40 and bitmap scanout, followed by bounded framebuffer and bulk-memory forms. The sketch also uses input events. |
-| 5 | Remember me; Saving a subroutine, and loading it somewhere else; The saver; The loader; Four cells to the disk, in one go | An independent guest block device. Back its sector and commit operations with a DOS image file. Translate and bound both ends of bulk transfers. Keep the outer FAT volume private. |
-| 1 | Taking dictation | A guest key-event queue with deterministic tick-based replay. This lesson reads structured events. Ordinary serial input already works in AhiBasic. |
-| 4 | A guest, and a host; A bad guest, and a patient host; Two guests in the same room; The copy that waits | Guest-controlled supervisor/user mode, traps and map roots, including precise copy-on-write retry. |
-| 1 | A CALL in the last place | Bare mode can fetch I 0:FA00 as the first instruction of bank 1 while still exposing the original PC. The physical user MMU rejects that offset. The RXE reports the fault and returns to DOS. Data offsets spilling into a valid adjacent bank already work. |
+- The bank-end CALL returns with offset FA00 still in the link register. Its
+  target runs twice and leaves T0 equal to 2.
+- The text pages matched in all 1,000 cells, including attributes. The RGB565
+  checks compare the actual device frames byte for byte, including the second
+  frame of “Two dots, allegedly” and frame 91 of “The sketching machine.”
+  Tick-based keyboard replay produces HELLO in “Taking dictation.”
+- The storage ports and DMA share the guest disk. “Remember me” goes from dirty
+  to clean on COMMIT. The DOS integration test writes CAFE via the block port,
+  commits it, exits and reads FE CA directly from the backing file.
+- An inner system call prints HI, protection faults produce 32551, and two
+  inner maps send the same virtual address to different data banks. Retrying
+  the write in “The copy that waits” changes 30 to 31 in the copy and leaves
+  the original at 30.
 
 ## Running a resolved listing
 
-After building the DOS images, pass the same single-listing JSON used by
-`book_monitor.py`. This types the data and instruction deposits, runs the
-visitor, issues the requested monitor commands, and returns the serial
-transcript. The temporary disk is discarded afterward.
+Build the current RVM and DOS application, then supply the single-listing
+JSON used by the standalone book monitor. These commands start the stock
+monitor, type the deposits, run the visitor, and return to DOS.
 
 ```sh
+make -C ripple-ii tools
+make -C ripple-ii images
 python3 ripple-ii/tools/hosted_book.py listing.json --then REGS --then 'D 2:0000'
+python3 ripple-ii/tools/hosted_book.py sketch.json --raw-frame last.rgb565 --capture-frame 91
 ```
 
-Use `--rit first42.rit` for decoded cassette input, `--interpreter` for a
-second execution engine, or `--stop` for a keyboard STOP during a running
-listing. This last option exercises the visitor control and does not select
-a precise retirement count. Structured key replay and frame capture belong
-with the upcoming input and display devices.
+Use `--interpreter` for reference execution, `--rit` for a decoded cassette
+and `--stop` for a keyboard STOP. The tool accepts the book's structured key
+events. Frame capture runs on a separate copy of the same disposable disk.
+The independent standalone runner still supplies per-instruction traces.
 
-## How the four inner-MMU lessons could stay on one CPU
+## What the two levels own
 
-Give the hosted Ripple I its own virtual supervisor state, exception frame,
-fault address and map roots. Build validated shadow mappings that compose an
-inner virtual address with the hosted Ripple I's physical address, then with
-the actual Ripple II bank. A guest table entry can only name memory belonging
-to that Ripple I. Intersect the permissions at both levels and invalidate
-the shadows when guest tables or map controls change.
+The outer DOS process owns the real exception vector, interval timer, shadow
+tables and physical disk. The hosted Ripple I owns its virtual supervisor
+state, interrupt frame and maps. A page miss walks those tables in Ripple I
+RAM, checks permissions and installs a hardware mapping to that guest's bank.
+The faulting instruction retries on the same CPU. Inner exceptions instead
+enter the Ripple I program's own vector. A supervisor can repair a read-only
+page, flush and IRET. STOP saves the inner execution mode with the rest of the
+visitor state, and temporarily restores the monitor's console and maps.
 
-Deliver inner SYSCALL, protection and copy-on-write faults to the inner handler.
-Preserve its interrupted registers and its retry PC until IRET. Ordinary
-arithmetic, branches and mapped memory accesses can continue to retire on the
-real Ripple II CPU. DOS must still be able to stop execution while an inner
-handler is active.
-
-Two hardware details need their own design review. CSRR MODE currently reads
-the outer user bit without a trap. An optional per-guest intercept for
-sensitive reads would let the RXE return the inner mode and features. The
-out-of-bank CALL lesson needs a precisely defined fetch alias that preserves
-the guest-visible PC until the instruction retires. These are proposals.
-Neither requires an interpreter for the entire instruction set.
+The hosted profile includes terminal output, a tick clock, structured input,
+TEXT40, legacy and extended RGB565, bounded memory transfers, a cassette and
+the private work disk. The capability word describes that profile. The DOS
+volume, network and audio devices remain under the outer machine's control.

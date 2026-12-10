@@ -477,6 +477,15 @@ impl VM {
                 self.jit_budget -= 1;
                 return Ok(self.executed_instructions - before);
             }
+            // A carried fetch has a noncanonical PC visible to the opcode.
+            // Native blocks are keyed by canonical addresses.
+            if self.mmu.user && self.mmu.legacy_fetch && pc >= self.bank_size {
+                let boundary = self.execute_one::<true>()?;
+                self.jit_budget -= 1;
+                self.jit.as_mut().unwrap().stats.interpreted_instructions += 1;
+                if boundary { break; }
+                continue;
+            }
             let Some(code) = self.jit_block(instr_idx)? else {
                 // Cold paths stay on the reference interpreter. Count entries
                 // at control-flow boundaries rather than compiling startup and

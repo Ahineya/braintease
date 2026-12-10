@@ -196,8 +196,9 @@ impl VM {
         let frame = self.irq.frame;
         Ok(match csr {
             CSR_MMU_VERSION => 1,
-            CSR_MMU_FEATURES => 3 | MMU_FEATURE_STACK_MATH,
-            CSR_MMU_CONTROL => u16::from(self.mmu.enabled) | (u16::from(self.mmu.window) << 1),
+            CSR_MMU_FEATURES => 3 | MMU_FEATURE_STACK_MATH | MMU_FEATURE_HOSTED,
+            CSR_MMU_CONTROL => u16::from(self.mmu.enabled) | (u16::from(self.mmu.window) << 1)
+                | (u16::from(self.mmu.intercept_identification) << 2) | (u16::from(self.mmu.legacy_fetch) << 3),
             CSR_DROOT_BANK => self.mmu.data_root.0,
             CSR_DROOT_OFF => self.mmu.data_root.1,
             CSR_IROOT_BANK => self.mmu.code_root.0,
@@ -231,11 +232,13 @@ impl VM {
     pub(super) fn write_csr(&mut self, csr: u16, value: u16) -> Result<(), String> {
         match csr {
             CSR_MMU_CONTROL => {
-                if value & !3 != 0 {
+                if value & !(3 | MMU_TRAP_ID | MMU_FETCH_CARRY) != 0 {
                     return Err("invalid MMU control".into());
                 }
                 self.mmu.enabled = value & 1 != 0;
                 self.mmu.window = value & 2 != 0;
+                self.mmu.intercept_identification = value & MMU_TRAP_ID != 0;
+                self.mmu.legacy_fetch = value & MMU_FETCH_CARRY != 0;
                 self.mmu.flush();
             }
             CSR_DROOT_BANK | CSR_DROOT_OFF | CSR_IROOT_BANK | CSR_IROOT_OFF | CSR_WINDOW_LO

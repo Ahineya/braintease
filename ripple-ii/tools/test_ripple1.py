@@ -88,11 +88,19 @@ def check(vm, system, exe, jit, assembler):
         record = data_record(list(range(300)))
         # More than one DOS sector; second record has a damaged header CRC.
         media.write_bytes(record + record[:12] + bytes([record[12]^1, record[13]]) + record[14:])
-        subprocess.run(['node', HERE/'tools/mkfat16.mjs', '-o', disk,
+        guest_disk=tmp / 'RIPPLE1.DSK'
+        guest_disk.write_bytes(bytes(524288))
+        subprocess.run(['node', HERE/'tools/mkfat16.mjs', '-o', disk, guest_disk,
                         *(system/n for n in ['IO.SYS','KERNEL.SYS','COMMAND.COM']),
                         f'{exe}:APPS/CONSOLE/RIPPLE1.RXE', f'{media}:TAPES/LONG.RIT', f'{irq}:TAPES/IRQS.RIT',
                         *(f'{system/name}:TAPES/{name}' for name in ('AHIBASIC.RIT','LOUT.RIT'))],
                        check=True, stdout=subprocess.DEVNULL)
+        # Write at byte 0x50006, commit through the guest block port, and
+        # inspect the actual image file after DOS shuts down.
+        disk_check = ['I 1:200', 'W E F 11', 'W E 10 5', 'W 12 10 0 F',
+                      'W A F F 1', 'W E 10 3', 'W 12 10 0 F', 'W A F F 1',
+                      'W E 10 CAFE', 'W 12 10 0 F', 'W A F F 1',
+                      'W E 10 4', 'W 12 10 0 F', 'W 19', 'G 1:200', 'Q']
         commands = [
             r'PATH \APPS\CONSOLE', 'RIPPLE1 MISSING.RIT', 'RIPPLE1 /?',
             'TAPE GET FIRST42.RIT', 'RIPPLE1 FIRST42.RIT', 'G 0:4', 'I 1:200', 'G',
@@ -105,12 +113,12 @@ def check(vm, system, exe, jit, assembler):
             # Disallowed physical memory cannot escape the guest. DOS can start
             # another cold machine after both a fault and an ordinary Q.
             'I 1:180', 'W E F 34', 'W 11 7 F 0', 'G 1:180', 'RIPPLE1',
-            'I 1:200', 'W E F FA00', 'W 14 0 0 F', 'G 1:200',
+            'I 1:200', 'W E F FA00', 'W 14 0 2 F', 'G 1:200',
             'RIPPLE1 IRQS.RIT', 'G 0:4', 'G 1:200', 'REGS', 'Q',
             'RIPPLE1 AHIBASIC.RIT LOUT.RIT /REC CHECK.RIT', 'G 0:4','G 1:200',
             'LOAD','LIST','NEW','10 PRINT 6*7','SAVE','10 PRINT 6*7+1','SAVE','BYE','Q',
             'RIPPLE1 /REC CHECK.RIT','RIPPLE1 AHIBASIC.RIT CHECK.RIT','G 0:4',
-            'G 1:200','LOAD','LIST','RUN','LOAD','RUN','BYE','Q','DIR','EXIT']
+            'G 1:200','LOAD','LIST','RUN','LOAD','RUN','BYE','Q','DIR','RIPPLE1',*disk_check,'EXIT']
         proc = subprocess.run([vm,system/'bios.bin','--disk',disk,'--headless','--guest-ctrl-c',
                                '--recorder','--tape',FIRST,'--bank-size','64000','--memory','4096000',
                                '--code-memory','512000','--net','off','--audio','off','--timeout','230',
@@ -133,6 +141,9 @@ def check(vm, system, exe, jit, assembler):
             if index < 0:
                 raise AssertionError(f'Missing {snippet!r}\n{proc.stdout[-4800:]}')
             pos = index + len(snippet)
+        from fat_image import file_bytes
+        contents = file_bytes(disk.read_bytes(), b'RIPPLE1 DSK')
+        assert contents is not None and contents[0x50006:0x50008] == bytes.fromhex('fe ca')
         assert proc.returncode == 0, proc.stdout[-500:]
         print(('JIT' if jit else 'Interpreter') + ': monitor, debug controls, IRQ, timer, AhiBasic, cassette save and reload passed.')
 

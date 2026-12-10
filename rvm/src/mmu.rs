@@ -78,6 +78,8 @@ pub struct Mmu {
     pub enabled: bool,
     pub user: bool,
     pub window: bool,
+    pub intercept_identification: bool,
+    pub legacy_fetch: bool,
     pub window_lo: u16,
     pub window_hi: u16,
     pub data_root: (u16, u16),
@@ -184,6 +186,18 @@ impl Mmu {
         let entry = self.tlb.0[index];
         (entry.tag == tag && entry.generation == self.tlb_generation).then_some(entry)
     }
+    // A hosted bare machine can return to offset bank_size after a last-cell
+    // CALL. Only translate the fetch; the retiring instruction sees the old PC.
+    fn fetch_address(
+        &self, bank: u16, offset: u16, size: u16, access: Access,
+    ) -> Option<(u16, u16)> {
+        if self.user && self.legacy_fetch && access == Access::Execute
+            && size != 0 && offset >= size
+        {
+            return Some((bank.checked_add(offset / size)?, offset % size));
+        }
+        Some((bank, offset))
+    }
     pub fn peek(
         &self,
         memory: &[u16],
@@ -198,6 +212,7 @@ impl Mmu {
                 .checked_add(usize::from(offset))
                 .filter(|&i| i < limit);
         }
+        let (bank, offset) = self.fetch_address(bank, offset, size, access)?;
         if size == 0 || offset >= size {
             return None;
         }
@@ -233,6 +248,8 @@ impl Mmu {
             bank,
             offset,
         };
+        let (bank, offset) = self.fetch_address(bank, offset, size, access)
+            .ok_or(fail)?;
         if size == 0 || offset >= size {
             return Err(fail);
         }

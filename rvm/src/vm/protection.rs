@@ -123,6 +123,39 @@ mod tests {
         assert!(vm.read_cell(8, 1024).is_err());
     }
     #[test]
+    fn identification_intercept_is_optional_and_preserves_fault_pc() {
+        for csr in [CSR_MMU_VERSION, CSR_MMU_FEATURES, CSR_MODE] {
+            for intercept in [false, true] {
+                let mut vm = machine(false);
+                vm.instructions[1024] = i(0x23, 15, csr, 0);
+                if intercept {
+                    vm.write_csr(CSR_MMU_CONTROL, 1 | MMU_TRAP_ID).unwrap();
+                }
+                vm.step().unwrap();
+                if intercept {
+                    assert_eq!(vm.mmu.cause, CAUSE_PRIVILEGE);
+                    assert_eq!(vm.read_csr(CSR_EPC).unwrap(), 0);
+                } else {
+                    assert!(vm.mmu.user);
+                    assert_eq!(vm.registers[1], 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fetch_carry_uses_the_next_virtual_bank_and_only_for_execute() {
+        let mut vm = machine(false);
+        vm.memory[4100..4104].copy_from_slice(&[3, 0, PRESENT | READ | EXECUTE | USER, 0]);
+        assert!(vm.mmu_translate(0, 1024, Access::Execute).is_err());
+        vm.write_csr(CSR_MMU_CONTROL, 1 | MMU_FETCH_CARRY).unwrap();
+        assert_eq!(vm.mmu_translate(0, 1024, Access::Execute).unwrap(), 3072);
+        assert!(vm.mmu_translate(0, 1024, Access::CodeRead).is_err());
+        assert!(vm.mmu_translate(u16::MAX, 1024, Access::Execute).is_err());
+        assert!(vm.mmu_translate(1, 1024, Access::Execute).is_err());
+    }
+
+    #[test]
     fn syscall_preserves_next_pc_and_iret_restores_user_mode_and_stack() {
         let mut vm = machine(false);
         vm.instructions[1024] = i(0x25, 0, 0, 0);

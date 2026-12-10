@@ -447,7 +447,7 @@ function main(args) {
     const name = separator < 0 ? path.basename(source) : input.slice(separator + 1);
     if (!fs.statSync(source).isFile()) throw new Error(`Not a file: ${source}`);
     return { name, data: fs.readFileSync(source),
-             seed: workDisk && (['ROS.INI', 'ADD42.ASM'].includes(name.toUpperCase()) || /^BASIC\/[^/]+\.(ASM|BAS)$/i.test(name)
+             seed: workDisk && (['ROS.INI', 'ADD42.ASM', 'RIPPLE1.DSK'].includes(name.toUpperCase()) || /^BASIC\/[^/]+\.(ASM|BAS)$/i.test(name)
                                || /^(?:OBERON(?:\/(?:COMPILER|LIB))?|GAMES\/FREIGHT)\/[^/]+\.(ASM|MOD|BAS|SOK)$/i.test(name)),
              moveOberon: workDisk && /^(?:OBERON\/(?:COMPILER|LIB)|GAMES\/FREIGHT)\//i.test(name),
              migrateFromRoot: workDisk && /^APPS\/[^/]+\/[^/]+\.RXE$/i.test(name) };

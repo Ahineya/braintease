@@ -35,7 +35,7 @@ translated window.
 | `ENTERU R0, rb, ro` | Opcode 0x26, R format | Supervisor enters user mode at the address in rb:ro; MMU must be enabled, word1 must be zero |
 
 User HALT, BRK, STORC, IRET, CSRW and ENTERU raise privilege faults. User CSRR
-can read only MMU_VERSION, MMU_FEATURES and MODE. Unknown user instructions raise
+can ordinarily read only MMU_VERSION, MMU_FEATURES and MODE. Unknown user instructions raise
 illegal-instruction faults. Ordinary instructions retain their existing operand
 semantics. All system instructions leave native execution before changing CPU
 control state.
@@ -48,7 +48,7 @@ interrupt CSRs 0–11 retain their numbering. All writes below are privileged.
 | CSR | Name | Meaning |
 | --- | --- | --- |
 | 12 | MMU_VERSION | Read-only, 1 |
-| 13 | MMU_CONTROL | Bit 0 enables translation; bit 1 enables the supervisor data window; other bits rejected |
+| 13 | MMU_CONTROL | Bit 0 enables translation, bit 1 enables the supervisor data window. Hosted controls are described below. |
 | 14, 15 | DROOT_BANK, DROOT_OFF | Physical data-map directory pointer |
 | 16, 17 | IROOT_BANK, IROOT_OFF | Physical instruction-map directory pointer |
 | 18, 19 | WINDOW_LO, WINDOW_HI | Inclusive virtual-bank range for supervisor data translation; LO > HI gives an empty window |
@@ -58,7 +58,16 @@ interrupt CSRs 0–11 retain their numbering. All writes below are privileged.
 | 25 | SAVED_MODE | Interrupted mode: 0 supervisor, 1 user; writable only with a live CPU trap frame, user return requires MMU enabled |
 | 26 | MODE | Read-only current mode, 0 supervisor or 1 user |
 | 27 | MMU_FLUSH | Write bit 0 to flush address translations, bit 1 to also discard compiled instruction translations; reads zero; writing zero does nothing; unknown bits rejected |
-| 28 | MMU_FEATURES | Read-only bitmap: bit 0 bank maps, bit 1 512-cell pages, bit 2 atomic user math stack packets (current value 7) |
+| 28 | MMU_FEATURES | Read-only bitmap: bit 0 bank maps, bit 1 512-cell pages, bit 2 atomic user math stack packets, bit 3 hosted identification and fetch controls (current value 15) |
+
+When MMU_FEATURES bit 3 is set, MMU_CONTROL also accepts bits 2 and 3.
+Bit 2 delivers a privilege exception on user reads of VERSION, FEATURES and
+MODE. A supervisor can then supply the identity of a hosted machine. Bit 3
+enables legacy bank carry for user instruction fetch. An offset at or above
+the configured bank size selects the next virtual instruction bank (subject
+to its execute permission). The instruction observes the original PC and
+PCB until retirement. Overflow beyond bank FFFF faults. Data and LOADC
+accesses retain their ordinary bounds. Both controls power up clear.
 
 CONTROL, root and window writes flush address translations. Table stores alone
 need not become visible until a flush. Changing instruction mappings requires a

@@ -76,8 +76,9 @@ $(BUILD)/apps/rift.asm: APP_FLAGS := -I $(TEXT)
 $(BUILD)/apps/rift.asm: $(TEXT)/text.h
 # DOS loads RXE data at GP:0, including the embedded firmware bytes.
 $(BUILD)/apps/ripple1/cpu.pobj $(BUILD)/apps/ripple1/rom.pobj: ASFLAGS += --memory-offset 0
+$(BUILD)/apps/ripple1/host.asm: $(wildcard apps/ripple1/*.inc)
 RI_MON := $(ROOT)/rvm/examples/riplix16
-$(BUILD)/RIPPLE1.RXE: $(BUILD)/apps/ripple1/cpu.pobj $(BUILD)/apps/ripple1/rom.pobj
+$(BUILD)/RIPPLE1.RXE: $(BUILD)/apps/ripple1/media.pobj $(BUILD)/ros/fat16.pobj $(BUILD)/ros/disk.pobj $(BUILD)/common/mmio.pobj $(BUILD)/apps/ripple1/cpu.pobj $(BUILD)/apps/ripple1/rom.pobj
 $(BUILD)/apps/ripple1/rom.asm: $(RI_MON)/monitor.asm $(RI_MON)/tty.asm tools/embed_ripple1.py $(RASM) $(RLINK)
 	@mkdir -p "$(@D)"
 	python3 tools/embed_ripple1.py "$(RI_MON)" "$(RASM)" "$(RLINK)" "$@"
@@ -116,8 +117,12 @@ $(BUILD)/OBC.RXE: $(OBC_SOURCES) $(OBC_SEED) $(GUEST_TOOLS)
 .PRECIOUS: $(BUILD)/%.asm
 .DELETE_ON_ERROR:
 
-disk: $(RI_TAPES) $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
-	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(foreach tape,$(RI_TAPES),$(tape):TAPES/$(notdir $(tape))) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file))) $(foreach file,$(OBC_FILES),$(file):OBERON/COMPILER/$(notdir $(file))) oberon/lib/OBCHAR.MOD:OBERON/LIB/OBCHAR.MOD $(foreach file,$(FREIGHT_FILES),$(file):GAMES/FREIGHT/$(notdir $(file))) $(SOK_COLLECTION):GAMES/FREIGHT/LJH.SOK
+$(BUILD)/RIPPLE1.DSK:
+	@mkdir -p "$(@D)"
+	python3 -c 'import sys; open(sys.argv[1],"wb").truncate(524288)' "$@"
+
+disk: $(BUILD)/RIPPLE1.DSK $(RI_TAPES) $(BUILD)/ENTRY.RPO images $(BUILD)/APPS.TXT $(BUILD)/ROS.INI
+	node tools/mkfat16.mjs --update --backup --work-disk $(BOOT_INSTALL) -o "$(DISK)" $(addprefix $(BUILD)/,$(SYSTEM)) $(BUILD)/RIPPLE1.DSK README.TXT $(BUILD)/APPS.TXT $(BUILD)/ROS.INI $(APP_FILES) $(foreach tape,$(RI_TAPES),$(tape):TAPES/$(notdir $(tape))) $(BUILD)/REDAS.RXE:APPS/LANG/ASM.RXE $(BUILD)/ENTRY.RPO:SDK/ENTRY.RPO samples/ADD42.ASM:SDK/ADD42.ASM samples/ADD42.ASM $(foreach file,$(BASIC_FILES),$(file):BASIC/$(notdir $(file))) $(foreach file,$(OBERON_FILES),$(file):OBERON/$(notdir $(file))) $(foreach file,$(OBC_FILES),$(file):OBERON/COMPILER/$(notdir $(file))) oberon/lib/OBCHAR.MOD:OBERON/LIB/OBCHAR.MOD $(foreach file,$(FREIGHT_FILES),$(file):GAMES/FREIGHT/$(notdir $(file))) $(SOK_COLLECTION):GAMES/FREIGHT/LJH.SOK
 
 .PHONY: test-ripple1
 test-ripple1: $(RI_TAPES) $(BUILD)/RIPPLE1.RXE $(BUILD)/bios.bin $(addprefix $(BUILD)/,$(SYSTEM))

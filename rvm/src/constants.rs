@@ -28,6 +28,9 @@ pub const HDR_DISP_FLUSH: usize = 9; // Write: trigger display flush
 // Atomic, process-local math packet at (current SB, written offset).
 pub const HDR_MATH_STACK: usize = 10;
 pub const MMU_FEATURE_STACK_MATH: u16 = 4;
+pub const MMU_FEATURE_HOSTED: u16 = 8;
+pub const MMU_TRAP_ID: u16 = 4;
+pub const MMU_FETCH_CARRY: u16 = 8;
 // Words 11..15 are reserved (read zero, writes ignored).
 
 // Display resolution for RGB565 mode (bank 0, word 16)

@@ -2,6 +2,19 @@
 ; guest RAM. D44..52 is the cassette. D53 is the MMU tree and D54 the IRQ
 ; stack. D55..63 hold optional cassette recordings. All lie outside the shell and its suspended EXEC image (D8..31).
 .code
+ri_roots:
+    CSRW A0,15
+    CSRW A1,17
+    CSRW A2,13
+    LI T0,3
+    CSRW T0,27
+    RET
+ri_extensions:
+    CSRR RV0,28
+    RET
+ri_flush:
+    CSRW A0,27
+    RET
 ri_read:
     LOAD RV0,A0,A1
     RET
@@ -62,7 +75,7 @@ clear_word:
     BNE T0,T3,clear_bank
     LI T0,53
     LI T1,0
-    LI T3,3584
+    LI T3,8192
 clear_tables:
     STORE R0,T0,T1
     INC T1
@@ -201,6 +214,7 @@ ri_enter:
     CSRW T0,5
     LI T0,1
     CSRW T0,6
+    LI T0,13
     CSRW T0,13
     LI RA,0
     LI RAB,0
