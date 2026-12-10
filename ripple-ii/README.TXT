@@ -1,9 +1,12 @@
 Welcome to Ripple II rOS!
 
 Try these commands:
+  APPS             Browse all 45 executable programs. Space pages, Q leaves.
   DIR              List files on this disk.
   HELLO            Run the hello-world program.
   SIERP            Draw a Sierpinski triangle.
+  CUBE             Rotate a wireframe on the TEXT40 screen.
+  DVUS             Play the two-block puzzle on the RGB screen.
   BF               Run the one-line Brainfuck interpreter.
   FORTH            Start Forth. Try 21 21 + . and then BYE.
   TAPE GET DEMO.RIT  Save the next cassette record to a new disk file.
@@ -13,4 +16,4 @@ Try these commands:
 At the BF prompt, enter this program to print A:
 ++++++++[>++++++++<-]>+.
 
-Programs return to the shell when they finish.
+Escape returns from graphics and network programs to DOS.

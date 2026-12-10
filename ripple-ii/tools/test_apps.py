@@ -1,0 +1,99 @@
+"""Exercise the collection through COMMAND.COM on a disposable copy of the work disk."""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from catalog import entries, EXAMPLES
+
+CONSOLE = {
+    "HELLO": ("", "Hello from RXE"),
+    "SIERP": ("", "* * * * * * * *"),
+    "ASCII": ("*\n", "ASCII value of * = 42"),
+    "FLOAT": ("1.5 2.5\n", "Product = 3.75"),
+    "FIZZBUZZ": ("", "13\n14\nFizzBuzz\n16"),
+    "ARRAY": ("", "8888 9999 10101010"),
+    "ECHO": ("Abq", "Abq\nGoodbye!"),
+    "LINEECHO": ("Hello!\nquit\n", "Hello!\nquit\nGoodbye!"),
+    "TTYECHO": ("Abq", "Abq"),
+    "FIVEKEYS": ("abcde", "Got character:\ne\nDone!"),
+    "BF": ("++++++[>+++++++<-]>.\n", "\n*\n"),
+    "CALC": ("21\n21\n+\n.\nq\n", ".42\n"),
+    "FORTH": ("21 21 + .\nBYE\n", "42  ok"),
+}
+
+
+def check(vm, build, temp, master):
+    rows = entries()
+    names = [row["DOS"] for row in rows]
+    assert len(set(names)) == len(names) and all(re.fullmatch(r"[A-Z0-9]{1,8}", n) for n in names)
+    examples = {p.relative_to(EXAMPLES).with_suffix("").as_posix()
+                for p in EXAMPLES.rglob("*.c") if p.parent.name != "rOS"}
+    assert examples <= {row["Source"] for row in rows}
+    disk = temp / "visitor.img"
+    shutil.copyfile(master, disk)
+    report = temp / "report.json"
+    base = [vm, build / "bios.bin", "--disk", disk, "--jit", "--headless",
+            "--net", "off", "--audio", "off", "--recorder", "--bank-size", "64000",
+            "--code-memory", "512000", "--memory", "4096000", "--timeout", "45", "--report", report]
+
+    def boot(commands):
+        guest = subprocess.run([*base, "--input", commands + "EXIT\n"],
+                               text=True, capture_output=True, timeout=55)
+        assert guest.returncode == 0 and "Goodbye." in guest.stdout, (commands, guest.stdout[-900:], guest.stderr[-500:])
+        assert "Bad command" not in guest.stdout, (commands, guest.stdout[-900:])
+        return guest.stdout
+
+    assert "Ripple II application collection" in boot("APPS\nq")
+    listing = boot("TYPE APPS.TXT\nDIR\n")
+    for name in names:
+        assert re.search(rf"^{name}\s+RXE\s+[1-9]", listing, re.M), name
+        assert re.search(rf"^  {name}\s+\S", listing, re.M), name
+    for name, (keys, expected) in CONSOLE.items():
+        output = boot(name + "\n" + keys)
+        assert expected in output, (name, output[-800:])
+
+    # Two snapshots written in different sessions. Recover the latest after a cold boot.
+    assert "saved to FORTH000.DIC" in boot("FORTHDSK\n: ANSWER 21 21 + ;\nSTORE\nBYE\n")
+    assert "saved to FORTH001.DIC" in boot("FORTHDSK\nLOAD\n: DOUBLE DUP + ;\nSTORE\nBYE\n")
+    out = boot("FORTHDSK\nLOAD\nANSWER DOUBLE .\nBYE\n")
+    assert "loaded from FORTH001.DIC" in out and "84  ok" in out, out[-800:]
+
+    def capture(name, number, *extra):
+        pixels = temp / "pixels.raw"
+        subprocess.run([*base, "--input", name + "\n", "--raw-frame", pixels,
+                        "--capture-frame", str(number), *extra],
+                       check=True, capture_output=True, timeout=55)
+        raw = pixels.read_bytes()
+        frame = json.loads(report.read_text())
+        assert len(raw) == frame["width"] * frame["height"] * 2, name
+        return list(zip(raw[::2], raw[1::2]))
+
+    for row in rows:
+        name, group = row["DOS"], row["Group"]
+        if group not in {"TEXT40", "RGB565"}:
+            continue
+        # The first two frames run normally; escape from the third and use DOS again.
+        boot(name + "\n  \x1b")
+        result = json.loads(report.read_text())
+        assert result["tick"] == 3, (name, result)
+        if group == "RGB565":
+            assert result["frame"] == 3, (name, result)
+            pixels = capture(name, 1 if name == "GRADIENT" else 2)
+            assert len(set(pixels)) > 1, name
+            if name == "SQUARE":
+                # USB HID usage 79 is Right. The guest draws its red square one cell over.
+                keys = temp / "right.json"
+                keys.write_text(json.dumps([{"tick": 1, "key": 79, "down": True}]))
+                moved = capture(name, 2, "--input-script", keys)
+                assert moved.index((0, 248)) == pixels.index((0, 248)) + 1
+
+    print(f"{len(names)} DOS programs cataloged. Console output, saved Forth words, graphics frames and return to DOS verified.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="ripple-apps-") as directory:
+        check(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), Path(sys.argv[3]))

@@ -93,6 +93,9 @@ def check(vm, build, temp):
     assert "42  ok" in text and "Hello from RXE" in text
     assert file_bytes(disk.read_bytes(), b"FIRST42 RIT") == FIRST
 
+    from test_apps import check as check_apps
+    check_apps(vm, build, temp, disk)
+
     # Exercise a file spanning clusters, even when the free chain is fragmented.
     # A four-MiB FAT16 fixture uses 512-byte clusters instead of the default 2048.
     js = """

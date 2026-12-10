@@ -41,6 +41,12 @@ with Path(str(disk) + ".lock").open("a") as drive_lock:
 
     # Keep the drive locked for the lifetime of the running VM.
     os.set_inheritable(drive_lock.fileno(), True)
+    if sys.stdin.isatty() and not any(flag in vm_args for flag in ("--headless", "--debug", "-d", "--tui", "-t")):
+        for flag in ("--visual", "--guest-window-close"):
+            if flag not in vm_args:
+                vm_args.append(flag)
+        if not any(arg == "--clock" or arg.startswith("--clock=") for arg in vm_args):
+            vm_args += ["--clock", "paced"]
     os.execv(vm, [str(vm), str(build / "bios.bin"), "--disk", str(disk),
                   "--bank-size", "64000", "--code-memory", "512000", "--memory", "4096000",
                   "--jit", "--recorder", *vm_args])

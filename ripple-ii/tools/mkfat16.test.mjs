@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { fat16Image, updateFat16Image } from './mkfat16.mjs';
+import { extendWorkDisk, fat16Image, updateFat16Image } from './mkfat16.mjs';
 
 test('BPB, both FAT copies, root entries and cluster chains preserve file data', () => {
   const files = [0, 1, 2048, 2049, 7777].map((length, index) => ({
@@ -13,15 +13,15 @@ test('BPB, both FAT copies, root entries and cluster chains preserve file data',
     data: Buffer.from(Array.from({ length }, (_, offset) => (offset * 37 + index) & 255)),
   }));
   const image = fat16Image(files);
-  assert.equal(image.length, 10 * 1024 * 1024);
+  assert.equal(image.length, 16 * 1024 * 1024);
   assert.equal(image.readUInt16LE(11), 512);
   assert.equal(image[13], 4);
   assert.equal(image.readUInt16LE(14), 1);
   assert.equal(image[16], 2);
   assert.equal(image.readUInt16LE(17), 512);
-  assert.equal(image.readUInt16LE(19), 20480);
+  assert.equal(image.readUInt16LE(19), 32768);
   assert.equal(image.readUInt16LE(22), 32);
-  assert.equal(image.readUInt32LE(32), 20480);
+  assert.equal(image.readUInt32LE(32), 32768);
   assert.equal(image.readUInt32LE(39), 0x12345678);
   assert.equal(image.subarray(43, 54).toString(), 'RIPPLEOS  \0');
   assert.equal(image.subarray(54, 62).toString(), 'FAT16   ');
@@ -74,7 +74,7 @@ test('empty images and capacity boundaries remain valid', () => {
   const empty = fat16Image([]);
   assert.ok(empty.subarray(65 * 512).every(byte => byte === 0));
   assert.throws(() => fat16Image(Array.from({ length: 513 }, () => ({ name: 'X', data: Buffer.alloc(0) }))), /root directory/);
-  assert.throws(() => fat16Image([{ name: 'BIG', data: { length: 10 * 1024 * 1024 } }]), /capacity/);
+  assert.throws(() => fat16Image([{ name: 'BIG', data: { length: 16 * 1024 * 1024 } }]), /capacity/);
   assert.throws(() => fat16Image([{ name: 'caf\u00e9.bin', data: Buffer.alloc(0) }]), /ASCII/);
 });
 
@@ -180,7 +180,7 @@ test('OS update preserves unrelated files, directories, metadata and allocated c
 test('invalid chains, inconsistent FATs, directories and full disks fail without mutation', () => {
   const source = fat16Image([{ name: 'IO.SYS', data: Buffer.alloc(2048) }]);
   const original = Buffer.from(source);
-  assert.throws(() => updateFat16Image(source, [{ name: 'IO.SYS', data: Buffer.alloc(10 * 1024 * 1024) }]), /space/);
+  assert.throws(() => updateFat16Image(source, [{ name: 'IO.SYS', data: Buffer.alloc(16 * 1024 * 1024) }]), /space/);
   assert.deepEqual(source, original);
   const corrupt = Buffer.from(source);
   for (const start of [512, 512 + 32 * 512]) corrupt.writeUInt16LE(2, start + 4);
@@ -214,7 +214,7 @@ test('CLI updates atomically with backups and skips unchanged disks', () => {
     assert.equal(second.status, 0, second.stderr);
     assert.match(second.stdout, /unchanged/);
     assert.ok(!fs.existsSync(`${disk}.bak.1`));
-    fs.writeFileSync(code, Buffer.alloc(10 * 1024 * 1024));
+    fs.writeFileSync(code, Buffer.alloc(16 * 1024 * 1024));
     const beforeFailure = fs.readFileSync(disk);
     assert.notEqual(update().status, 0);
     assert.deepEqual(fs.readFileSync(disk), beforeFailure);
@@ -226,4 +226,14 @@ test('CLI updates atomically with backups and skips unchanged disks', () => {
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('extend an original work disk without relocating a visitor file', () => {
+  const files = [{ name: 'MY.RIT', data: Buffer.from('visitor recording') }];
+  const old = fat16Image(files, {totalSectors: 20480});
+  const grown = extendWorkDisk(old);
+  assert.equal(grown.length, 16 * 1024 * 1024);
+  assert.deepEqual(grown.subarray(36, old.length), old.subarray(36));
+  assert.deepEqual(grown, fat16Image(files));
+  assert.strictEqual(extendWorkDisk(grown), grown);
 });

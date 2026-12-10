@@ -75,7 +75,9 @@ int k_exec(char *path) {
     }
     if (mag[0] == RXE1_MAGIC0 && mag[1] == RXE1_MAGIC1 &&
         mag[2] == RXE1_MAGIC2 && mag[3] == RXE1_MAGIC3) {
-        return rxe_load_and_enter(&fs, &ent, ROS_IMEM_APP, ROS_GP_APP, ROS_SB_APP);
+        r = rxe_load_and_enter(&fs, &ent, ROS_IMEM_APP, ROS_GP_APP, ROS_SB_APP);
+        if (mmio_read(MMIO_DISP_MODE) != DISP_MODE_TTY) display_set_mode(DISP_MODE_TTY);
+        return r;
     }
     return FAT16_ERR;
 }

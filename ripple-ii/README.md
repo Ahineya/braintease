@@ -17,20 +17,46 @@ From the repository root on macOS or Linux, run
 
 The launcher builds any missing tools with Cargo, assembles the system, and
 boots `ripple-ii/media/work.img`. It needs Python 3, Make and Node.js.
-The drive is a 10 MiB FAT16 volume. Updates replace bundled system files and
-programs while preserving visitor files, with one previous disk by default.
+The drive is a 16 MiB FAT16 volume. The launcher extends the original 10 MiB
+work disk on its first collection update. Visitor files keep their cluster
+addresses, and the installer keeps the previous disk as a backup.
 `EXIT` shuts down the guest. Use `--disk PATH` to boot an existing alternate
 image with its own files. Relative paths are resolved from the caller's directory.
 
 The machine has eight instruction banks and 64 data banks of 64,000 addresses
-each. The shell starts on the terminal. HELLO, SIERP, BF and FORTH are ordinary
-executables loaded from disk. To try the interpreter, enter
+each. The shell starts on the terminal.
 
-```text
-FORTH
-21 21 + .
-BYE
-```
+## Explore the applications
+
+At the DOS prompt, type `APPS` to browse the collection a page at a time.
+Press Space to continue or Q at a page break to return. Type any listed name
+at the prompt to launch it. `TYPE APPS.TXT` prints the full catalog.
+
+The disk has 45 executables: all 44 C examples from the original collection
+(including the network subdirectory), plus the rOS greeting, HELLO.
+
+| Try | What to do |
+| --- | --- |
+| `CALC` | Enter `21`, `21`, `+` and `.` on separate lines. Lowercase `q` exits. |
+| `FORTHDSK` | Enter `: ANSWER 21 21 + ;`, then `STORE` and `BYE`. On another boot, enter `FORTHDSK`, `LOAD`, then `ANSWER .` for 42. |
+| `CUBE` | Watch the fixed-point wireframe rotate on the 40-by-25 character screen. |
+| `DVUS` | Use the arrows and Z/X in the 160-by-100 RGB565 falling-block puzzle. |
+| `HTTPSERV` | With a working network and DHCP, visit the address the guest prints on port 8080. |
+
+In a live terminal the launcher enables the RGB window when a program uses it.
+TEXT40 uses the terminal itself. Escape returns from graphics and networking
+to DOS. Closing the RGB window also returns control to DOS.
+
+Disk Forth's `STORE` creates the next numbered file in the root, starting at
+`FORTH000.DIC`. `LOAD` opens the highest-numbered snapshot. The plain `FORTH`
+and the earlier `CALC` are separate historical programs.
+
+The networking examples use RVM's Ethernet device. NETMON, PING, DNSPING
+and TCPECHO retain the original static network, with the guest at
+192.168.64.250 and gateway at 192.168.64.1. The DHCP variants, HTTPGET
+and HTTPSERV acquire a lease. HTTPGET expects an HTTP server at
+192.168.64.1:8080, and TCPECHO expects an echo service at 192.168.64.1:7777.
+A local Ethernet test peer can exercise these programs without internet.
 
 ## Bring a cassette to DOS
 
@@ -63,15 +89,19 @@ See the [cassette format](../docs/arch/ripple-i-cassette.md#wav-and-record-forma
 | --- | --- |
 | `ros/` | BIOS, drivers, FAT16, kernel, executable loader and command shell |
 | `sdk/` | Ripple II startup assembly, INT21 gateway, public rOS header and console I/O |
-| `apps/` | Ripple II editions of HELLO, the Sierpiński triangle, the Brainfuck interpreter and Forth |
-| `tools/` | FAT16 image builder and tests |
+| `apps/` | Program catalog and Ripple II editions that need local source changes |
+| `tools/` | Catalog generator, FAT16 image builder and tests |
 | `build/` | Generated assembly, objects, BIOS and system images |
 | `media/` | The local persistent work disk |
 
-To add a program, put its source in `apps/`, add its DOS filename to
-`PROGRAMS` in the Makefile and declare the application object and any C
-library objects it uses. The shared RXE rule links the Ripple II startup
-code and INT21 console. Returning from `main` returns to the shell.
+To add a program, give it a unique DOS name of up to eight characters and add
+a row to [the catalog](apps/catalog.tsv). The source column names a C file
+without its extension. The build first looks under `apps/`, then under
+`../c-test/examples/`. New programs and ports can live entirely under
+`apps/`. Each executable links the Ripple II startup, INT21 console and
+the library routines its source calls. Returning from `main` returns to DOS.
+The TEXT40 and RGB565 editions share Escape handling and present frames at
+the machine's clock rate.
 
 ```sh
 make -C ripple-ii tools

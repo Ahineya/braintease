@@ -19,16 +19,26 @@ DOS_IO := $(addprefix $(BUILD)/sdk/,int21.pobj putchar.pobj getchar.pobj tty_wri
 FORMAT := $(addprefix $(BUILD)/common/,__char_patch.pobj string.pobj malloc.pobj printf.pobj ctype.pobj stdlib.pobj softfloat.pobj)
 LOADER := $(addprefix $(BUILD)/ros/,fat16.pobj loader.pobj imem.pobj)
 SYSTEM := IO.SYS KERNEL.SYS COMMAND.COM
-PROGRAMS := HELLO.RXE BF.RXE SIERP.RXE FORTH.RXE
+EXAMPLES := $(ROOT)/c-test/examples
+CATALOG := apps/catalog.tsv tools/catalog.py
+.DEFAULT_GOAL := disk
+$(BUILD)/catalog.mk: $(CATALOG) apps apps/network Makefile
+	@mkdir -p "$(@D)"
+	@python3 tools/catalog.py make > "$@.tmp" && mv "$@.tmp" "$@"
+include $(BUILD)/catalog.mk
+
+$(BUILD)/APPS.TXT: $(CATALOG)
+	@mkdir -p "$(@D)"
+	@python3 tools/catalog.py text > "$@"
 FILES := $(SYSTEM) $(PROGRAMS)
 .PHONY: disk images tools test
 .PRECIOUS: $(BUILD)/%.asm
 .DELETE_ON_ERROR:
 
-disk: images
-	node tools/mkfat16.mjs --update --backup -o "$(DISK)" $(addprefix $(BUILD)/,$(FILES)) README.TXT
+disk: images $(BUILD)/APPS.TXT
+	node tools/mkfat16.mjs --update --backup --work-disk -o "$(DISK)" $(addprefix $(BUILD)/,$(FILES)) README.TXT $(BUILD)/APPS.TXT
 
-test: images
+test: images $(BUILD)/APPS.TXT
 	node --test tools/mkfat16.test.mjs
 	python3 tools/test_boot.py "$(RVM)" "$(BUILD)"
 
@@ -40,11 +50,25 @@ tools:
 
 $(BUILD)/common/%.asm: $(COMMON)/%.c $(HEADERS) $(RCC) Makefile
 	@mkdir -p "$(@D)"
-	$(RCC) compile "$<" -o "$@" --bank-size 64000 -D BANK_SIZE=64000 $(INCLUDES)
+	$(RCC) compile "$<" -o "$@" --bank-size 64000 -D BANK_SIZE=64000 $(INCLUDES) $(COMMON_FLAGS)
 
 $(BUILD)/%.asm: %.c $(HEADERS) $(RCC) Makefile
 	@mkdir -p "$(@D)"
-	$(RCC) compile "$<" -o "$@" --bank-size 64000 $(INCLUDES)
+	$(RCC) compile "$<" -o "$@" --bank-size 64000 $(INCLUDES) -I $(EXAMPLES)/network $(APP_FLAGS)
+
+# Route DOS console output through INT21 even when linking the device library.
+$(BUILD)/common/vm_devices.asm: COMMON_FLAGS := -D tty_write_bytes=vm_direct_tty_write_bytes
+
+$(BUILD)/examples/%.asm: $(EXAMPLES)/%.c $(HEADERS) $(RCC) Makefile $(BUILD)/catalog.mk
+	@mkdir -p "$(@D)"
+	$(RCC) compile "$<" -o "$@" --bank-size 64000 $(INCLUDES) -I $(EXAMPLES)/network $(APP_FLAGS)
+
+# Named targets add header and included-C dependencies to the compile rules.
+$(addprefix $(BUILD)/examples/network/,$(notdir $(patsubst %.c,%.asm,$(wildcard $(EXAMPLES)/network/*.c)))): $(wildcard $(EXAMPLES)/network/*.h)
+$(BUILD)/examples/network/dhcp-ping.asm: $(EXAMPLES)/network/dns-ping.c
+$(BUILD)/apps/network/ping.asm $(BUILD)/apps/network/monitor.asm: $(EXAMPLES)/network/demo.h
+$(BUILD)/apps/network/monitor.asm: apps/network/ping.c
+$(patsubst $(COMMON)/%.c,$(BUILD)/common/%.asm,$(wildcard $(COMMON)/net/*.c)): $(wildcard $(COMMON)/net/*.h)
 
 $(BUILD)/common/crt0.pobj: $(COMMON)/crt0.asm $(RASM) Makefile
 	@mkdir -p "$(@D)"
@@ -69,11 +93,11 @@ $(BUILD)/KERNEL.SYS: $(BUILD)/ros/kernel_vectors.pobj $(BUILD)/sdk/crt0_sys.pobj
 $(BUILD)/COMMAND.COM: $(BUILD)/sdk/crt0_sys.pobj $(DOS_IO) $(addprefix $(BUILD)/ros/,bootmsg.pobj kernel_api.pobj util.pobj shell.pobj) $(FORMAT) $(RLINK)
 	$(RLINK) $(filter %.pobj,$^) -f sys $(LDFLAGS) --code-bank-base 3 --gp-bank 6 --sb-bank 7 -o "$@"
 
-# Add an RXE to PROGRAMS and give it an apps object and any extra library objects.
-$(BUILD)/HELLO.RXE: $(BUILD)/apps/hello.pobj
-$(BUILD)/BF.RXE: $(BUILD)/apps/brainfuck.pobj $(FORMAT)
-$(BUILD)/SIERP.RXE: $(BUILD)/apps/sierpinski.pobj
-$(BUILD)/FORTH.RXE: $(BUILD)/apps/forth.pobj $(BUILD)/common/string.pobj
+# Archive members are extracted only for symbols an application uses.
+LIB_C := mmio graphics keyboard vm_devices vm_network scanf src/qfixed
+LIB_C += $(patsubst $(COMMON)/%.c,%,$(wildcard $(COMMON)/net/*.c))
+$(BUILD)/apps.par: $(FORMAT) $(addprefix $(BUILD)/common/,$(addsuffix .pobj,$(LIB_C))) $(addprefix $(BUILD)/sdk/,frames.pobj rgb_frame.pobj text_frame.pobj) $(RLINK)
+	$(RLINK) $(filter %.pobj,$^) -f archive -o "$@"
 
-$(addprefix $(BUILD)/,$(PROGRAMS)): $(BUILD)/sdk/crt0_ros.pobj $(DOS_IO) $(RLINK)
-	$(RLINK) $(BUILD)/sdk/crt0_ros.pobj $(filter-out $(BUILD)/sdk/crt0_ros.pobj,$(filter %.pobj,$^)) -f rxe $(LDFLAGS) -o "$@"
+$(addprefix $(BUILD)/,$(PROGRAMS)): $(BUILD)/sdk/crt0_ros.pobj $(DOS_IO) $(BUILD)/apps.par $(RLINK)
+	$(RLINK) $(BUILD)/sdk/crt0_ros.pobj $(filter-out $(BUILD)/sdk/crt0_ros.pobj,$(filter %.pobj,$^)) $(BUILD)/apps.par -f rxe $(LDFLAGS) -o "$@"

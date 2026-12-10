@@ -121,6 +121,7 @@ static void help(void) {
     puts("MORE file           Show a text file, paged");
     puts("CLS                 Clear the screen");
     puts("TAPE GET name       Copy next Ripple I record to a new file");
+    puts("APPS                Browse the disk program catalog");
     puts("HELP                This list");
     puts("EXIT                Leave the shell");
 }
@@ -424,6 +425,10 @@ static void run_line(char *line) {
         return;
     }
 
+    if (str_eq_i(cmd, "apps")) {
+        cmd_type("\\APPS.TXT", 1);
+        return;
+    }
     if (str_eq_i(cmd, "tape")) {
         if (n != 3 || !str_eq_i(args[1], "get")) {
             puts("Usage: TAPE GET NAME.RIT");
@@ -539,7 +544,7 @@ int main(void) {
     boot_banner("Ripple II rOS");
     boot_palette();
     printf("  Volume %s\n", g_fs.label);
-    puts("  Type HELP for commands.");
+    puts("  Type APPS for the program catalog or HELP for commands.");
 
     while (1) {
         print_cwd();

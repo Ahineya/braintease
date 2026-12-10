@@ -12,7 +12,7 @@ const NUM_FATS = 2;
 const ROOT_ENT = 512;
 const MEDIA = 0xf8;
 const SECS_PER_FAT = 32;
-const TOTAL_SECS = 20480; // 10 MiB
+const TOTAL_SECS = 32768; // 16 MiB
 
 function canon83(name) {
   const upper = name.toUpperCase();
@@ -199,10 +199,27 @@ export function updateFat16Image(source, files) {
   return image;
 }
 
+// The original 10 MiB work disk reserved enough FAT entries for 16 MiB.
+// Extending its data area preserves every existing cluster address.
+export function extendWorkDisk(image) {
+  const oldSectors = 20480;
+  if (image.length !== oldSectors * BPS || image.readUInt16LE(11) !== BPS ||
+      image[13] !== SPC || image.readUInt16LE(14) !== RESERVED || image[16] !== NUM_FATS ||
+      image.readUInt16LE(17) !== ROOT_ENT || image.readUInt16LE(19) !== oldSectors ||
+      image.readUInt16LE(22) !== SECS_PER_FAT || image.readUInt32LE(32) !== oldSectors ||
+      image.readUInt16LE(510) !== 0xaa55) return image;
+  const grown = Buffer.alloc(TOTAL_SECS * BPS);
+  image.copy(grown);
+  grown.writeUInt16LE(TOTAL_SECS, 19);
+  grown.writeUInt32LE(TOTAL_SECS, 32);
+  return grown;
+}
+
 function main(args) {
   let output;
   let update = false;
   let backup = false;
+  let workDisk = false;
   const inputs = [];
   let positionalOnly = false;
   for (let i = 0; i < args.length; ++i) {
@@ -210,8 +227,10 @@ function main(args) {
     if (!positionalOnly && arg === '--') {
       positionalOnly = true;
     } else if (!positionalOnly && (arg === '-h' || arg === '--help')) {
-      console.log('Usage: node mkfat16.mjs [--update [--backup]] -o IMAGE [src:DESTNAME | src ...]');
+      console.log('Usage: node mkfat16.mjs [--update [--backup] [--work-disk]] -o IMAGE [src:DESTNAME | src ...]');
       return;
+    } else if (!positionalOnly && arg === '--work-disk') {
+      workDisk = true;
     } else if (!positionalOnly && arg === '--update') {
       update = true;
     } else if (!positionalOnly && arg === '--backup') {
@@ -237,7 +256,7 @@ function main(args) {
     return { name, data: fs.readFileSync(source) };
   });
   const existing = update && fs.existsSync(output) ? fs.readFileSync(output) : undefined;
-  const image = existing ? updateFat16Image(existing, files) : fat16Image(files);
+  const image = existing ? updateFat16Image(workDisk ? extendWorkDisk(existing) : existing, files) : fat16Image(files);
   if (existing?.equals(image)) {
     console.log(`unchanged ${output}`);
     return;

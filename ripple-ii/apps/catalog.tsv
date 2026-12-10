@@ -1,0 +1,46 @@
+DOS	Group	Source	What to try
+HELLO	Console	hello	A greeting from a disk executable.
+SIERP	Console	sierpinski	Pascal's triangle modulo two, drawn in ASCII.
+ASCII	Console	ascii_value	Type a character and Enter to see its numeric code.
+FLOAT	Console	float_value	Multiply two decimal numbers. Try 1.5 2.5.
+FIZZBUZZ	Console	fizzbuzz-0	Count to 100 with Fizz, Buzz and FizzBuzz.
+ARRAY	Console	test_array_index	Inspect an early compiler array-index test.
+ECHO	Console	tty_echo	Character echo. Q quits.
+LINEECHO	Console	tty_simple_echo	Line echo. Type quit and Enter.
+TTYECHO	Console	tty_interactive	Interactive echo with backspace. Q quits.
+FIVEKEYS	Console	tty_test_prepopulated	Read and print five characters.
+BF	Languages	brainfuck	Type a Brainfuck program on one line.
+CALC	Languages	simple_forth	Tiny stack calculator. One token per line. q quits.
+FORTH	Languages	forth	Define words, use the stack and enter BYE to leave.
+FORTHDSK	Languages	forth-copy	Forth with STORE and LOAD for dictionary snapshots.
+TEXT40	TEXT40	text40_display	Check the full 40 by 25 character screen.
+COLORS	TEXT40	text40_colorful	See all sixteen text colors.
+CUBE	TEXT40	text40_rotating_cube	Watch a cube drawn using fixed-point arithmetic.
+STARS	TEXT40	text40_starfield	Fly through a character starfield.
+DRIVE	TEXT40	text40_cyberpunk_drive	Night drive animation.
+UNICORNS	TEXT40	text40_valentine_unicorns	Watch the Valentine unicorn animation.
+LIFE	TEXT40	text40_game_of_life	Watch Conway's cellular automaton.
+KEYS	TEXT40	text40_keyboard	Test the arrows and Z/X.
+ARKANOID	TEXT40	text40_arkanoid	Watch the automatic brick-breaking demo.
+GALAGA	TEXT40	text40_galaga	Character-mode space shooter demo.
+SNAKE	TEXT40	text40_snake	Watch the snake demo.
+SHMUP	TEXT40	text40_shmup	Scrolling shooter demo.
+CASTLE	TEXT40	text40_vampire_castle	Explore the vampire castle demo.
+MAZE3D	TEXT40	text40_labyrinth3d	First-person labyrinth demo.
+RAYCAST	TEXT40	text40_doom_clone	Raycasting in character cells.
+TETRIS	TEXT40	text40_tetris	Watch the falling-block demo.
+KEYTRIS	TEXT40	text40_tetris_interactive	Play with the arrows and Z/X.
+GRADIENT	RGB565	rgb565_gradient	Color ramps and cycling hues.
+SHAPES	RGB565	rgb565_shapes	Geometric shapes and a bouncing ball.
+PLASMA	RGB565	rgb565_plasma	Animated plasma colors.
+SQUARE	RGB565	rgb565_interactive_simple	Move the red square with the arrow keys.
+RGBTRIS	RGB565	rgb565_tetris	Play falling blocks with the arrows and Z/X.
+DVUS	RGB565	rgb565_dvus	Two-block falling puzzle, in 160 by 100 pixels.
+PING	Network	network/ping	Send ICMP echo requests to the configured gateway.
+NETMON	Network	network/monitor	Watch for ICMP echo requests, using a static address.
+DNSPING	Network	network/dns-ping	Resolve a hostname, then ping it.
+DHCPPING	Network	network/dhcp-ping	Acquire a lease before resolving and pinging.
+DHCPMON	Network	network/dhcp-monitor	Watch DHCP leases and network link changes.
+TCPECHO	Network	network/tcp-echo	Exchange data with a TCP echo service on port 7777.
+HTTPGET	Network	network/http-get	Fetch / from the configured HTTP host on port 8080.
+HTTPSERV	Network	network/http-server	Serve the Ripple demo page on port 8080.
