@@ -6,10 +6,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 ancestor=c2269480c421091f9d53e80deef5ade8b334727e:src/experiments/cpu.bfm
+copy=5ab685958b86e7f0c2e8760e360fa79410b57031:80BF88/8088.bfm
 git show "$ancestor" > "$work/ancestor.bfm"
-cmp "$work/ancestor.bfm" 8088.bfm
+git show "$copy" > "$work/copy.bfm"
+cmp "$work/ancestor.bfm" "$work/copy.bfm"
 bfm expand "$work/ancestor.bfm" --strip-comments -o "$work/ancestor.bf"
-bfm expand 8088.bfm --strip-comments -o "$work/copy.bf"
+bfm expand "$work/copy.bfm" --strip-comments -o "$work/copy.bf"
 cmp "$work/ancestor.bf" "$work/copy.bf"
 
 for image in ancestor copy; do

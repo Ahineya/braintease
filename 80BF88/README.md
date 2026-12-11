@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. This document records the design before implementation.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core executes a single `INC AX` in Brainfuck.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -18,9 +18,32 @@ At the baseline revision, [8088.bfm](8088.bfm) is the original Ripple CPU with F
 bash 80BF88/check-baseline.sh
 ```
 
-The check retrieves the ancestor from Git, compares both BFM files and their expansions, then runs both images on a 65,536-cell wrapping tape and compares their output to [the expected ten lines](fixtures/fizzbuzz.txt). It needs Git and the project’s [bfm expander](../src/bf-macro-expander) and [bf interpreter](../src/rust-bf) on PATH. Replay this check at the baseline revision after development moves on.
+The check retrieves the ancestor from Git, compares both BFM files and their expansions, then runs both images on a 65,536-cell wrapping tape and compares their output to [the expected ten lines](fixtures/fizzbuzz.txt). It needs Git and the project’s [bfm expander](../src/bf-macro-expander) and [bf interpreter](../src/rust-bf) on PATH. Both BFM inputs come from pinned commits, so the check also works after the core changes.
 
 The two downloaded manuals are in `references/manuals/`. The hardware fixture is [SingleStepTests V2 opcode 40h](references/SingleStepTests/v2/40.json.gz), with its [upstream license](references/SingleStepTests/LICENSE). The manuals stay local to keep the Git history small. For a fresh checkout, copy the research pack’s `manuals/` directory into `references/`. To verify the manuals and fixture, run `(cd 80BF88/references && shasum -a 256 -c SHA256SUMS)` from the Braintease root.
+
+## Replay the first 8088 instruction
+
+With `bfm`, `bf`, `gzip`, and Cargo on PATH, run this from the Braintease root:
+
+```sh
+bash 80BF88/check-inc.sh
+```
+
+The standalone [RAM demo](fixtures/ram-roundtrip.bfm) starts with a zeroed
+tape. It writes and overwrites an opcode, fetches it from that same RAM,
+executes `INC AX`, and emits its observations with standard BF `.`. The
+runner uses a 16-bit tape and disables optimization. The hardware checker
+preloads the captured CPU state and RAM bytes, then runs [step.bfm](step.bfm)
+with host hooks disabled. It compares AX, CS, IP and FLAGS with all 10,000
+captures on the optimizing engine. The character-by-character oracle covers
+the prefetched cases and low-address fetch captures. Directed checks cover
+physical and IP wrapping, the reset vector, INC flags, and queue precedence.
+
+`step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
+A full physical address space takes 6,291,705 16-bit tape cells with the
+current layout. The standalone demo reaches only its small test region.
+Hardware queue refill and per-cycle bus comparisons remain open.
 
 ## Who executes what
 
@@ -28,8 +51,8 @@ The inspectable CPU source is `8088.bfm`, written in BALLS like Ripple’s origi
 
 | Brainfuck CPU | Host motherboard |
 | --- | --- |
-| Registers and FLAGS, opcode and prefix decoding, ModR/M, effective address calculation, ALU, stack and control flow | Physical address decoding, RAM, ROM and display memory |
-| The execution unit and bus interface unit, including segment-plus-offset calculation, 20-bit physical wrap, byte transfers, four-byte instruction queue, and queue flush/refill decisions | Respond to memory and I/O cycles, supply device status, wait states and interrupt inputs |
+| Registers and FLAGS, decode, effective addresses, ALU, stack, control flow and ordinary RAM reads and writes | Device registers, firmware image loading and display output |
+| Segment-plus-offset calculation, 20-bit physical wrap, RAM fetches, queue flush and refill, and device address selection | Respond to memory-mapped device and port I/O accesses, supply device status, wait states and interrupt inputs |
 | Interrupt recognition, acknowledge cycles, vector lookup, stack pushes, handler entry and return, interruptible string operations | PIC arbitration, timer, keyboard/PPI, MDA, floppy controller and DMA |
 
 A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A floppy DMA transfer moves bytes through the host’s DMA controller. These three cases make the ownership rule easy to audit.
@@ -38,11 +61,27 @@ A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A flo
 
 Ripple’s original `cpu.bfm` expands to zero BF input instructions. LOAD copies a cell from the RAM lane. A store to the mapped output address can execute `.`. The later RBF host makes device boundaries explicit with annotations such as `?` and `!`. Its runner rejects an executable comma. The Riplix shell reads keyboard status and consumes a queued byte when one is available. [Original CPU](../src/experiments/cpu.bfm) · [Ripple host contract](../src/ripple-asm/BF_HOST.md) · [RBF runner](../rbf/src/runner.rs) · [Shell input driver](../ports/fuzix/rbf/devices.c)
 
-The proposed 80BF88 bus follows that device model. BF puts the bus operation, physical address and any outgoing data in designated tape cells. At a bus hook the host samples those cells and drives the reply cells with data and pin levels for that instant of guest time. For example, during a fetch at physical `FFFF0h` the motherboard supplies a ROM byte. If READY is low at the CPU’s sampling point, the BF bus interface executes the appropriate wait state and samples again. The marker, cell layout and scheduling granularity remain open.
+80BF88 uses the same separation. Ordinary RAM is a byte map on the BF tape.
+The CPU calculates the physical address, selects a page and byte, and reads
+or writes the byte in Brainfuck. Instruction fetches see the same cells as
+data accesses. A loader can install program and firmware bytes on that tape
+before execution. An ordinary Brainfuck interpreter with a sufficiently large
+tape of wrapping 16-bit cells is the reference runtime for device-free
+programs. The standalone demo exercises this contract with one instruction.
 
-A keystroke enters the keyboard device asynchronously. Until then the motherboard continues to supply its current state, and the CPU, timer and interrupt controller can keep running. Guest firmware may choose to wait for a key. Human input never needs to complete a host bus callback.
+The optimizing interpreter and JIT accelerate the same Brainfuck commands
+and preserve their tape semantics. CPU execution and ordinary memory access
+remain in the Brainfuck program.
 
-An earlier proposal used `.` to serialize a request and `,` to receive a byte from a scripted motherboard. The responder would supply even the first ROM byte. This is possible as a transport experiment, but the proposed CPU has no dependency on BF stream input. For parity, run the same expanded image on a literal interpreter with a bus-hook adapter and on the optimizing BF engine with the same deterministic motherboard. Compare bus events and CPU state. The JIT may optimize generic BF patterns. All x86 decoding and CPU state transitions belong to the BFM implementation.
+The motherboard adapter will handle memory-mapped devices and port I/O.
+For a device access, BF will supply the address and any outgoing data. The
+host can return device data and pin levels. Disk DMA will write directly to
+the same tape RAM under the DMA controller’s rules. There is one copy of each
+ordinary memory byte.
+
+A keystroke enters the keyboard device asynchronously. Until then the
+motherboard continues to supply its current state, and the CPU, timer and
+interrupt controller can keep running. Guest firmware may choose to wait for a key.
 
 ## BALLS and the tape
 
@@ -56,7 +95,7 @@ The historical macros already passed a scratch probe at strides 4, 8 and 12. The
 
 On Ripple II, rOS reads a buffer one byte at a time. Each byte selects a block and word address, then reads the word. A 512-byte aligned read performs 1,536 storage MMIO operations. Later Riplix submits a bulk transfer into guest memory. On the 5150, the original BIOS already programs a diskette controller and 8237 DMA channel 2. That is our bulk path. [rOS disk reader](../ripple-ii/ros/disk.c) · [Storage primitives](../runtime/mmio.c) · [Ripple bulk I/O](../docs/arch/bulk-io.md)
 
-Give CPU fetches, CPU stores and DMA a coherent physical memory map. The host may cache or mmap the disk image and batch copying when intermediate effects are unobservable. Preserve controller command/result phases, DMA page and address/count semantics, terminal count, and IRQ6. Timing-sensitive execution must expose transfer progress and bus ownership at the point the guest could observe them. Use disposable media for write tests.
+CPU fetches, CPU stores and DMA share the tape’s physical memory map. The host may cache or mmap the disk image and batch copying when intermediate effects are unobservable. Preserve controller command/result phases, DMA page and address/count semantics, terminal count, and IRQ6. Timing-sensitive execution must expose transfer progress and bus ownership at the point the guest could observe them. Use disposable media for write tests.
 
 Drive the PIT, DMA and floppy from simulated time. Report guest clock cycles per wall second, retired guest instructions, BF dispatches, bus transactions and elapsed time to prompt. Compare the literal interpreter for correctness and the optimized interpreter and JIT for throughput. Historical-speed execution at about 4.77 MHz is a measurement goal. A slower machine can still execute the right bus events on the right guest clocks. [BF engine measurements](../docs/arch/bf-cpu-performance.md)
 

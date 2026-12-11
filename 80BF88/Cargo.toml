@@ -1,0 +1,16 @@
+[package]
+name = "bf8088-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+bf = { path = "../src/rust-bf", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[[bin]]
+name = "bf8088-check"
+path = "check-inc.rs"
