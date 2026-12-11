@@ -1,6 +1,6 @@
 // MARK: ------------- TAPE -------------
 //
-// Twenty-three CPU mailbox cells precede twenty rows of least-significant-first bits.
+// Twenty-four CPU mailbox cells precede twenty rows of least-significant-first bits.
 // The RAM map starts after those rows. Each physical byte has a data cell
 // beside the navigation scratch. All scratch starts at zero.
 
@@ -28,8 +28,9 @@
 #define PORT_VALUE 20
 #define CS_OVERRIDE 21
 #define PREFIX_PENDING 22
+#define CPU_CLOCK 23
 
-#define CORE_HEADER 23
+#define CORE_HEADER 24
 #define LANES_COUNT 26
 #define L_AX 0
 #define L_CS 1
@@ -381,8 +382,7 @@
     @parity_and_zero(result, 0, 1)
     @prev(#CORE_HEADER)
 }
-#define cmp_bx_disp16 {
-    @read_cmp_operands
+#define compare_operands {
     @next(#CORE_HEADER) @lane(#L_TOTAL, +)
     {repeat(4, @compare_bit @carry_to_next_row)}
     @lane(#L_FLAGS, @clear +)
@@ -394,6 +394,12 @@
     @set_byte_carry(+, @clear)
     @finish_byte_arithmetic(#L_OPERAND)
     @clear_byte(#L_OPERAND, 0)
+}
+#define cmp_bx_disp16 @read_cmp_operands @compare_operands
+#define cmp_bl_immediate {
+    @fetch @unpack_byte(0, #L_IMMEDIATE)
+    @pack_byte(0, #L_BX) @unpack_byte(0, #L_OPERAND)
+    @compare_operands
 }
 #define add_al_bit {
     @move(#L_AX, #L_TOTAL)
@@ -528,8 +534,8 @@
     @lane(#BRANCH_REQUEST, +)
 }
 #define relative_branch {
-    @fetch
-    @take_if_set(#BRANCH_TAKEN, @apply_relative_byte)
+    @fetch @charge_clocks(4)
+    @take_if_set(#BRANCH_TAKEN, @charge_clocks(12) @apply_relative_byte)
 }
 
 #define interrupt_enable(value) {
@@ -636,27 +642,32 @@
     @next(#CORE_HEADER) @parity_and_zero(#L_AX, 8, 9) @prev(#CORE_HEADER)
 }
 
-// MARK: ------------- PORT OUTPUT -------------
+// MARK: ------------- DEVICE PORTS -------------
 
-// The CPU prepares one byte and a 16-bit port number. Status 3 is a pending
-// device write. The plain runner stops there; the hosted runner dispatches it.
+// Nominal clocks for the timed instruction forms used by the timer test.
+// The motherboard samples this wrapping counter at I/O boundaries.
+#define charge_clocks(n) @lane(#CPU_CLOCK, {repeat(n, +)})
+#define prepare_imm8_port {
+    @fetch
+    @lane(#PORT_LOW, @clear) @move(#DATA_BYTE, #PORT_LOW)
+    @lane(#PORT_HIGH, @clear)
+}
+#define prepare_dx_port {
+    @pack_byte(0, #L_DX) @lane(#PORT_LOW, @clear) @move(#DATA_BYTE, #PORT_LOW)
+    @pack_byte(8, #L_DX) @lane(#PORT_HIGH, @clear) @move(#DATA_BYTE, #PORT_HIGH)
+}
 #define prepare_port_output {
     @pack_byte(0, #L_AX)
     @lane(#PORT_VALUE, @clear) @move(#DATA_BYTE, #PORT_VALUE)
     @lane(#STATUS, @clear +++)
 }
-#define out_imm8 {
-    @fetch
-    @lane(#PORT_LOW, @clear) @move(#DATA_BYTE, #PORT_LOW)
-    @lane(#PORT_HIGH, @clear)
-    @prepare_port_output
+#define prepare_port_input {
+    @lane(#PORT_VALUE, @clear)
+    @lane(#STATUS, @clear ++++)
 }
-#define out_dx {
-    @pack_byte(0, #L_DX)
-    @lane(#PORT_LOW, @clear) @move(#DATA_BYTE, #PORT_LOW)
-    @pack_byte(8, #L_DX)
-    @lane(#PORT_HIGH, @clear) @move(#DATA_BYTE, #PORT_HIGH)
-    @prepare_port_output
+#define finish_port_input {
+    @lane(#DATA_BYTE, @clear) @move(#PORT_VALUE, #DATA_BYTE)
+    @clear_byte(#L_AX, 0) @unpack_byte(0, #L_AX)
 }
 
 // MARK: ------------- DECODE AND RUN -------------
@@ -676,9 +687,9 @@
 }
 #define retire @lane(#STATUS, @clear +)
 #define cmp_group {
-    @fetch
-    // mod=10, /7 (CMP), r/m=111 ([BX + disp16]).
-    @decode_byte(#DATA_BYTE, 0xBF, @cmp_bx_disp16 @retire)
+    @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
+    @decode_byte(#REG_FIELD, 0xBF, @cmp_bx_disp16 @retire)
+    @decode_byte(#REG_FIELD, 0xFB, @cmp_bl_immediate @charge_clocks(4) @retire)
 }
 // Decode only register-direct ModR/M in these MOV forms. For segment
 // transfers, bit 5 of the ModR/M byte is ignored by the 8088.
@@ -704,6 +715,28 @@
     @transfer_selected(selector, 5, #L_BP, write)
     @transfer_selected(selector, 6, #L_SI, write)
     @transfer_selected(selector, 7, #L_DI, write)
+}
+#define transfer_byte_selected(selector, code, reg, first, write) {
+    @decode_byte(selector, code,
+        {if(write, @clear_byte(reg, first) @unpack_byte(first, reg), @pack_byte(first, reg))}
+    )
+}
+#define transfer_general_byte(selector, write) {
+    @transfer_byte_selected(selector, 0, #L_AX, 0, write)
+    @transfer_byte_selected(selector, 1, #L_CX, 0, write)
+    @transfer_byte_selected(selector, 2, #L_DX, 0, write)
+    @transfer_byte_selected(selector, 3, #L_BX, 0, write)
+    @transfer_byte_selected(selector, 4, #L_AX, 8, write)
+    @transfer_byte_selected(selector, 5, #L_CX, 8, write)
+    @transfer_byte_selected(selector, 6, #L_DX, 8, write)
+    @transfer_byte_selected(selector, 7, #L_BX, 8, write)
+}
+#define mov_byte_from_reg_or_mem {
+    @register_modrm(2,
+        @transfer_general_byte(#RM_FIELD, 0)
+        @transfer_general_byte(#REG_FIELD, 1)
+        @charge_clocks(2) @retire
+    )
 }
 #define mov_from_segment {
     @register_modrm(1,
@@ -734,10 +767,38 @@
 #define add_byte_group {
     @fetch @decode_byte(#DATA_BYTE, 0x07, @add_al_from_bx @retire)
 }
+#define or_bl_bit {
+    @move(#L_BX, #L_TOTAL)
+    @copy(#L_AX, #L_TOTAL, #L_COPY_TMP)
+    @take_if_set(#L_TOTAL, @lane(#L_BX, +))
+}
+#define and_bl_bit {
+    @move(#L_BX, #L_TEST)
+    @take_if_set(#L_TEST, @copy(#L_AX, #L_BX, #L_COPY_TMP))
+}
+#define logic_bl_al(bit_result) {
+    @next(#CORE_HEADER)
+    {repeat(8, bit_result @nextword)}
+    @prevwords(8) @prev(#CORE_HEADER)
+    @clear_logic_flags @result_byte_flags(#L_BX)
+}
 #define or_byte_group {
-    @fetch @decode_byte(#DATA_BYTE, 0xC0,
-        // OR AL,AL preserves AL and reports its sign, zero and parity.
-        @clear_logic_flags @result_byte_flags(#L_AX) @retire
+    @fetch
+    @decode_byte(#DATA_BYTE, 0xC0,
+        @clear_logic_flags @result_byte_flags(#L_AX) @charge_clocks(3) @retire
+    )
+    @decode_byte(#DATA_BYTE, 0xD8, @logic_bl_al(@or_bl_bit) @charge_clocks(3) @retire)
+}
+#define and_byte_group {
+    @fetch @decode_byte(#DATA_BYTE, 0xD8, @logic_bl_al(@and_bl_bit) @charge_clocks(3) @retire)
+}
+#define sub_word_group {
+    @fetch @decode_byte(#DATA_BYTE, 0xC9,
+        @clear_word(#L_CX) @clear_logic_flags
+        @at_row(4, @lane(#L_FLAGS, @clear))
+        @at_row(7, @lane(#L_FLAGS, @clear))
+        @next(#CORE_HEADER) @parity_and_zero(#L_CX, 8, 9) @prev(#CORE_HEADER)
+        @charge_clocks(3) @retire
     )
 }
 #define sub_byte_group {
@@ -745,7 +806,7 @@
         // SUB AL,AL produces zero with ZF and PF set.
         @clear_byte(#L_AX, 0) @clear_logic_flags
         @at_row(4, @lane(#L_FLAGS, @clear))
-        @result_byte_flags(#L_OPERAND) @retire
+        @result_byte_flags(#L_OPERAND) @charge_clocks(3) @retire
     )
 }
 #define inc_byte_group {
@@ -790,6 +851,7 @@
     )
     @at_row(1, @lane(#L_FLAGS, +))
     @at_row(12, @set_reset_flags_high)
+    @lane(#CPU_CLOCK, @clear)
     @flush_queue
 }
 // CS override is part of the following instruction. Instruction fetches
@@ -809,7 +871,7 @@
 }
 #define step {
     @take_if_set(#RESET, @reset_cpu)
-    // Status 1 is retired, 2 is unsupported, and 3 is a pending port write.
+    // Status 1 is retired, 2 unsupported, 3 a pending OUT, and 4 a pending IN.
     @lane(#STATUS, @clear ++)
     @fetch_opcode
     @try_opcode(0x40, @increment_register(#L_AX, 15, 8, 9) @retire)
@@ -818,7 +880,9 @@
     @try_opcode(0x02, @add_byte_group)
     @try_opcode(0x0A, @or_byte_group)
     @try_opcode(0x0B, @or_word_group)
+    @try_opcode(0x22, @and_byte_group)
     @try_opcode(0x2A, @sub_byte_group)
+    @try_opcode(0x2B, @sub_word_group)
     @try_opcode(0x32, @xor_byte_group)
     @try_opcode(0x33, @xor_word_group)
     @try_opcode(0x70, @branch_if_set(11) @retire)
@@ -831,13 +895,14 @@
     @try_opcode(0x79, @branch_if_clear(7) @retire)
     @try_opcode(0x7A, @branch_if_set(2) @retire)
     @try_opcode(0x7B, @branch_if_clear(2) @retire)
+    @try_opcode(0x8A, @mov_byte_from_reg_or_mem)
     @try_opcode(0x8B, @mov_from_reg_or_mem)
     @try_opcode(0x8C, @mov_from_segment)
     @try_opcode(0x8E, @mov_to_segment)
     @try_opcode(0x9E, @sahf @retire)
     @try_opcode(0x9F, @lahf @retire)
     @try_opcode(0xA1, @mov_ax_moffs @retire)
-    @try_opcode(0xB0, @load_register_byte(0, #L_AX) @retire)
+    @try_opcode(0xB0, @load_register_byte(0, #L_AX) @charge_clocks(4) @retire)
     @try_opcode(0xB1, @load_register_byte(0, #L_CX) @retire)
     @try_opcode(0xB4, @load_register_byte(8, #L_AX) @retire)
     @try_opcode(0xB8, @fetch_word(#L_AX) @retire)
@@ -849,12 +914,16 @@
     @try_opcode(0xCD, @interrupt_immediate @retire)
     @try_opcode(0xD0, @shift_once_group)
     @try_opcode(0xD2, @shift_cl_group)
-    @try_opcode(0xE2, @loop_on_cx @retire)
-    @try_opcode(0xE6, @out_imm8)
+    @try_opcode(0xE2, @loop_on_cx @charge_clocks(1) @retire)
+    @try_opcode(0xE4, @prepare_imm8_port @charge_clocks(10) @prepare_port_input)
+    @try_opcode(0xE6, @prepare_imm8_port @charge_clocks(10) @prepare_port_output)
     @try_opcode(0xE9, @fetch_word(#L_OPERAND) @apply_relative_word @retire)
     @try_opcode(0xEA, @jump_far @retire)
-    @try_opcode(0xEB, @lane(#BRANCH_REQUEST, +) @lane(#BRANCH_TAKEN, +) @retire)
-    @try_opcode(0xEE, @out_dx)
+    @try_opcode(0xEB,
+        @lane(#BRANCH_REQUEST, +) @lane(#BRANCH_TAKEN, +) @lane(#CPU_CLOCK, -) @retire
+    )
+    @try_opcode(0xEC, @prepare_dx_port @charge_clocks(8) @prepare_port_input)
+    @try_opcode(0xEE, @prepare_dx_port @charge_clocks(8) @prepare_port_output)
     @try_opcode(0xF8, @at_row(0, @lane(#L_FLAGS, @clear)) @retire)
     @try_opcode(0xF9, @at_row(0, @lane(#L_FLAGS, @clear +)) @retire)
     @try_opcode(0xFA, @interrupt_enable(@next(0)) @retire)

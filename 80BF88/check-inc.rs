@@ -1,6 +1,9 @@
+mod pit;
+
 use bf_wasm::engine::{Machine, Program, Stop};
 use serde::Deserialize;
 use std::io::Read;
+use std::ops::{BitAnd, BitOr};
 use std::{env, error::Error, fs, io};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -14,7 +17,8 @@ const STEP_COUNT: usize = 11;
 const PORT_LOW: usize = 18;
 const PORT_HIGH: usize = 19;
 const PORT_VALUE: usize = 20;
-const CORE_HEADER: usize = 23;
+const CPU_CLOCK: usize = 23;
+const CORE_HEADER: usize = 24;
 const STRIDE: usize = 26;
 const AX: usize = 0;
 const CS: usize = 1;
@@ -1033,22 +1037,42 @@ fn port_write(read_cell: impl Fn(usize) -> u16) -> Result<PortWrite> {
     })
 }
 
-/// The adapter observes the mailbox at port-write boundaries. It never
-/// services instruction fetches or ordinary memory accesses.
-fn execute_port_io(
+enum PortAccess {
+    Read(u16),
+    Write(PortWrite),
+}
+
+enum PortReply {
+    Complete,
+    Input(u8),
+    Stop,
+}
+
+fn port_number(machine: &Machine) -> Result<u16> {
+    let lo = u8::try_from(machine.read_cell(PORT_LOW))?;
+    let hi = u8::try_from(machine.read_cell(PORT_HIGH))?;
+    Ok(u16::from_le_bytes([lo, hi]))
+}
+
+/// Only device-port requests cross this boundary. On input, the host drives
+/// one mailbox byte, and Brainfuck resumes to update AL.
+fn execute_device_io(
     program: &Program,
     core: Core,
     ram: &Ram,
     dispatch_budget: u64,
-    mut write: impl FnMut(PortWrite),
+    mut service: impl FnMut(PortAccess, u16) -> Result<PortReply>,
 ) -> Result<Machine> {
     let mut machine = Machine::new(tape_size(ram))?;
     initialize(machine.tape_mut(), core, ram);
     loop {
         let remaining = dispatch_budget.saturating_sub(machine.dispatches());
-        match machine.run(program, remaining)? {
+        let access = match machine.run(program, remaining)? {
             Stop::Hook(b'!') if machine.pointer() == 0 && machine.read_cell(STATUS) == 3 => {
-                write(port_write(|index| machine.read_cell(index))?);
+                PortAccess::Write(port_write(|index| machine.read_cell(index))?)
+            }
+            Stop::Hook(b'?') if machine.pointer() == 0 && machine.read_cell(STATUS) == 4 => {
+                PortAccess::Read(port_number(&machine)?)
             }
             Stop::Halted if machine.pointer() == 0 => return Ok(machine),
             stop => {
@@ -1058,8 +1082,37 @@ fn execute_port_io(
                 )
                 .into())
             }
+        };
+        let is_read = matches!(access, PortAccess::Read(_));
+        match service(access, machine.read_cell(CPU_CLOCK))? {
+            PortReply::Complete if !is_read => {}
+            PortReply::Input(byte) if is_read => machine.write_cell(PORT_VALUE, u16::from(byte)),
+            PortReply::Stop => return Ok(machine),
+            _ => return Err("device response does not match port request".into()),
         }
     }
+}
+
+fn execute_port_io(
+    program: &Program,
+    core: Core,
+    ram: &Ram,
+    dispatch_budget: u64,
+    mut write: impl FnMut(PortWrite),
+) -> Result<Machine> {
+    execute_device_io(
+        program,
+        core,
+        ram,
+        dispatch_budget,
+        |access, _| match access {
+            PortAccess::Write(event) => {
+                write(event);
+                Ok(PortReply::Complete)
+            }
+            PortAccess::Read(port) => Err(format!("unexpected read from port {port:04X}").into()),
+        },
+    )
 }
 
 fn check_port_output(
@@ -1315,7 +1368,7 @@ fn check_small_checksum(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<
     Ok(())
 }
 
-fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<()> {
+fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<Core> {
     let at_checksum = Registers {
         ax: 0xF000,
         bx: 0xE000,
@@ -1363,6 +1416,7 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<()> {
     // 75 instructions before ROS_CHECKSUM, two to prepare the loop,
     // three per byte, OR and RET, then the caller's JNZ.
     let checksum_steps = 75 + 2 + 3 * 8192 + 2 + 1;
+    let mut final_core = [0; RAM_BASE];
     for (steps, regs, dispatch_budget) in [
         (75, at_checksum, STEP_BUDGET),
         (checksum_steps, past_checksum, BIOS_CHECKSUM_DISPATCH_BUDGET),
@@ -1387,11 +1441,209 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<()> {
         );
         verify_ram(tape, &initial.ram);
         verify_unseeded_ram(tape, &initial.ram);
+        final_core.copy_from_slice(&tape[..RAM_BASE]);
         if steps == 75 {
             println!("PASS: original 5150 ROM delivered six OUT writes and reached F000:E20B in 75 instructions");
         }
     }
     println!("PASS: original 5150 ROM checksummed all 8192 bytes, returned through ROM, and reached F000:E0DA in {checksum_steps} instructions");
+    Ok(final_core)
+}
+
+fn check_port_input(
+    run_plain: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    program: &Program,
+) -> Result<()> {
+    let initial = Snapshot {
+        regs: Registers {
+            ax: 0xA542,
+            dx: 0xBABE,
+            flags: 0xFAD7,
+            ..Registers::default()
+        },
+        ram: vec![(0, 0xE4), (1, 0x41), (2, 0xEC), (3, 0xE6), (4, 0x21)],
+        queue: vec![],
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 3;
+    let tape = run_plain(core, &initial.ram)?;
+    assert_eq!(
+        outcome(&tape)?,
+        Outcome {
+            regs: Registers {
+                ip: 2,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 4,
+        }
+    );
+    assert_eq!(port_write(|index| tape[index])?.port, 0x0041);
+    assert_eq!(tape[CPU_CLOCK], 10);
+
+    let mut reads = Vec::new();
+    let mut writes = Vec::new();
+    let mut machine = execute_device_io(
+        program,
+        core,
+        &initial.ram,
+        STEP_BUDGET,
+        |access, clock| match access {
+            PortAccess::Read(port) => {
+                reads.push((port, clock));
+                Ok(PortReply::Input(if port == 0x0041 { 0xFF } else { 0x12 }))
+            }
+            PortAccess::Write(event) => {
+                writes.push((event, clock));
+                Ok(PortReply::Complete)
+            }
+        },
+    )?;
+    assert_eq!(reads, [(0x0041, 10), (0xBABE, 18)]);
+    assert_eq!(
+        writes,
+        [(
+            PortWrite {
+                port: 0x21,
+                value: 0x12
+            },
+            28
+        )]
+    );
+    let tape = machine.tape();
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0xA512,
+                ip: 5,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    verify_ram(tape, &initial.ram);
+    verify_unseeded_ram(tape, &initial.ram);
+    Ok(())
+}
+
+fn check_pit_latch() -> Result<()> {
+    let mut timer = pit::Channel1::default();
+    timer.control(0x54)?;
+    timer.write_low(0)?;
+    timer.advance(1);
+    assert_eq!(timer.read_low()?, 0);
+    timer.advance(1);
+    timer.control(0x40)?;
+    timer.advance(9);
+    timer.control(0x40)?;
+    assert_eq!(
+        timer.read_low()?,
+        0xFF,
+        "a second latch must preserve unread data"
+    );
+    assert_eq!(timer.read_low()?, 0xF6);
+    timer.write_low(0x12)?;
+    timer.advance(65_525);
+    assert_eq!(
+        timer.read_low()?,
+        1,
+        "mode 2 keeps the old period until reload"
+    );
+    timer.advance(1);
+    assert_eq!(timer.read_low()?, 0x12);
+    Ok(())
+}
+
+fn check_bios_timer(program: &Program, mut core: Core, ram: &Ram) -> Result<()> {
+    // Resume at the already-verified checksum exit. Timer 1 has not yet been
+    // programmed, and the initial port writes did not touch it.
+    core[STEP_COUNT] = 4096;
+    let mut clock = core[CPU_CLOCK];
+    let mut phase = u32::from(clock % 4);
+    let mut timer = pit::Channel1::default();
+    let mut counts_written = Vec::new();
+    let mut samples = [Vec::new(), Vec::new()];
+    let mut dma_disabled = false;
+    let mut machine = execute_device_io(program, core, ram, 600_000_000, |access, new_clock| {
+        // The PIT input is one quarter of the CPU clock. Keep the sub-tick
+        // phase between requests, including across the 16-bit clock wrap.
+        phase += u32::from(new_clock.wrapping_sub(clock));
+        clock = new_clock;
+        timer.advance(phase / 4);
+        phase %= 4;
+        match access {
+            PortAccess::Write(PortWrite {
+                port: 0x08,
+                value: 0x04,
+            }) => {
+                dma_disabled = true;
+                Ok(PortReply::Complete)
+            }
+            PortAccess::Write(PortWrite { port: 0x43, value }) => {
+                assert!(dma_disabled);
+                timer.control(value)?;
+                Ok(PortReply::Complete)
+            }
+            PortAccess::Write(PortWrite { port: 0x41, value }) => {
+                counts_written.push(value);
+                timer.write_low(value)?;
+                Ok(PortReply::Complete)
+            }
+            PortAccess::Read(0x41) if (1..=2).contains(&counts_written.len()) => {
+                let value = timer.read_low()?;
+                samples[counts_written.len() - 1].push(value);
+                Ok(PortReply::Input(value))
+            }
+            // Stop at the DMA master-clear request, leaving it for a DMA model.
+            PortAccess::Write(PortWrite {
+                port: 0x0D,
+                value: 0x12,
+            }) => Ok(PortReply::Stop),
+            PortAccess::Write(event) => {
+                Err(format!("unexpected timer-test port write {event:?}").into())
+            }
+            PortAccess::Read(port) => {
+                Err(format!("unexpected timer-test port read {port:04X}").into())
+            }
+        }
+    })?;
+    assert_eq!(counts_written, [0, 0xFF, 0x12]);
+    assert!(samples[0].len() > 1 && samples[1].len() > 1);
+    let and_count = samples[1].len() as u16;
+    for (values, op, initial, target) in [
+        (&samples[0], u8::bitor as fn(u8, u8) -> u8, 0, 0xFF),
+        (&samples[1], u8::bitand as fn(u8, u8) -> u8, 0xFF, 0),
+    ] {
+        let (last, prior) = values.split_last().unwrap();
+        let accumulated = prior.iter().copied().fold(initial, op);
+        assert_ne!(accumulated, target);
+        assert_eq!(op(accumulated, *last), target);
+    }
+    let tape = machine.tape();
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0xF012,
+                bx: 0,
+                cx: 1u16.wrapping_sub(and_count),
+                dx: 0x03B8,
+                cs: 0xF000,
+                ss: 0xF000,
+                sp: 0xE018,
+                ip: 0xE119,
+                flags: 0xF046,
+                ..Registers::default()
+            },
+            queue: vec![],
+            status: 3,
+        }
+    );
+    verify_ram(tape, ram);
+    verify_unseeded_ram(tape, ram);
+    println!("PASS: BIOS timer 1 OR/AND tests ({} and {} reads), refresh count 12h, DMA reset pending at F000:E119", samples[0].len(), samples[1].len());
     Ok(())
 }
 
@@ -1489,6 +1741,9 @@ fn main() -> Result<()> {
     println!("PASS: literal multi-step BF, relocated bootstrap and INT 13h stack frame");
     let io_program = Program::parse(&io_source, true, true)?;
     check_port_output(|core, ram| literal_batch.execute(core, ram), &io_program)?;
+    check_port_input(|core, ram| literal_batch.execute(core, ram), &io_program)?;
+    check_pit_latch()?;
+    println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");
     println!("PASS: plain BF stops at OUT and the device adapter delivers each port write once");
     let optimized_batch = Program::parse(&run_source, true, false)?;
     let run_batch = |core, ram: &Ram| {
@@ -1516,7 +1771,8 @@ fn main() -> Result<()> {
         println!(
             "PASS: original 5150 ROM, FFFF:0000 through CPU POST to F000:E0B0 in 57 instructions"
         );
-        check_bios_checksum(&io_program, &initial)?;
+        let checkpoint = check_bios_checksum(&io_program, &initial)?;
+        check_bios_timer(&io_program, checkpoint, &initial.ram)?;
     }
     Ok(())
 }
