@@ -1,10 +1,32 @@
 #include "8088.bfm"
 
-// The hooks run with the core pointer at zero. The host reads the port
-// mailbox. For IN it supplies the reply byte there before resuming BF.
+// All hooks run at cell zero. OUT and IN use the port mailbox.
 #define service_port {
     @decode_byte(#STATUS, 3, ! @retire)
     @decode_byte(#STATUS, 4, ? @finish_port_input @retire)
 }
 
-@run_after_step(@service_port)
+// Status 5 samples INTR. The two INTA cycles use statuses 6 and 7.
+// The PIC supplies a byte on the second cycle. Brainfuck takes that vector.
+#define acknowledge_intr {
+    @lane(#STATUS, @clear ++++++) $
+    @charge_clocks(4)
+    @lane(#STATUS, +) $
+    @lane(#DATA_BYTE, @clear) @move(#PORT_VALUE, #DATA_BYTE) @unpack_byte(2, #L_OPERAND)
+    // Nominal 8088 entry is 61 clocks plus four for each of five word transfers.
+    @enter_interrupt @charge_clocks(77)
+}
+#define sample_intr {
+    @lane(#STATUS, @clear +++++) @lane(#PORT_VALUE, @clear) $
+    @take_if_set(#PORT_VALUE, @acknowledge_intr)
+}
+#define poll_intr {
+    @copy(#IRQ_POLL, #CONTROL_TMP, #DECODE_TMP)
+    @take_if_set(#IRQ_SHADOW, @lane(#CONTROL_TMP, @clear))
+    @take_if_set(#CONTROL_TMP,
+        @copy_bit_rows(#L_FLAGS, 9, #L_TEST, 0)
+        @at_row(0, @take_if_set(#L_TEST, @prev(#CORE_HEADER) @sample_intr @next(#CORE_HEADER)))
+    )
+}
+
+@run_with(@poll_intr, @service_port)

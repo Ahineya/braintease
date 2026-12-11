@@ -1,6 +1,6 @@
 // MARK: ------------- TAPE -------------
 //
-// Twenty-eight CPU mailbox cells precede twenty rows of least-significant-first bits.
+// Thirty CPU mailbox cells precede twenty rows of least-significant-first bits.
 // The RAM map starts after those rows. Each physical byte has a data cell
 // beside the navigation scratch. All scratch starts at zero.
 
@@ -33,8 +33,10 @@
 #define CLOCK_TICKS 25
 #define CLOCK_WRAP 26
 #define SHIFT_SINGLE 27
+#define IRQ_POLL 28
+#define IRQ_SHADOW 29
 
-#define CORE_HEADER 28
+#define CORE_HEADER 30
 #define LANES_COUNT 26
 #define L_AX 0
 #define L_CS 1
@@ -496,13 +498,13 @@
     @clear_word(#L_IMMEDIATE)
 }
 
-#define return_near {
+#define pop_word(dst) {
     @copy_word(#L_SP, #L_IMMEDIATE)
-    @read_word(#L_SS, #L_IMMEDIATE, #L_IP)
+    @read_word(#L_SS, #L_IMMEDIATE, dst)
     @increment_word(#L_SP) @increment_word(#L_SP)
     @clear_word(#L_IMMEDIATE)
-    @flush_queue
 }
+#define return_near @pop_word(#L_IP) @flush_queue
 
 // MARK: ------------- BOOT CONTROL FLOW -------------
 
@@ -569,9 +571,8 @@
     @next(#CORE_HEADER) @nextwords(9) @lane(#L_FLAGS, @clear value)
     @prevwords(9) @prev(#CORE_HEADER)
 }
-#define interrupt_immediate {
-    // The vector table entry is at physical vector * 4.
-    @fetch @unpack_byte(2, #L_OPERAND)
+// L_OPERAND contains the physical vector-table offset, vector * 4.
+#define enter_interrupt {
     @push_word(#L_FLAGS)
     @interrupt_enable(@next(0))
     @next(#CORE_HEADER) @nextwords(8) @lane(#L_FLAGS, @clear)
@@ -582,6 +583,16 @@
     @increment_word(#L_OPERAND)
     @read_word(#L_ZERO, #L_OPERAND, #L_CS)
     @clear_word(#L_OPERAND)
+    @flush_queue
+}
+#define interrupt_immediate @fetch @unpack_byte(2, #L_OPERAND) @enter_interrupt
+#define interrupt_return {
+    @pop_word(#L_IP) @pop_word(#L_CS) @pop_word(#L_FLAGS)
+    @at_row(1, @lane(#L_FLAGS, @clear +))
+    @at_row(3, @lane(#L_FLAGS, @clear))
+    @at_row(5, @lane(#L_FLAGS, @clear))
+    @at_row(12, @set_reserved_flags_high)
+    @lane(#IRQ_SHADOW, +)
     @flush_queue
 }
 
@@ -874,12 +885,15 @@
         @compare_operands(15, 8, 9) @charge_clocks(20) @retire
     )
 }
+#define load_segment_register(reg) {
+    @copy_word(#L_IMMEDIATE, reg) @lane(#IRQ_SHADOW, +) @retire
+}
 #define mov_to_segment {
     @register_modrm(1,
         @transfer_general(#RM_FIELD, 0)
-        @decode_byte(#REG_FIELD, 0, @copy_word(#L_IMMEDIATE, #L_ES) @retire)
-        @decode_byte(#REG_FIELD, 2, @copy_word(#L_IMMEDIATE, #L_SS) @retire)
-        @decode_byte(#REG_FIELD, 3, @copy_word(#L_IMMEDIATE, #L_DS) @retire)
+        @decode_byte(#REG_FIELD, 0, @load_segment_register(#L_ES))
+        @decode_byte(#REG_FIELD, 2, @load_segment_register(#L_SS))
+        @decode_byte(#REG_FIELD, 3, @load_segment_register(#L_DS))
         @clear_word(#L_IMMEDIATE)
     )
 }
@@ -922,8 +936,10 @@
     {repeat(8, @invert_bit(#L_AX) @nextword)}
     @prevwords(8) @prev(#CORE_HEADER)
 }
-#define not_byte_group {
-    @fetch @decode_byte(#DATA_BYTE, 0xD0, @not_al @charge_clocks(3) @retire)
+#define unary_byte_group {
+    @fetch
+    @decode_byte(#DATA_BYTE, 0xD0, @not_al @charge_clocks(3) @retire)
+    @decode_byte(#DATA_BYTE, 0xC4, @test_ah_immediate @charge_clocks(5) @retire)
 }
 #define add_byte_group {
     @fetch @decode_byte(#DATA_BYTE, 0x07, @add_al_from_bx @retire)
@@ -965,16 +981,26 @@
     @decode_byte(#DATA_BYTE, 0xC9, @subtract_self_word(#L_CX) @charge_clocks(3) @retire)
     @decode_byte(#DATA_BYTE, 0xFF, @subtract_self_word(#L_DI) @charge_clocks(3) @retire)
 }
-#define and_al_immediate {
-    @fetch @unpack_byte(0, #L_OPERAND)
+#define and_low_byte(dst, src) {
     @next(#CORE_HEADER)
     {repeat(8,
-        @move(#L_AX, #L_TEST)
-        @take_if_set(#L_TEST, @move(#L_OPERAND, #L_AX))
-        @lane(#L_OPERAND, @clear) @nextword
+        @move(dst, #L_TEST)
+        @take_if_set(#L_TEST, @move(src, dst))
+        @lane(src, @clear) @nextword
     )}
     @prevwords(8) @prev(#CORE_HEADER)
+}
+#define and_al_immediate {
+    @fetch @unpack_byte(0, #L_OPERAND)
+    @and_low_byte(#L_AX, #L_OPERAND)
     @clear_logic_flags @result_byte_flags(#L_AX)
+}
+#define test_ah_immediate {
+    @fetch @unpack_byte(0, #L_OPERAND)
+    @pack_byte(8, #L_AX) @unpack_byte(0, #L_IMMEDIATE)
+    @and_low_byte(#L_IMMEDIATE, #L_OPERAND)
+    @clear_logic_flags @result_byte_flags(#L_IMMEDIATE)
+    @clear_byte(#L_IMMEDIATE, 0)
 }
 #define sub_byte_group {
     @fetch @decode_byte(#DATA_BYTE, 0xC0,
@@ -1017,7 +1043,7 @@
     @clear_word(#L_OPERAND)
 }
 
-#define set_reset_flags_high {repeat(4, @lane(#L_FLAGS, +) @nextword)} @prevwords(4)
+#define set_reserved_flags_high {repeat(4, @lane(#L_FLAGS, @clear +) @nextword)} @prevwords(4)
 #define reset_cpu {
     @word_rows(
         @lane(#L_CS, @clear +)
@@ -1025,8 +1051,9 @@
         @lane(#L_SS, @clear) @lane(#L_ES, @clear) @lane(#L_FLAGS, @clear)
     )
     @at_row(1, @lane(#L_FLAGS, +))
-    @at_row(12, @set_reset_flags_high)
+    @at_row(12, @set_reserved_flags_high)
     @lane(#CPU_CLOCK, @clear) @lane(#CPU_CLOCK_HIGH, @clear)
+    @lane(#IRQ_SHADOW, @clear)
     @flush_queue
 }
 // CS override is part of the following instruction. Instruction fetches
@@ -1044,14 +1071,18 @@
     ])
     @move(#DATA_BYTE, #OPCODE)
 }
-#define step {
+#define step_with(poll) {
     @take_if_set(#RESET, @reset_cpu)
+    poll
+    @lane(#IRQ_SHADOW, @clear)
     // Status 1 is retired, 2 unsupported, 3 a pending OUT, and 4 a pending IN.
     @lane(#STATUS, @clear ++)
     @fetch_opcode
     @try_opcode(0x40, @increment_register(#L_AX, 15, 8, 9) @retire)
     @try_opcode(0x42, @increment_register(#L_DX, 15, 8, 9) @charge_clocks(2) @retire)
     @try_opcode(0x43, @increment_register(#L_BX, 15, 8, 9) @retire)
+    @try_opcode(0x50, @push_word(#L_AX) @charge_clocks(15) @retire)
+    @try_opcode(0x58, @pop_word(#L_AX) @charge_clocks(12) @retire)
     @try_opcode(0x80, @cmp_group)
     @try_opcode(0x81, @cmp_direct_word_immediate)
     @try_opcode(0x02, @add_byte_group)
@@ -1086,7 +1117,7 @@
     @try_opcode(0xAA, @store_al @charge_clocks(11) @retire)
     @try_opcode(0xB0, @load_register_byte(0, #L_AX) @charge_clocks(4) @retire)
     @try_opcode(0xB1, @load_register_byte(0, #L_CX) @retire)
-    @try_opcode(0xB4, @load_register_byte(8, #L_AX) @retire)
+    @try_opcode(0xB4, @load_register_byte(8, #L_AX) @charge_clocks(4) @retire)
     @try_opcode(0xB8, @fetch_word(#L_AX) @charge_clocks(4) @retire)
     @try_opcode(0xB9, @fetch_word(#L_CX) @charge_clocks(4) @retire)
     @try_opcode(0xBA, @fetch_word(#L_DX) @charge_clocks(4) @retire)
@@ -1096,6 +1127,7 @@
     @try_opcode(0xC3, @return_near @retire)
     @try_opcode(0xC7, @mov_word_immediate)
     @try_opcode(0xCD, @interrupt_immediate @retire)
+    @try_opcode(0xCF, @interrupt_return @charge_clocks(36) @retire)
     @try_opcode(0xD0, @shift_once_group)
     @try_opcode(0xD2, @shift_cl_group)
     @try_opcode(0xD3, @fetch @decode_byte(#DATA_BYTE, 0xE0, @shift_left_ax_cl @retire))
@@ -1108,20 +1140,21 @@
     @try_opcode(0xEB, @fetch @apply_relative_byte @charge_clocks(15) @retire)
     @try_opcode(0xEC, @prepare_dx_port @charge_clocks(8) @prepare_port_input)
     @try_opcode(0xEE, @prepare_dx_port @charge_clocks(8) @prepare_port_output)
-    @try_opcode(0xF6, @not_byte_group)
+    @try_opcode(0xF6, @unary_byte_group)
     @try_opcode(0xF8, @at_row(0, @lane(#L_FLAGS, @clear)) @retire)
     @try_opcode(0xF9, @at_row(0, @lane(#L_FLAGS, @clear +)) @retire)
     @try_opcode(0xFA, @interrupt_enable(@next(0)) @retire)
-    @try_opcode(0xFB, @interrupt_enable(+) @retire)
+    @try_opcode(0xFB, @interrupt_enable(+) @lane(#IRQ_SHADOW, +) @charge_clocks(2) @retire)
     @try_opcode(0xFC, @at_row(10, @lane(#L_FLAGS, @clear)) @charge_clocks(2) @retire)
     @try_opcode(0xFE, @inc_byte_group)
     @lane(#OPCODE, @clear)
     @take_if_set(#BRANCH_REQUEST, @relative_branch)
 }
-#define run_after_step(service_device) {
+#define step @step_with(@next(0))
+#define run_with(poll, service_device) {
     @lane(#STEP_COUNT, [
         - @prev(#STEP_COUNT)
-        @step
+        @step_with(poll)
         service_device
         @copy(#STATUS, #DECODE_TMP, #CONTROL_TMP)
         @lane(#DECODE_TMP, -)
@@ -1129,4 +1162,4 @@
         @next(#STEP_COUNT)
     ])
 }
-#define run_steps @run_after_step(@next(0))
+#define run_steps @run_with(@next(0), @next(0))

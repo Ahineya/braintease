@@ -22,7 +22,8 @@ const PORT_HIGH: usize = 19;
 const PORT_VALUE: usize = 20;
 const CPU_CLOCK: usize = 23;
 const CPU_CLOCK_HIGH: usize = 24;
-const CORE_HEADER: usize = 28;
+const IRQ_POLL: usize = 28;
+const CORE_HEADER: usize = 30;
 const STRIDE: usize = 26;
 const AX: usize = 0;
 const CS: usize = 1;
@@ -1057,12 +1058,16 @@ fn port_write(read_cell: impl Fn(usize) -> u16) -> Result<PortWrite> {
     })
 }
 
-enum PortAccess {
+#[derive(Debug, PartialEq, Eq)]
+enum DeviceAccess {
     Read(u16),
     Write(PortWrite),
+    SampleIntr,
+    AcknowledgeFirst,
+    AcknowledgeVector,
 }
 
-enum PortReply {
+enum DeviceReply {
     Complete,
     Input(u8),
     Stop,
@@ -1078,14 +1083,14 @@ fn cpu_clock(read_cell: impl Fn(usize) -> u16) -> u32 {
     u32::from(read_cell(CPU_CLOCK)) | (u32::from(read_cell(CPU_CLOCK_HIGH)) << 16)
 }
 
-/// Only device-port requests cross this boundary. On input, the host drives
-/// one mailbox byte, and Brainfuck resumes to update AL.
+/// Only device ports and interrupt pins cross this boundary. Brainfuck
+/// consumes the mailbox replies as port data, an INTR level or a vector.
 fn execute_device_io(
     program: &Program,
     core: Core,
     ram: &Ram,
     dispatch_budget: u64,
-    service: impl FnMut(PortAccess, u32) -> Result<PortReply>,
+    service: impl FnMut(DeviceAccess, u32) -> Result<DeviceReply>,
 ) -> Result<Machine> {
     let mut machine = Machine::new(tape_size(ram))?;
     initialize(machine.tape_mut(), core, ram);
@@ -1097,18 +1102,24 @@ fn resume_device_io(
     program: &Program,
     machine: &mut Machine,
     dispatch_budget: u64,
-    mut service: impl FnMut(PortAccess, u32) -> Result<PortReply>,
+    mut service: impl FnMut(DeviceAccess, u32) -> Result<DeviceReply>,
 ) -> Result<()> {
     let start = machine.dispatches();
     loop {
         let remaining = dispatch_budget.saturating_sub(machine.dispatches() - start);
         let access = match machine.run(program, remaining)? {
             Stop::Hook(b'!') if machine.pointer() == 0 && machine.read_cell(STATUS) == 3 => {
-                PortAccess::Write(port_write(|index| machine.read_cell(index))?)
+                DeviceAccess::Write(port_write(|index| machine.read_cell(index))?)
             }
             Stop::Hook(b'?') if machine.pointer() == 0 && machine.read_cell(STATUS) == 4 => {
-                PortAccess::Read(port_number(machine)?)
+                DeviceAccess::Read(port_number(machine)?)
             }
+            Stop::Hook(b'$') if machine.pointer() == 0 => match machine.read_cell(STATUS) {
+                5 => DeviceAccess::SampleIntr,
+                6 => DeviceAccess::AcknowledgeFirst,
+                7 => DeviceAccess::AcknowledgeVector,
+                status => return Err(format!("unexpected IRQ hook status {status}").into()),
+            },
             Stop::Halted if machine.pointer() == 0 => return Ok(()),
             stop => {
                 return Err(format!(
@@ -1118,11 +1129,16 @@ fn resume_device_io(
                 .into())
             }
         };
-        let is_read = matches!(access, PortAccess::Read(_));
+        let takes_byte = matches!(
+            access,
+            DeviceAccess::Read(_) | DeviceAccess::SampleIntr | DeviceAccess::AcknowledgeVector
+        );
         match service(access, cpu_clock(|index| machine.read_cell(index)))? {
-            PortReply::Complete if !is_read => {}
-            PortReply::Input(byte) if is_read => machine.write_cell(PORT_VALUE, u16::from(byte)),
-            PortReply::Stop => return Ok(()),
+            DeviceReply::Complete if !takes_byte => {}
+            DeviceReply::Input(byte) if takes_byte => {
+                machine.write_cell(PORT_VALUE, u16::from(byte))
+            }
+            DeviceReply::Stop => return Ok(()),
             _ => return Err("device response does not match port request".into()),
         }
     }
@@ -1141,11 +1157,12 @@ fn execute_port_io(
         ram,
         dispatch_budget,
         |access, _| match access {
-            PortAccess::Write(event) => {
+            DeviceAccess::Write(event) => {
                 write(event);
-                Ok(PortReply::Complete)
+                Ok(DeviceReply::Complete)
             }
-            PortAccess::Read(port) => Err(format!("unexpected read from port {port:04X}").into()),
+            DeviceAccess::Read(port) => Err(format!("unexpected read from port {port:04X}").into()),
+            access => Err(format!("unexpected device request {access:?}").into()),
         },
     )
 }
@@ -1403,7 +1420,7 @@ fn check_small_checksum(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<
     Ok(())
 }
 
-fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, ppi::SwitchPorts)> {
+fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, ppi::SystemPorts)> {
     let at_checksum = Registers {
         ax: 0xF000,
         bx: 0xE000,
@@ -1453,7 +1470,7 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, p
     let checksum_steps = 75 + 2 + 3 * 8192 + 2 + 1;
     let mut final_core = [0; RAM_BASE];
     // Switches select 16 KiB onboard, monochrome, one drive, no expansion.
-    let mut switches = ppi::SwitchPorts::new(0x31, 0);
+    let mut switches = ppi::SystemPorts::new(0x31, 0);
     for (steps, regs, dispatch_budget) in [
         (75, at_checksum, STEP_BUDGET),
         (checksum_steps, past_checksum, BIOS_CHECKSUM_DISPATCH_BUDGET),
@@ -1461,23 +1478,24 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, p
         let mut core = initial_core(initial, true);
         core[STEP_COUNT] = steps;
         let mut writes = Vec::new();
-        switches = ppi::SwitchPorts::new(0x31, 0);
+        switches = ppi::SystemPorts::new(0x31, 0);
         let mut machine = execute_device_io(
             program,
             core,
             &initial.ram,
             dispatch_budget,
-            |access, _| match access {
-                PortAccess::Write(event) => {
+            |access, clock| match access {
+                DeviceAccess::Write(event) => {
                     if matches!(event.port, 0x61 | 0x63) {
-                        switches.write(event.port, event.value)?;
+                        switches.write(event.port, event.value, clock)?;
                     }
                     writes.push(event);
-                    Ok(PortReply::Complete)
+                    Ok(DeviceReply::Complete)
                 }
-                PortAccess::Read(port) => {
+                DeviceAccess::Read(port) => {
                     Err(format!("unexpected checksum port read {port:04X}").into())
                 }
+                access => Err(format!("unexpected checksum device request {access:?}").into()),
             },
         )?;
         assert_eq!(writes, expected_writes);
@@ -1542,14 +1560,15 @@ fn check_port_input(
         &initial.ram,
         STEP_BUDGET,
         |access, clock| match access {
-            PortAccess::Read(port) => {
+            DeviceAccess::Read(port) => {
                 reads.push((port, clock));
-                Ok(PortReply::Input(if port == 0x0041 { 0xFF } else { 0x12 }))
+                Ok(DeviceReply::Input(if port == 0x0041 { 0xFF } else { 0x12 }))
             }
-            PortAccess::Write(event) => {
+            DeviceAccess::Write(event) => {
                 writes.push((event, clock));
-                Ok(PortReply::Complete)
+                Ok(DeviceReply::Complete)
             }
+            access => Err(format!("unexpected I/O test device request {access:?}").into()),
         },
     )?;
     assert_eq!(reads, [(0x0041, 10), (0xBABE, 18)]);
@@ -1780,16 +1799,17 @@ fn check_bios_dma(
     resume_device_io(program, machine, STEP_BUDGET, |access, clock| {
         timer.advance(clock);
         match access {
-            PortAccess::Write(event) => {
+            DeviceAccess::Write(event) => {
                 dma.write(event.port, event.value)?;
                 writes.push((event.port, event.value));
-                Ok(PortReply::Complete)
+                Ok(DeviceReply::Complete)
             }
-            PortAccess::Read(port) => {
+            DeviceAccess::Read(port) => {
                 let value = dma.read(port)?;
                 reads.push((port, value));
-                Ok(PortReply::Input(value))
+                Ok(DeviceReply::Input(value))
             }
+            access => Err(format!("unexpected DMA-test device request {access:?}").into()),
         }
     })?;
     let register_bytes: Vec<_> = (0..8).flat_map(|port| [(port, 0xFF); 2]).collect();
@@ -1856,7 +1876,7 @@ fn check_bios_timer(
     program: &Program,
     mut core: Core,
     ram: &Ram,
-    switches: &mut ppi::SwitchPorts,
+    switches: &mut ppi::SystemPorts,
 ) -> Result<()> {
     // Resume at the already-verified checksum exit. Timer 1 has not yet been
     // programmed, and the initial port writes did not touch it.
@@ -1868,39 +1888,40 @@ fn check_bios_timer(
     let mut machine = execute_device_io(program, core, ram, 600_000_000, |access, new_clock| {
         timer.advance(new_clock);
         match access {
-            PortAccess::Write(PortWrite {
+            DeviceAccess::Write(PortWrite {
                 port: 0x08,
                 value: 0x04,
             }) => {
                 dma.write(0x08, 0x04)?;
-                Ok(PortReply::Complete)
+                Ok(DeviceReply::Complete)
             }
-            PortAccess::Write(PortWrite { port: 0x43, value }) => {
+            DeviceAccess::Write(PortWrite { port: 0x43, value }) => {
                 assert_eq!(dma.command() & 4, 4);
                 timer.channel.control(value)?;
-                Ok(PortReply::Complete)
+                Ok(DeviceReply::Complete)
             }
-            PortAccess::Write(PortWrite { port: 0x41, value }) => {
+            DeviceAccess::Write(PortWrite { port: 0x41, value }) => {
                 counts_written.push(value);
                 timer.channel.write_low(value)?;
-                Ok(PortReply::Complete)
+                Ok(DeviceReply::Complete)
             }
-            PortAccess::Read(0x41) if (1..=2).contains(&counts_written.len()) => {
+            DeviceAccess::Read(0x41) if (1..=2).contains(&counts_written.len()) => {
                 let value = timer.channel.read_low()?;
                 samples[counts_written.len() - 1].push(value);
-                Ok(PortReply::Input(value))
+                Ok(DeviceReply::Input(value))
             }
             // Observe the timer checkpoint before delivering DMA master clear.
-            PortAccess::Write(PortWrite {
+            DeviceAccess::Write(PortWrite {
                 port: 0x0D,
                 value: 0x12,
-            }) => Ok(PortReply::Stop),
-            PortAccess::Write(event) => {
+            }) => Ok(DeviceReply::Stop),
+            DeviceAccess::Write(event) => {
                 Err(format!("unexpected timer-test port write {event:?}").into())
             }
-            PortAccess::Read(port) => {
+            DeviceAccess::Read(port) => {
                 Err(format!("unexpected timer-test port read {port:04X}").into())
             }
+            access => Err(format!("unexpected timer-test device request {access:?}").into()),
         }
     })?;
     assert_eq!(counts_written, [0, 0xFF, 0x12]);
@@ -1943,14 +1964,14 @@ fn check_bios_timer(
 }
 
 fn check_switch_ports() -> Result<()> {
-    let mut switches = ppi::SwitchPorts::new(0x31, 0x1A);
-    switches.write(0x63, 0x99)?;
-    switches.write(0x61, 0xFC)?;
+    let mut switches = ppi::SystemPorts::new(0x31, 0x1A);
+    switches.write(0x63, 0x99, 0)?;
+    switches.write(0x61, 0xFC, 0)?;
     assert_eq!(switches.read(0x60)?, 0x31);
     assert_eq!(switches.read(0x62)?, 0x0A);
-    switches.write(0x61, 0xF8)?;
+    switches.write(0x61, 0xF8, 0)?;
     assert_eq!(switches.read(0x62)?, 1);
-    switches.write(0x61, 0x78)?;
+    switches.write(0x61, 0x78, 0)?;
     assert!(
         switches.read(0x60).is_err(),
         "port A switched to the keyboard latch"
@@ -2009,9 +2030,9 @@ fn check_clock_wrap(program: &Program) -> Result<()> {
     core[CPU_CLOCK_HIGH] = 0xFFFF;
     let mut machine =
         execute_device_io(program, core, &initial.ram, STEP_BUDGET, |access, clock| {
-            assert!(matches!(access, PortAccess::Read(0x60)));
+            assert!(matches!(access, DeviceAccess::Read(0x60)));
             assert_eq!(clock, 6);
-            Ok(PortReply::Input(0x31))
+            Ok(DeviceReply::Input(0x31))
         })?;
     assert_eq!(outcome(machine.tape())?.regs.ax, 0x0031);
     Ok(())
@@ -2022,7 +2043,7 @@ fn check_bios_ram_init(
     mut core: Core,
     ram: &Ram,
     timer: &mut TimerClock,
-    switches: &mut ppi::SwitchPorts,
+    switches: &mut ppi::SystemPorts,
 ) -> Result<()> {
     // Fifteen instructions prepare CX and AL, two per RAM byte, then
     // the expansion switch read, mask and taken branch to PIC setup.
@@ -2037,14 +2058,15 @@ fn check_bios_ram_init(
         |access, clock| {
             timer.advance(clock);
             match access {
-                PortAccess::Read(port) => {
+                DeviceAccess::Read(port) => {
                     let value = switches.read(port)?;
                     reads.push((port, value, clock));
-                    Ok(PortReply::Input(value))
+                    Ok(DeviceReply::Input(value))
                 }
-                PortAccess::Write(event) => {
+                DeviceAccess::Write(event) => {
                     Err(format!("unexpected RAM-init port write {event:?}").into())
                 }
+                access => Err(format!("unexpected RAM-init device request {access:?}").into()),
             }
         },
     )?;
@@ -2097,6 +2119,20 @@ fn check_pic_registers() -> Result<()> {
         controller.write(0x21, 0xFF)?;
         assert_eq!(controller.read(0x21)?, 0xFF);
     }
+    controller.set_irq(1, true);
+    assert!(!controller.intr());
+    controller.write(0x21, 0xFD)?;
+    assert!(controller.intr());
+    controller.acknowledge_first()?;
+    assert_eq!(controller.in_service(), 2);
+    assert!(!controller.intr());
+    assert_eq!(controller.acknowledge_vector()?, 0x09);
+    controller.set_irq(1, true);
+    controller.write(0x20, 0x20)?;
+    assert!(!controller.intr(), "a held line must not retrigger");
+    controller.set_irq(1, false);
+    controller.set_irq(1, true);
+    assert!(controller.intr());
     Ok(())
 }
 
@@ -2105,7 +2141,7 @@ fn check_bios_pic(
     checkpoint: &[u16],
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
-    switches: &mut ppi::SwitchPorts,
+    switches: &mut ppi::SystemPorts,
 ) -> Result<()> {
     // Setup, then the ROM's keyboard reset delay and final port writes.
     const RESET_DELAY: u16 = 0x2956;
@@ -2118,18 +2154,19 @@ fn check_bios_pic(
     resume_device_io(program, &mut machine, 600_000_000, |access, clock| {
         timer.advance(clock);
         match access {
-            PortAccess::Write(PortWrite { port, value }) => {
+            DeviceAccess::Write(PortWrite { port, value }) => {
                 match port {
                     0x20 | 0x21 => controller.write(port, value)?,
-                    0x61 => switches.write(port, value)?,
+                    0x61 => switches.write(port, value, clock)?,
                     _ => return Err(format!("unexpected PIC-setup port write {port:04X}").into()),
                 }
                 writes.push((port, value, clock));
-                Ok(PortReply::Complete)
+                Ok(DeviceReply::Complete)
             }
-            PortAccess::Read(port) => {
+            DeviceAccess::Read(port) => {
                 Err(format!("unexpected PIC-setup port read {port:04X}").into())
             }
+            access => Err(format!("unexpected PIC-setup device request {access:?}").into()),
         }
     })?;
     let ports: Vec<_> = writes
@@ -2189,6 +2226,228 @@ fn check_bios_pic(
     verify_ram(tape, expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: original BIOS initialized the 8259A, installed vector 09h, drove the keyboard reset lines, and unmasked IRQ1 at F000:E69D");
+    check_bios_keyboard(
+        program,
+        tape,
+        expected_ram,
+        timer,
+        switches,
+        &mut controller,
+    )
+}
+
+fn check_interrupt_boundary(program: &Program) -> Result<()> {
+    let initial = Snapshot {
+        regs: Registers {
+            ip: 0x0100,
+            sp: 0x0200,
+            flags: 0xF003,
+            ..Registers::default()
+        },
+        // STI, MOV SS,AX, then the first byte of MOV AH,0.
+        queue: vec![0xFB, 0x8E, 0xD0, 0xB4],
+        ram: vec![
+            (0x24, 0x40),
+            (0x25, 0x01),
+            (0x104, 0),
+            (0x105, 0xB4),
+            (0x106, 0xA5),
+            (0x107, 0xFA),
+            (0x140, 0xF8),
+            (0x141, 0xCF),
+            (0x200, 0x7B),
+        ],
+    };
+    let mut core = initial_core(&initial, false);
+    core[IRQ_POLL] = 1;
+    core[STEP_COUNT] = 7;
+    let mut events = Vec::new();
+    let mut first_ack = false;
+    let mut machine =
+        execute_device_io(program, core, &initial.ram, STEP_BUDGET, |access, clock| {
+            let reply = match access {
+                DeviceAccess::SampleIntr => DeviceReply::Input(u8::from(!first_ack)),
+                DeviceAccess::AcknowledgeFirst => {
+                    first_ack = true;
+                    DeviceReply::Complete
+                }
+                DeviceAccess::AcknowledgeVector => DeviceReply::Input(9),
+                access => {
+                    return Err(format!("unexpected interrupt test request {access:?}").into())
+                }
+            };
+            events.push((access, clock));
+            Ok(reply)
+        })?;
+    assert_eq!(
+        events,
+        [
+            (DeviceAccess::SampleIntr, 6),
+            (DeviceAccess::AcknowledgeFirst, 6),
+            (DeviceAccess::AcknowledgeVector, 10),
+            (DeviceAccess::SampleIntr, 127),
+        ]
+    );
+    let tape = machine.tape();
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0xA500,
+                ip: 0x0108,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    let mut expected = initial.ram;
+    expected.extend([
+        (0x1FA, 5),
+        (0x1FB, 1),
+        (0x1FC, 0),
+        (0x1FD, 0),
+        (0x1FE, 3),
+        (0x1FF, 0xF2),
+    ]);
+    verify_ram(tape, &expected);
+    verify_unseeded_ram(tape, &expected);
+    Ok(())
+}
+
+fn check_bios_keyboard(
+    program: &Program,
+    checkpoint: &[u16],
+    expected_ram: &mut Ram,
+    timer: &mut TimerClock,
+    switches: &mut ppi::SystemPorts,
+    controller: &mut pic::Controller,
+) -> Result<()> {
+    let mut machine = Machine::new(checkpoint.len())?;
+    machine.tape_mut().copy_from_slice(checkpoint);
+    machine.write_cell(IRQ_POLL, 1);
+    machine.write_cell(STEP_COUNT, 40_000);
+    let mut trace = Vec::new();
+    resume_device_io(program, &mut machine, 600_000_000, |access, clock| {
+        timer.advance(clock);
+        switches.advance(clock);
+        controller.set_irq(1, switches.keyboard_irq());
+        let value = match access {
+            DeviceAccess::SampleIntr => return Ok(DeviceReply::Input(u8::from(controller.intr()))),
+            DeviceAccess::AcknowledgeFirst => {
+                controller.acknowledge_first()?;
+                assert_eq!(controller.in_service(), 2);
+                trace.push((access, 0));
+                return Ok(DeviceReply::Complete);
+            }
+            DeviceAccess::AcknowledgeVector => controller.acknowledge_vector()?,
+            DeviceAccess::Read(port) => switches.read(port)?,
+            DeviceAccess::Write(PortWrite { port, value }) => {
+                match port {
+                    0x20 | 0x21 => controller.write(port, value)?,
+                    0x61 => {
+                        switches.write(port, value, clock)?;
+                        controller.set_irq(1, switches.keyboard_irq());
+                    }
+                    _ => {
+                        return Err(format!("unexpected keyboard-test port write {port:04X}").into())
+                    }
+                }
+                trace.push((access, 0));
+                // The BIOS has read the byte and cleared the latch. Finish
+                // the already-delivered OUT and execute its near RET next.
+                return Ok(if port == 0x61 && value == 0xCC {
+                    DeviceReply::Stop
+                } else {
+                    DeviceReply::Complete
+                });
+            }
+        };
+        trace.push((access, value));
+        Ok(DeviceReply::Input(value))
+    })?;
+    assert_eq!(
+        trace,
+        [
+            (DeviceAccess::AcknowledgeFirst, 0),
+            (DeviceAccess::AcknowledgeVector, 9),
+            (
+                DeviceAccess::Write(PortWrite {
+                    port: 0x21,
+                    value: 0xFF
+                }),
+                0
+            ),
+            (
+                DeviceAccess::Write(PortWrite {
+                    port: 0x20,
+                    value: 0x20
+                }),
+                0
+            ),
+            (DeviceAccess::Read(0x60), 0xAA),
+            (
+                DeviceAccess::Write(PortWrite {
+                    port: 0x61,
+                    value: 0xCC
+                }),
+                0
+            ),
+        ]
+    );
+    let before_return = outcome(machine.tape())?;
+    assert_eq!((before_return.regs.ip, before_return.status), (0xE6B1, 3));
+    assert_eq!(controller.read(0x21)?, 0xFF);
+    assert_eq!(controller.in_service(), 0);
+    assert!(!switches.keyboard_irq());
+
+    machine.write_cell(STEP_COUNT, 1);
+    resume_device_io(program, &mut machine, STEP_BUDGET, |access, clock| {
+        timer.advance(clock);
+        assert_eq!(access, DeviceAccess::SampleIntr);
+        assert!(!controller.intr());
+        Ok(DeviceReply::Input(0))
+    })?;
+    let tape = machine.tape();
+    let returned = outcome(tape)?;
+    assert_eq!(
+        returned,
+        Outcome {
+            regs: Registers {
+                ax: 0x01CC,
+                bx: 0x00AA,
+                cx: before_return.regs.cx,
+                dx: 8,
+                si: 0x0040,
+                cs: 0xF000,
+                sp: 0x3FF0,
+                ip: 0xE1D1,
+                flags: 0xF202,
+                ..Registers::default()
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    assert_ne!(returned.regs.cx, 0, "the wait loop timed out");
+
+    // The handler saved AX above the interrupt frame. The IRQ interrupted one
+    // of the three polling instructions while the earlier TEST showed AH=0.
+    let interrupted_ip = tape[ram_cell(0x3FE8)] | (tape[ram_cell(0x3FE9)] << 8);
+    assert!(matches!(interrupted_ip, 0xE6A2 | 0xE6A5 | 0xE6A7));
+    for (address, word) in [
+        (0x3FE6, 0x01FDu16),
+        (0x3FE8, interrupted_ip),
+        (0x3FEA, 0xF000),
+        (0x3FEC, 0xF246),
+    ] {
+        let [low, high] = word.to_le_bytes();
+        expected_ram[address].1 = low;
+        expected_ram[address + 1].1 = high;
+    }
+    verify_ram(tape, expected_ram);
+    verify_unseeded_ram(tape, expected_ram);
+    println!("PASS: original BIOS handled keyboard IRQ1 through vector 09h, read AAh, and returned to F000:E1D1");
     Ok(())
 }
 
@@ -2294,7 +2553,8 @@ fn main() -> Result<()> {
     check_clock_wrap(&io_program)?;
     check_dma_registers()?;
     check_pic_registers()?;
-    println!("PASS: 8259A initialization phases, vector base and mask readback");
+    check_interrupt_boundary(&io_program)?;
+    println!("PASS: 8259A initialization and IRQ lifecycle, plus CPU interrupt shadow and IRET");
     println!("PASS: 8237A shared byte flip-flop, register data, masks and master clear");
     println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");
     println!("PASS: plain BF stops at OUT and the device adapter delivers each port write once");

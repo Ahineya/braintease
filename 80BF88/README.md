@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 16 KiB onboard RAM clear and into keyboard reset, with IRQ1 unmasked at the 8259A. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 16 KiB onboard RAM clear and receives the keyboard reset reply through IRQ1. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -44,7 +44,7 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,292,004 16-bit tape cells with the
+A full physical address space takes 6,292,006 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 Hardware queue refill and per-cycle bus comparisons remain open.
 
@@ -215,9 +215,31 @@ The BIOS drives the keyboard reset lines through port `61h`, including the
 `2956h`-iteration reset delay, and writes mask `FDh` to port `21h` to leave
 only IRQ1 unmasked. The replay checks the port sequence, the delay in
 nominal clocks and the mask register before the next instruction, `STI`
-at `F000:E69D`. The controller model covers initialization and mask access.
-Keyboard replies, IRQ arbitration and CPU interrupt acknowledge remain open.
+at `F000:E69D`.
 [Intel 8259A initialization](https://www.bitsavers.org/components/intel/_dataBooks/1979_Intel_Peripheral_Design_Handbook.pdf#page=101)
+
+## Replay the keyboard reset reply through IRQ1
+
+After the BIOS releases the keyboard clock, the [PPI and keyboard model](ppi.rs)
+uses a fixed self-test delay of 95,454 guest clocks. The `AAh` reply enters
+the port `60h` latch and raises IRQ1. The [8259A](pic.rs) latches the edge,
+applies its interrupt mask and fixed priority, and supplies vector `09h` on
+the second interrupt acknowledge. The fixture models the completed keyboard
+byte and its latch at the motherboard boundary.
+[IBM keyboard interface](https://ps2.infania.net/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=34) · [Intel 8259A interrupt sequence](https://bitsavers.trailing-edge.com/components/intel/_dataBooks/1979_Intel_Peripheral_Design_Handbook.pdf#page=98)
+
+The [device runner](run-io.bfm) optionally samples INTR at instruction
+boundaries using `$` with mailbox status 5. Brainfuck checks IF and the
+one-instruction inhibit before asking for the pin level. It uses two more
+`$` calls with statuses 6 and 7 for INTA, then saves FLAGS, CS and IP on
+its tape stack and fetches the handler from the tape's interrupt vector table.
+The standalone runner uses the same CPU with ordinary Brainfuck commands.
+[Intel 8086 and 8088 interrupt handling](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=47)
+
+The original POST handler masks the PIC, sends EOI and executes `IRET`. The
+reset routine then reads `AAh`, clears the keyboard latch through port `61h`
+and returns to `F000:E1D1` with `BL=AAh`. The checker verifies the port and
+acknowledge sequence, the IRQ frame in tape RAM, and the restored stack.
 
 ## Who executes what
 
