@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core executes a single `INC AX` in Brainfuck.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core single-steps `INC AX` and `CMP BYTE PTR [BX+disp16], imm8` in Brainfuck.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -22,7 +22,7 @@ The check retrieves the ancestor from Git, compares both BFM files and their exp
 
 The two downloaded manuals are in `references/manuals/`. The hardware fixture is [SingleStepTests V2 opcode 40h](references/SingleStepTests/v2/40.json.gz), with its [upstream license](references/SingleStepTests/LICENSE). The manuals stay local to keep the Git history small. For a fresh checkout, copy the research pack’s `manuals/` directory into `references/`. To verify the manuals and fixture, run `(cd 80BF88/references && shasum -a 256 -c SHA256SUMS)` from the Braintease root.
 
-## Replay the first 8088 instruction
+## Replay the first 8088 instructions
 
 With `bfm`, `bf`, `gzip`, and Cargo on PATH, run this from the Braintease root:
 
@@ -35,13 +35,16 @@ tape. It writes and overwrites an opcode, fetches it from that same RAM,
 executes `INC AX`, and emits its observations with standard BF `.`. The
 runner uses a 16-bit tape and disables optimization. The hardware checker
 preloads the captured CPU state and RAM bytes, then runs [step.bfm](step.bfm)
-with host hooks disabled. It compares AX, CS, IP and FLAGS with all 10,000
-captures on the optimizing engine. The character-by-character oracle covers
-the prefetched cases and low-address fetch captures. Directed checks cover
-physical and IP wrapping, the reset vector, INC flags, and queue precedence.
+with host hooks disabled. It compares AX, BX, CS, DS, IP and FLAGS with all 10,000
+INC captures and the 151 unprefixed `80 BF` CMP captures on the optimizing
+engine. The character-by-character oracle covers prefetched and low-address
+INC captures, and directed CMP cases. The CMP checks cover the name bytes,
+operand preservation, 16-bit effective-offset wrap, 20-bit physical wrap,
+and instruction bytes crossing the IP boundary or coming from both the queue
+and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,291,705 16-bit tape cells with the
+A full physical address space takes 6,291,786 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 Hardware queue refill and per-cycle bus comparisons remain open.
 
@@ -126,6 +129,6 @@ Instruction coverage grows throughout these stages. Keep a wider opcode/flag/que
 
 - [Intel, The 8086 Family User’s Manual, October 1979](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf) and [Intel 8088 datasheet](https://datasheets.chipdb.org/Intel/x86/808x/datashts/8088/231456-006.pdf)
 - [IBM Personal Computer Technical Reference, August 1981, including the BIOS listing](https://www.minuszerodegrees.net/manuals/IBM/IBM_5150_Technical_Reference_6025005_AUG81.pdf)
-- [SingleStepTests/8088 V2](https://github.com/SingleStepTests/8088) and [MartyPC](https://github.com/dbalsom/martypc)
+- [SingleStepTests/8088 V2](https://github.com/SingleStepTests/8088) and [MartyPC](https://github.com/dbalsom/martypc). [80.7-bf.json.gz](references/SingleStepTests/v2/80.7-bf.json.gz) contains the original records from [80.7.json.gz](https://raw.githubusercontent.com/SingleStepTests/8088/main/v2/80.7.json.gz) with exactly five instruction bytes starting with `80 BF`. The upstream gzip SHA-256 is `7b355e2c83951f359f5cb5ca21a03050ee68e6c2a0df37bcb764d1defecb01a6`.
 - [PC DOS 1.00 boot-sector disassembly](https://www.pcjs.org/software/pcx86/sys/dos/ibm/1.00/debugger/) and [IBM PC CP/M-86 1.00 boot transcript](https://www.pcjs.org/software/pcx86/sys/cpm/1.00/)
 - [Research pack with both primary manuals and the INC AX fixture](https://chatgpt.com/library?file_id=libfile_fde3_f-c95a373fe5e08191bbd306705121388e_090ea6eff7308191a7bb35d51b75774b&account_id=personal)

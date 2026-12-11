@@ -1,6 +1,6 @@
 // MARK: ------------- TAPE -------------
 //
-// Nine CPU mailbox cells precede twenty rows of least-significant-first bits.
+// Ten CPU mailbox cells precede twenty rows of least-significant-first bits.
 // The RAM map starts after those rows. Each physical byte has a data cell
 // beside the navigation scratch. All scratch starts at zero.
 
@@ -14,9 +14,10 @@
 #define QUEUE_3 7
 
 #define CONTROL_TMP 8
+#define DECODE_TMP 9
 
-#define CORE_HEADER 9
-#define LANES_COUNT 12
+#define CORE_HEADER 10
+#define LANES_COUNT 16
 #define L_AX 0
 #define L_CS 1
 #define L_IP 2
@@ -29,6 +30,10 @@
 #define L_COPY_TMP 9
 #define L_AUX 10
 #define L_TEST 11
+#define L_BX 12
+#define L_DS 13
+#define L_OPERAND 14
+#define L_IMMEDIATE 15
 
 // 4096 pages of 256 bytes. RAM_PAGE_STRIDE is 256 * RAM_STRIDE.
 #define RAM_STRIDE 6
@@ -121,20 +126,20 @@
 // MARK: ------------- FETCH -------------
 
 // Sum IP with CS shifted four bits. Stop after bit 19 to discard the carry.
-#define address_bit {
-    @copy(#L_IP, #L_TOTAL, #L_COPY_TMP)
+#define address_bit(offset) {
+    @copy(offset, #L_TOTAL, #L_COPY_TMP)
     @sum_bit(#L_ADDRESS)
     @carry_to_next_row
 }
-#define segment_bit {
+#define segment_bit(segment) {
     @prevwords(4)
-    @lane(#L_CS, [
-        - @prev(#L_CS)
+    @lane(segment, [
+        - @prev(segment)
         @lane(#L_COPY_TMP, +)
         @nextwords(4) @lane(#L_TOTAL, +) @prevwords(4)
-        @next(#L_CS)
+        @next(segment)
     ])
-    @move(#L_COPY_TMP, #L_CS)
+    @move(#L_COPY_TMP, segment)
     @nextwords(4)
 }
 // Collapse the physical-address bits into 12-bit page and 8-bit offset
@@ -156,11 +161,11 @@
         @next(#L_TOTAL)
     ])
 }
-#define read_code_byte {
+#define read_segmented_byte(segment, offset) {
     @next(#CORE_HEADER)
-    {repeat(4, @address_bit)}
-    {repeat(15, @segment_bit @address_bit)}
-    @segment_bit @sum_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
+    {repeat(4, @address_bit(offset))}
+    {repeat(15, @segment_bit(segment) @address_bit(offset))}
+    @segment_bit(segment) @sum_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
     @address_part(11, 12, #M_PAGE_COUNT)
     @prevword
     @address_part(7, 20, #M_BYTE_COUNT)
@@ -185,7 +190,7 @@
     @lane(#STATUS, +)
     @copy(#QUEUE_COUNT, #CONTROL_TMP, #DATA_BYTE)
     @take_if_set(#CONTROL_TMP, @lane(#STATUS, @clear) @take_queued_byte)
-    @take_if_set(#STATUS, @read_code_byte)
+    @take_if_set(#STATUS, @read_segmented_byte(#L_CS, #L_IP))
     @next(#CORE_HEADER)
     @lane(#L_TOTAL, +)
     {repeat(15, @increment_bit(#L_IP) @carry_to_next_row)}
@@ -195,23 +200,22 @@
 
 // MARK: ------------- EXECUTION -------------
 
-// Sum the AX bits to compute zero and even parity. Do not touch carry or
-// the remaining FLAGS bits. These macros enter and exit at row zero.
-#define add_ax_bit @copy(#L_AX, #L_AUX, #L_COPY_TMP)
+// Sum the result bits for ZF and use only the low byte for PF.
+// These macros enter and exit at row zero.
+#define count_bit(reg) @copy(reg, #L_AUX, #L_COPY_TMP)
 #define next_count_row @move_to_next_row(#L_AUX, #L_AUX)
-#define parity_and_zero {
-    {repeat(7, @add_ax_bit @next_count_row)}
-    @add_ax_bit
+#define parity_and_zero(result, upper_bits, rows_to_zf) {
+    {repeat(7, @count_bit(result) @next_count_row)}
+    @count_bit(result)
     @copy(#L_AUX, #L_TOTAL, #L_COPY_TMP)
     @sum_bit(#L_TEST) @lane(#L_QUOTIENT, @clear)
     // Row 7 to parity flag in row 2.
     @prevwords(5) @lane(#L_FLAGS, @clear +) @nextwords(5)
     @take_if_set(#L_TEST, @prevwords(5) @lane(#L_FLAGS, @clear) @nextwords(5))
-    {repeat(8, @next_count_row @add_ax_bit)}
-    // Row 15 to zero flag in row 6.
-    @prevwords(9) @lane(#L_FLAGS, @clear +) @nextwords(9)
-    @take_if_set(#L_AUX, @prevwords(9) @lane(#L_FLAGS, @clear) @nextwords(9))
-    @prevwords(15)
+    {repeat(upper_bits, @next_count_row @count_bit(result))}
+    @prevwords(rows_to_zf) @lane(#L_FLAGS, @clear +) @nextwords(rows_to_zf)
+    @take_if_set(#L_AUX, @prevwords(rows_to_zf) @lane(#L_FLAGS, @clear) @nextwords(rows_to_zf))
+    @prevwords(upper_bits) @prevwords(7)
 }
 #define inc_ax {
     @next(#CORE_HEADER)
@@ -232,8 +236,108 @@
     )
     @lane(#L_AUX, @clear)
     @prevwords(15)
-    @parity_and_zero
+    @parity_and_zero(#L_AX, 8, 9)
     @prev(#CORE_HEADER)
+}
+
+// MARK: ------------- CMP MEMORY BYTE -------------
+
+// Unpack a fetched byte into eight bit rows. The destination must be clear.
+#define unpack_byte(first_row, dst) {
+    @lane(#DATA_BYTE, [
+        - @prev(#DATA_BYTE)
+        @next(#CORE_HEADER) @nextwords(first_row) @lane(#L_TOTAL, +)
+        @prevwords(first_row) @prev(#CORE_HEADER)
+        @next(#DATA_BYTE)
+    ])
+    @next(#CORE_HEADER) @nextwords(first_row)
+    {repeat(7, @sum_bit(dst) @carry_to_next_row)}
+    @sum_bit(dst)
+    @prevwords(7) @prevwords(first_row) @prev(#CORE_HEADER)
+}
+
+// Add BX to the little-endian displacement, discarding the 16-bit carry.
+#define effective_address_bit {
+    @move(#L_OPERAND, #L_TOTAL)
+    @copy(#L_BX, #L_TOTAL, #L_COPY_TMP)
+    @sum_bit(#L_OPERAND)
+}
+#define read_cmp_operands {
+    @fetch @unpack_byte(0, #L_OPERAND)
+    @fetch @unpack_byte(8, #L_OPERAND)
+    @fetch @unpack_byte(0, #L_IMMEDIATE)
+
+    @next(#CORE_HEADER)
+    {repeat(15, @effective_address_bit @carry_to_next_row)}
+    @effective_address_bit @lane(#L_QUOTIENT, @clear)
+    @prevwords(15) @prev(#CORE_HEADER)
+    @read_segmented_byte(#L_DS, #L_OPERAND)
+    @next(#CORE_HEADER)
+    {repeat(16, @lane(#L_OPERAND, @clear) @nextword)}
+    @prevwords(16) @prev(#CORE_HEADER)
+    @unpack_byte(0, #L_OPERAND)
+}
+
+// Subtract by adding the complemented immediate with an initial carry.
+// The result lives in scratch. The outgoing carries determine CF and AF,
+// and overflow is the XOR of the carries on either side of the sign bit.
+#define compare_bit {
+    @lane(#L_TOTAL, +)
+    @take_if_set(#L_IMMEDIATE, @lane(#L_TOTAL, -))
+    @move(#L_OPERAND, #L_TOTAL)
+    @sum_bit(#L_OPERAND)
+}
+#define cmp_bx_disp16 {
+    @read_cmp_operands
+    @next(#CORE_HEADER) @lane(#L_TOTAL, +)
+    {repeat(4, @compare_bit @carry_to_next_row)}
+    @lane(#L_FLAGS, @clear +)
+    @copy(#L_TOTAL, #L_TEST, #L_COPY_TMP)
+    @take_if_set(#L_TEST, @lane(#L_FLAGS, @clear))
+
+    {repeat(3, @compare_bit @carry_to_next_row)}
+    @copy(#L_TOTAL, #L_AUX, #L_COPY_TMP)
+    @compare_bit
+    @lane(#L_FLAGS, @clear)
+    @copy(#L_OPERAND, #L_FLAGS, #L_COPY_TMP)
+
+    @prevwords(7) @lane(#L_FLAGS, @clear +) @nextwords(7)
+    @copy(#L_QUOTIENT, #L_TEST, #L_COPY_TMP)
+    @take_if_set(#L_TEST, @prevwords(7) @lane(#L_FLAGS, @clear) @nextwords(7))
+
+    @move(#L_AUX, #L_TOTAL)
+    @move(#L_QUOTIENT, #L_TOTAL)
+    @sum_bit(#L_TEST) @lane(#L_QUOTIENT, @clear)
+    @nextwords(4) @lane(#L_FLAGS, @clear) @prevwords(4)
+    @take_if_set(#L_TEST, @nextwords(4) @lane(#L_FLAGS, +) @prevwords(4))
+
+    @prevwords(7)
+    @parity_and_zero(#L_OPERAND, 0, 1)
+    {repeat(8, @lane(#L_OPERAND, @clear) @nextword)}
+    @prevwords(8) @prev(#CORE_HEADER)
+}
+
+// MARK: ------------- DECODE -------------
+
+// The scratch is released before the matched body runs, so decoding the
+// ModR/M byte can reuse the same helper as decoding the opcode.
+#define decode_byte(value, body) {
+    @copy(#DATA_BYTE, #DECODE_TMP, #CONTROL_TMP)
+    @lane(#DECODE_TMP, {repeat(value, -)})
+    @lane(#CONTROL_TMP, +)
+    @take_if_set(#DECODE_TMP, @lane(#CONTROL_TMP, @clear))
+    @take_if_set(#CONTROL_TMP, body)
+}
+#define cmp_group {
+    @lane(#STATUS, @clear)
+    @fetch
+    @lane(#STATUS, ++)
+    // mod=10, /7 (CMP), r/m=111 ([BX + disp16]).
+    @decode_byte(0xBF,
+        @lane(#STATUS, @clear)
+        @cmp_bx_disp16
+        @lane(#STATUS, +)
+    )
 }
 
 // MARK: ------------- FIRST STEP -------------
@@ -247,10 +351,10 @@
     )
     @fetch
 
-    // Status 1 means retired. Status 2 means the byte has no decoder entry yet.
-    @lane(#STATUS, +)
-    @lane(#CONTROL_TMP, +)
-    @lane(#DATA_BYTE, {repeat(64, -)})
-    @take_if_set(#DATA_BYTE, @lane(#STATUS, +) @lane(#CONTROL_TMP, @clear))
-    @take_if_set(#CONTROL_TMP, @inc_ax)
+    // Status 1 means retired. Status 2 stops at an unsupported opcode/form.
+    @lane(#STATUS, ++)
+    @decode_byte(0x40, @inc_ax @lane(#STATUS, -))
+    @copy(#STATUS, #CONTROL_TMP, #DECODE_TMP)
+    @lane(#CONTROL_TMP, -)
+    @take_if_set(#CONTROL_TMP, @decode_byte(0x80, @cmp_group))
 }
