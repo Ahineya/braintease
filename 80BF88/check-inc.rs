@@ -2573,8 +2573,8 @@ fn check_tape_block_boundaries(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> 
     Ok(())
 }
 
-fn check_interruptible_store(program: &Program) -> Result<()> {
-    let initial = Snapshot {
+fn check_interruptible_store(program: &Program, bytes: &[u8]) -> Result<()> {
+    let mut initial = Snapshot {
         regs: Registers {
             ax: 0x00A5,
             cx: 3,
@@ -2584,16 +2584,15 @@ fn check_interruptible_store(program: &Program) -> Result<()> {
             flags: 0xF203,
             ..Registers::default()
         },
-        ram: vec![
-            (0x24, 0x40),
-            (0x25, 1),
-            (0x100, 0xF3),
-            (0x101, 0xAA),
-            (0x140, 0xCF),
-            (0x300, 0x7B),
-        ],
+        ram: vec![(0x24, 0x40), (0x25, 1), (0x140, 0xCF), (0x300, 0x7B)],
         queue: vec![],
     };
+    initial.ram.extend(
+        bytes
+            .iter()
+            .enumerate()
+            .map(|(offset, &byte)| (0x100 + offset as u32, byte)),
+    );
     let mut core = initial_core(&initial, false);
     core[STEP_COUNT] = 3;
     core[IRQ_POLL] = 1;
@@ -2626,7 +2625,7 @@ fn check_interruptible_store(program: &Program) -> Result<()> {
             regs: Registers {
                 cx: 0,
                 di: 0x0203,
-                ip: 0x0102,
+                ip: 0x0100 + bytes.len() as u16,
                 ..initial.regs
             },
             queue: vec![],
@@ -3221,6 +3220,130 @@ fn check_boot_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Re
     Ok(())
 }
 
+fn check_dos_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    let base = Registers {
+        flags: 0xF202,
+        ..Registers::default()
+    };
+    for (bytes, initial, expected) in [
+        (
+            &[0xF7, 0xF1][..],
+            Registers {
+                dx: 1,
+                cx: 3,
+                ..base
+            },
+            Registers {
+                ax: 0x5555,
+                dx: 1,
+                cx: 3,
+                ..base
+            },
+        ),
+        (
+            &[0xF7, 0xF1][..],
+            Registers {
+                ax: 0x3210,
+                dx: 0xBEEF,
+                cx: 0xE007,
+                ..base
+            },
+            Registers {
+                ax: 0xDA2F,
+                dx: 0x1AC7,
+                cx: 0xE007,
+                ..base
+            },
+        ),
+        (
+            &[0xF6, 0xF6][..],
+            Registers {
+                ax: 0x0123,
+                dx: 0x0818,
+                ..base
+            },
+            Registers {
+                ax: 0x0324,
+                dx: 0x0818,
+                ..base
+            },
+        ),
+        (
+            &[0x13, 0xC2][..],
+            Registers {
+                ax: 0xFFFF,
+                flags: 0xF203,
+                ..base
+            },
+            Registers {
+                ax: 0,
+                flags: 0xF257,
+                ..base
+            },
+        ),
+        (
+            &[0x82, 0xC2, 0x30][..],
+            Registers { dx: 0x1008, ..base },
+            Registers { dx: 0x1038, ..base },
+        ),
+        (
+            &[0x87, 0xDF][..],
+            Registers {
+                bx: 0x1234,
+                di: 0x5678,
+                ..base
+            },
+            Registers {
+                bx: 0x5678,
+                di: 0x1234,
+                ..base
+            },
+        ),
+        (
+            &[0x27][..],
+            Registers { ax: 0x129A, ..base },
+            Registers {
+                ax: 0x1200,
+                flags: 0xF257,
+                ..base
+            },
+        ),
+        (
+            &[0xD4, 0x0A][..],
+            Registers { ax: 37, ..base },
+            Registers { ax: 0x0307, ..base },
+        ),
+        (
+            &[0xD5, 0x0A][..],
+            Registers { ax: 0x0307, ..base },
+            Registers {
+                ax: 37,
+                flags: 0xF202,
+                ..base
+            },
+        ),
+    ] {
+        let snapshot = Snapshot {
+            regs: initial,
+            ram: Vec::new(),
+            queue: bytes.to_vec(),
+        };
+        assert_eq!(
+            run(&snapshot, false)?,
+            Outcome {
+                regs: Registers {
+                    ip: bytes.len() as u16,
+                    ..expected
+                },
+                queue: vec![],
+                status: 1
+            },
+            "DOS arithmetic opcode {bytes:02X?}",
+        );
+    }
+    Ok(())
+}
+
 fn load_bios(rom: &[u8], basic: Option<&[u8]>) -> Result<Snapshot> {
     let mut initial = cold_reset_snapshot(rom)?;
     if let Some(basic) = basic {
@@ -3283,6 +3406,7 @@ fn main() -> Result<()> {
     check_byte_rotates(run_literal)?;
     check_dma_instructions(run_literal)?;
     check_boot_arithmetic(run_literal)?;
+    check_dos_arithmetic(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
         .iter()
@@ -3320,6 +3444,7 @@ fn main() -> Result<()> {
     check_byte_rotates(run_inc)?;
     check_dma_instructions(run_inc)?;
     check_boot_arithmetic(run_inc)?;
+    check_dos_arithmetic(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
@@ -3364,7 +3489,8 @@ fn main() -> Result<()> {
     check_dma_registers()?;
     check_pic_registers()?;
     check_interrupt_boundary(&io_program)?;
-    check_interruptible_store(&io_program)?;
+    check_interruptible_store(&io_program, &[0xF3, 0xAA])?;
+    check_interruptible_store(&io_program, &[0x26, 0xF3, 0xAA])?;
     println!("PASS: 8259A initialization and IRQ lifecycle, plus CPU interrupt shadow and IRET");
     println!("PASS: 8237A shared byte flip-flop, register data, masks and master clear");
     println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");

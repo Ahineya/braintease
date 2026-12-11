@@ -100,7 +100,7 @@ impl Board<'_> {
                         self.display_status[usize::from(status)] = true;
                         status
                     }
-                    0x3BC => self.display.parallel_data,
+                    0x3BC..=0x3BE => self.display.read_parallel(port)?,
                     _ => return Err(format!("unexpected motherboard read from {port:04X}").into()),
                 };
                 self.pic.set_irq(6, self.disk.irq());
@@ -128,7 +128,9 @@ impl Board<'_> {
                     0x3F2 | 0x3F5 => self.disk.write(port, value, clock)?,
                     0x278 | 0x378 | 0x3D8 => {}
                     0xA0 => self.nmi_enabled = value & 0x80 != 0,
-                    0x3B4 | 0x3B5 | 0x3B8 | 0x3B9 | 0x3BC => self.display.write(port, value)?,
+                    0x3B4 | 0x3B5 | 0x3B8 | 0x3B9 | 0x3BC | 0x3BE => {
+                        self.display.write(port, value)?
+                    }
                     _ => {
                         return Err(format!(
                             "unexpected motherboard write {value:02X} to {port:04X}"
@@ -407,5 +409,85 @@ pub(super) fn boot(program: &Program, initial: &Snapshot, disk: Vec<u8>) -> Resu
     println!(
         "PASS: PC DOS checked the system directory, read 20 sectors and handed off to IBMBIO.COM"
     );
+    reach(program, &mut machine, &mut board, (0xB1, 0))?;
+    println!("PASS: IBMBIO.COM initialized the BIOS interface and entered the DOS kernel");
+    reach(program, &mut machine, &mut board, (0x2B1, 0x100))?;
+    let shell_load = physical(0x2B1, 0x100);
+    for (offset, &byte) in disk[0x3000..0x3040].iter().enumerate() {
+        assert_eq!(
+            machine.read_cell(ram_cell(shell_load + offset as u32)),
+            u16::from(byte)
+        );
+    }
+    println!("PASS: DOS loaded COMMAND.COM from disk and entered its first instruction");
+    let date_prompt = wait_for_console(program, &mut machine, &mut board, |screen| {
+        screen
+            .iter()
+            .any(|line| line.contains("Enter today's date"))
+    })?;
+    println!(
+        "{}",
+        date_prompt
+            .iter()
+            .find(|line| line.contains("Enter today's date"))
+            .unwrap()
+    );
+    // August 12, 1981, typed using XT set 1 make and break codes.
+    for code in [0x09, 0x0C, 0x02, 0x03, 0x0C, 0x09, 0x02, 0x1C] {
+        board.ppi.queue_key(code);
+    }
+    wait_for_console(program, &mut machine, &mut board, |screen| {
+        screen
+            .iter()
+            .rev()
+            .find(|line| !line.is_empty())
+            .is_some_and(|line| line == "A>")
+    })?;
+    println!("PASS: original COMMAND.COM reached A>");
+    for code in [0x20, 0x17, 0x13, 0x1C] {
+        board.ppi.queue_key(code);
+    }
+    let directory = wait_for_console(program, &mut machine, &mut board, |screen| {
+        screen.iter().any(|line| line.starts_with("DONKEY"))
+            && screen.iter().any(|line| line.starts_with("COMM "))
+            && screen
+                .iter()
+                .rev()
+                .find(|line| !line.is_empty())
+                .is_some_and(|line| line == "A>")
+    })?;
+    assert!(board
+        .keyboard_reads
+        .ends_with(&[0x20, 0xA0, 0x17, 0x97, 0x13, 0x93, 0x1C, 0x9C]));
+    for line in directory.iter().filter(|line| !line.is_empty()) {
+        println!("{line}");
+    }
+    println!("PASS: original PC DOS 1.00 ran DIR and returned to A>");
     Ok(())
+}
+
+fn wait_for_console(
+    program: &Program,
+    machine: &mut Machine,
+    board: &mut Board,
+    ready: impl Fn(&[String]) -> bool,
+) -> Result<Vec<String>> {
+    // The BIOS reaches this NOP with IF set between polls of its key buffer.
+    const KEYBOARD_WAIT: (u16, u16) = (0xF000, 0xE847);
+    let start = cpu_clock(|index| machine.read_cell(index));
+    loop {
+        reach(program, machine, board, KEYBOARD_WAIT)?;
+        if !board.ppi.keyboard_pending() {
+            let screen = board
+                .display
+                .text(|address| machine.read_cell(ram_cell(address)) as u8);
+            if ready(&screen) {
+                return Ok(screen);
+            }
+        }
+        let now = cpu_clock(|index| machine.read_cell(index));
+        if now.wrapping_sub(start) > 20_000_000 {
+            return Err("timed out waiting for expected DOS console text".into());
+        }
+    }
 }

@@ -14,8 +14,11 @@
     @lane(#STATUS, +) $
     @lane(#DATA_BYTE, @clear) @move(#PORT_VALUE, #DATA_BYTE) @unpack_byte(2, #L_OPERAND)
     // Nominal 8088 entry is 61 clocks plus four for each of five word transfers.
-    // Resume an interrupted F3 AA at the REP prefix with the remaining CX.
-    @take_if_set(#REP_ACTIVE, @decrement_word(#L_IP) @decrement_word(#L_IP))
+    // Resume an interrupted string instruction at its first prefix.
+    @take_if_set(#REP_ACTIVE,
+        @decrement_word(#L_IP) @decrement_word(#L_IP)
+        @lane(#MOD_FIELD, [- @prev(#MOD_FIELD) @decrement_word(#L_IP) @next(#MOD_FIELD)])
+    )
     @enter_interrupt @charge_clocks(77)
 }
 #define sample_intr {

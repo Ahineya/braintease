@@ -384,6 +384,8 @@
     @copy_word(default_segment, #L_DATA_SEGMENT)
     @decode_byte(#SEGMENT_OVERRIDE, 1, @copy_word(#L_CS, #L_DATA_SEGMENT))
     @decode_byte(#SEGMENT_OVERRIDE, 2, @copy_word(#L_ES, #L_DATA_SEGMENT))
+    @decode_byte(#SEGMENT_OVERRIDE, 3, @copy_word(#L_SS, #L_DATA_SEGMENT))
+    @decode_byte(#SEGMENT_OVERRIDE, 4, @copy_word(#L_DS, #L_DATA_SEGMENT))
 }
 #define select_data_segment @select_segment(#L_DS)
 #define read_cmp_operands {
@@ -428,8 +430,12 @@
     @at_row(sign_row, @lane(#L_TEST, @clear))
     @next(#CORE_HEADER) @parity_and_zero(result, upper_bits, rows_to_zf) @prev(#CORE_HEADER)
 }
-#define subtract_operands(sign_row, upper_bits, rows_to_zf) {
+#define subtract_operands_with_borrow(sign_row, upper_bits, rows_to_zf, borrow) {
     @next(#CORE_HEADER) @lane(#L_TOTAL, +)
+    {if(borrow,
+        @copy(#L_FLAGS, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST, @lane(#L_TOTAL, @clear)),
+        @next(0)
+    )}
     {repeat(4, @compare_bit @carry_to_next_row)}
     @lane(#L_FLAGS, @clear +)
     @copy(#L_TOTAL, #L_TEST, #L_COPY_TMP)
@@ -441,6 +447,7 @@
     @set_arithmetic_carry(sign_row, +, @clear)
     @finish_arithmetic(#L_OPERAND, sign_row, upper_bits, rows_to_zf)
 }
+#define subtract_operands(sign_row, upper_bits, rows_to_zf) @subtract_operands_with_borrow(sign_row, upper_bits, rows_to_zf, 0)
 #define compare_operands(sign_row, upper_bits, rows_to_zf) {
     @subtract_operands(sign_row, upper_bits, rows_to_zf)
     @clear_word(#L_OPERAND)
@@ -465,8 +472,9 @@
     @move(#L_OPERAND, #L_TOTAL)
     @sum_bit(reg)
 }
-#define add_register_operand(reg, sign_row, upper_bits, rows_to_zf) {
+#define add_register_operand_with_carry(reg, sign_row, upper_bits, rows_to_zf, carry) {
     @next(#CORE_HEADER)
+    {if(carry, @copy(#L_FLAGS, #L_TOTAL, #L_COPY_TMP), @next(0))}
     {repeat(4, @add_operand_bit(reg) @carry_to_next_row)}
     @lane(#L_FLAGS, @clear) @copy(#L_TOTAL, #L_FLAGS, #L_COPY_TMP)
     {repeat(3, @add_operand_bit(reg) @carry_to_next_row)}
@@ -476,14 +484,9 @@
     @set_arithmetic_carry(sign_row, @next(0), +)
     @finish_arithmetic(reg, sign_row, upper_bits, rows_to_zf)
 }
+#define add_register_operand(reg, sign_row, upper_bits, rows_to_zf) @add_register_operand_with_carry(reg, sign_row, upper_bits, rows_to_zf, 0)
 #define add_al_operand @add_register_operand(#L_AX, 7, 0, 1)
 
-#define add_al_from_bx {
-    @select_data_segment
-    @read_segmented_byte(#L_DATA_SEGMENT, #L_BX)
-    @unpack_byte(0, #L_OPERAND)
-    @add_al_operand
-}
 
 // MARK: ------------- WORD MEMORY AND STACK -------------
 
@@ -702,7 +705,7 @@
     {repeat(15, @prevword @move_forward(reg, #LANES_COUNT))}
     @prev(#CORE_HEADER)
 }
-#define shift_left_ax_cl {
+#define shift_left_word_cl(reg) {
     @pack_byte(0, #L_CX) @move(#DATA_BYTE, #SHIFT_COUNT)
     @charge_clocks(8)
     @copy(#SHIFT_COUNT, #CONTROL_TMP, #DECODE_TMP)
@@ -710,23 +713,42 @@
         @decode_byte(#SHIFT_COUNT, 1, @lane(#SHIFT_SINGLE, +))
         @lane(#SHIFT_COUNT, [
             - @prev(#SHIFT_COUNT)
-            @shift_left_word_once(#L_AX) @charge_clocks(4)
+            @shift_left_word_once(reg) @charge_clocks(4)
             @next(#SHIFT_COUNT)
         ])
         // Only a single shift has defined overflow. A zero count leaves
         // all status flags alone, and AF is undefined for nonzero counts.
-        @take_if_set(#SHIFT_SINGLE, @left_shift_overflow(#L_AX, 15))
+        @take_if_set(#SHIFT_SINGLE, @left_shift_overflow(reg, 15))
         @at_row(7, @lane(#L_FLAGS, @clear))
-        @copy_bit_rows(#L_AX, 15, #L_FLAGS, 7)
-        @next(#CORE_HEADER) @parity_and_zero(#L_AX, 8, 9) @prev(#CORE_HEADER)
+        @copy_bit_rows(reg, 15, #L_FLAGS, 7)
+        @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
     )
 }
 
+#define shift_left_word(reg) {
+    @shift_left_word_once(reg) @left_shift_overflow(reg, 15)
+    @at_row(7, @lane(#L_FLAGS, @clear)) @copy_bit_rows(reg, 15, #L_FLAGS, 7)
+    @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
+}
+#define rotate_left_through_carry(reg) {
+    @at_row(0, @copy(#L_FLAGS, #L_AUX, #L_COPY_TMP))
+    @shift_left_word_once(reg) @at_row(0, @move(#L_AUX, reg))
+    @left_shift_overflow(reg, 15)
+}
 #define shift_right_once(reg, high) {
     @next(#CORE_HEADER)
     @lane(#L_FLAGS, @clear) @move(reg, #L_FLAGS)
     {repeat(high, @nextword @move_backward(reg, #LANES_COUNT))}
     @prevwords(high) @prev(#CORE_HEADER)
+}
+#define shift_arithmetic_word(reg) {
+    @at_row(11, @lane(#L_FLAGS, @clear))
+    @copy_bit_rows(reg, 15, #L_AUX, 15)
+    @shift_right_once(reg, 15)
+    @at_row(15, @move(#L_AUX, reg))
+    @at_row(7, @lane(#L_FLAGS, @clear))
+    @copy_bit_rows(reg, 15, #L_FLAGS, 7)
+    @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
 }
 #define shift_right_word(reg) {
     @at_row(11, @lane(#L_FLAGS, @clear)) @copy_bit_rows(reg, 15, #L_FLAGS, 11)
@@ -734,18 +756,18 @@
     @at_row(7, @lane(#L_FLAGS, @clear))
     @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
 }
-#define shift_right_ax_cl {
+#define shift_right_word_cl(reg) {
     @pack_byte(0, #L_CX) @move(#DATA_BYTE, #SHIFT_COUNT)
     @charge_clocks(8)
     @copy(#SHIFT_COUNT, #CONTROL_TMP, #DECODE_TMP)
     @take_if_set(#CONTROL_TMP,
         @decode_byte(#SHIFT_COUNT, 1,
             @at_row(11, @lane(#L_FLAGS, @clear))
-            @copy_bit_rows(#L_AX, 15, #L_FLAGS, 11)
+            @copy_bit_rows(reg, 15, #L_FLAGS, 11)
         )
-        @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT) @shift_right_once(#L_AX, 15) @charge_clocks(4) @next(#SHIFT_COUNT)])
+        @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT) @shift_right_once(reg, 15) @charge_clocks(4) @next(#SHIFT_COUNT)])
         @at_row(7, @lane(#L_FLAGS, @clear))
-        @next(#CORE_HEADER) @parity_and_zero(#L_AX, 8, 9) @prev(#CORE_HEADER)
+        @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
     )
 }
 #define shift_right_ax_byte(first) {
@@ -767,18 +789,6 @@
 #define clear_logic_flags {
     @at_row(0, @lane(#L_FLAGS, @clear))
     @at_row(11, @lane(#L_FLAGS, @clear))
-}
-#define xor_register_byte(reg, first) {
-    @clear_byte(reg, first)
-    @clear_logic_flags
-    @result_byte_flags(#L_OPERAND)
-}
-#define logic_ax_di(bit_result) {
-    @word_rows(@move(#L_AX, #L_TOTAL) @copy(#L_DI, #L_TOTAL, #L_COPY_TMP) bit_result)
-    @clear_logic_flags
-    @at_row(7, @lane(#L_FLAGS, @clear))
-    @copy_bit_rows(#L_AX, 15, #L_FLAGS, 7)
-    @next(#CORE_HEADER) @parity_and_zero(#L_AX, 8, 9) @prev(#CORE_HEADER)
 }
 
 // MARK: ------------- STRING INSTRUCTIONS -------------
@@ -810,6 +820,16 @@
     @clear_byte(#L_AX, 0) @unpack_byte(0, #L_AX)
     @advance_string_index(#L_SI)
 }
+#define move_string_byte {
+    @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_SI)
+    @write_segmented_byte(#L_ES, #L_DI)
+    @advance_string_index(#L_SI) @advance_string_index(#L_DI)
+}
+#define load_ax_string {
+    @select_data_segment @copy_word(#L_SI, #L_OPERAND)
+    @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_AX) @clear_word(#L_OPERAND)
+    @advance_string_index(#L_SI) @advance_string_index(#L_SI)
+}
 #define move_string_word {
     @select_data_segment @copy_word(#L_SI, #L_OPERAND)
     @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
@@ -831,13 +851,26 @@
         @take_if_set(#L_TEST, @prevwords(6) @prev(#CORE_HEADER) body @next(#CORE_HEADER) @nextwords(6))
     )
 }
-#define repeat_equal_byte(poll) {
+#define if_not_zero_flag(body) {
+    @lane(#BRANCH_TAKEN, +)
+    @if_zero_flag(@lane(#BRANCH_TAKEN, @clear))
+    @take_if_set(#BRANCH_TAKEN, body)
+}
+#define scan_string_byte {
+    @read_segmented_byte(#L_ES, #L_DI) @unpack_byte(0, #L_IMMEDIATE)
+    @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND) @compare_operands(7, 0, 1)
+    @advance_string_index(#L_DI)
+}
+#define repeat_while(poll, transfer, condition, clocks) {
     @charge_clocks(9)
     @if_cx_nonzero(@lane(#REP_ACTIVE, +))
     @lane(#REP_ACTIVE, [
         - @prev(#REP_ACTIVE)
-        @compare_string_byte @decrement_word(#L_CX) @charge_clocks(22)
-        @if_zero_flag(@if_cx_nonzero(@lane(#REP_ACTIVE, +) poll))
+        transfer @decrement_word(#L_CX) @charge_clocks(clocks)
+        {if(condition,
+            @if_zero_flag(@if_cx_nonzero(@lane(#REP_ACTIVE, +) poll)),
+            @if_not_zero_flag(@if_cx_nonzero(@lane(#REP_ACTIVE, +) poll))
+        )}
         @next(#REP_ACTIVE)
     ])
 }
@@ -911,7 +944,19 @@
 #define cmp_group {
     @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
     @decode_byte(#REG_FIELD, 0xBF, @cmp_bx_disp16 @retire)
+    @decode_byte(#REG_FIELD, 0x3F, @copy_word(#L_BX, #L_OPERAND) @select_data_segment @compare_memory_immediate)
+    @decode_byte(#REG_FIELD, 0xC8, @logic_register_immediate(#L_AX, 0, @or_low_byte))
+    @decode_byte(#REG_FIELD, 0xCA, @logic_register_immediate(#L_DX, 0, @or_low_byte))
+    @decode_byte(#REG_FIELD, 0xCC, @logic_register_immediate(#L_AX, 8, @or_low_byte))
+    @decode_byte(#REG_FIELD, 0xE1, @logic_register_immediate(#L_CX, 0, @and_low_byte(#L_IMMEDIATE, #L_OPERAND)))
+    @decode_byte(#REG_FIELD, 0xE2, @logic_register_immediate(#L_DX, 0, @and_low_byte(#L_IMMEDIATE, #L_OPERAND)))
+    @decode_byte(#REG_FIELD, 0xE3, @logic_register_immediate(#L_BX, 0, @and_low_byte(#L_IMMEDIATE, #L_OPERAND)))
+    @decode_byte(#REG_FIELD, 0xF4, @logic_register_immediate(#L_AX, 8,
+        @next(#CORE_HEADER) {repeat(8, @xor_alu_bit @nextword)} @prevwords(8) @prev(#CORE_HEADER)
+    ))
+    @decode_byte(#REG_FIELD, 0xF9, @cmp_register_byte_immediate(#L_CX, 0) @charge_clocks(4) @retire)
     @decode_byte(#REG_FIELD, 0xFA, @cmp_register_byte_immediate(#L_DX, 0) @charge_clocks(4) @retire)
+    @decode_byte(#REG_FIELD, 0xFE, @cmp_register_byte_immediate(#L_DX, 8) @charge_clocks(4) @retire)
     @decode_byte(#REG_FIELD, 0xFF, @cmp_register_byte_immediate(#L_BX, 8) @charge_clocks(4) @retire)
     @decode_byte(#REG_FIELD, 0x26, @logic_direct_byte(@and_low_byte(#L_IMMEDIATE, #L_AUX), 1, @fetch) @charge_clocks(17) @retire)
     @decode_byte(#REG_FIELD, 0x0D, @copy_word(#L_DI, #L_OPERAND) @or_memory_immediate)
@@ -1033,16 +1078,11 @@
 }
 #define mov_from_segment {
     @read_modrm(1)
-    @decode_byte(#DATA_BYTE, 3,
-        @load_segment_operand @transfer_general(#RM_FIELD, 1)
-        @clear_word(#L_IMMEDIATE) @retire
+    @reg_or_memory(
+        @load_segment_operand @transfer_general(#RM_FIELD, 1) @clear_word(#L_IMMEDIATE),
+        @load_segment_operand @store_word_operand @charge_clocks(18)
     )
-    @decode_byte(#DATA_BYTE, 0,
-        @decode_byte(#RM_FIELD, 7,
-            @load_segment_operand @copy_word(#L_BX, #L_OPERAND) @select_data_segment
-            @store_word_operand @charge_clocks(18) @retire
-        )
-    )
+    @retire
 }
 #define mov_word_to_reg_or_mem {
     @read_modrm(2)
@@ -1090,6 +1130,15 @@
             @charge_clocks(29) @retire
         )
     )
+    @decode_byte(#REG_FIELD, 2,
+        @reg_or_memory(
+            @transfer_general(#RM_FIELD, 0) @copy_word(#L_IMMEDIATE, #L_AUX)
+            @clear_word(#L_IMMEDIATE) @charge_clocks(21),
+            @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_AUX) @charge_clocks(29)
+        )
+        @push_word(#L_IP) @copy_word(#L_AUX, #L_IP)
+        @clear_word(#L_AUX) @flush_queue @retire
+    )
     @decode_byte(#REG_FIELD, 4,
         @reg_or_memory(
             @transfer_general(#RM_FIELD, 0) @copy_word(#L_IMMEDIATE, #L_IP) @clear_word(#L_IMMEDIATE),
@@ -1105,6 +1154,14 @@
             @flush_queue @charge_clocks(31) @retire
         )
     )
+    @decode_byte(#REG_FIELD, 6,
+        @reg_or_memory(
+            @transfer_general(#RM_FIELD, 0) @copy_word(#L_IMMEDIATE, #L_AUX)
+            @clear_word(#L_IMMEDIATE) @charge_clocks(15),
+            @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_AUX) @charge_clocks(24)
+        )
+        @push_word(#L_AUX) @clear_word(#L_AUX) @retire
+    )
 }
 #define cmp_direct_word_body {
     @fetch_word(#L_AUX) @fetch_word(#L_IMMEDIATE)
@@ -1117,13 +1174,15 @@
     @copy_word(#L_IMMEDIATE, reg) @lane(#IRQ_SHADOW, +) @retire
 }
 #define mov_to_segment {
-    @register_modrm(1,
-        @transfer_general(#RM_FIELD, 0)
-        @decode_byte(#REG_FIELD, 0, @load_segment_register(#L_ES))
-        @decode_byte(#REG_FIELD, 2, @load_segment_register(#L_SS))
-        @decode_byte(#REG_FIELD, 3, @load_segment_register(#L_DS))
-        @clear_word(#L_IMMEDIATE)
+    @read_modrm(1)
+    @reg_or_memory(
+        @transfer_general(#RM_FIELD, 0),
+        @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE) @charge_clocks(17)
     )
+    @decode_byte(#REG_FIELD, 0, @load_segment_register(#L_ES))
+    @decode_byte(#REG_FIELD, 2, @load_segment_register(#L_SS))
+    @decode_byte(#REG_FIELD, 3, @load_segment_register(#L_DS))
+    @clear_word(#L_IMMEDIATE)
 }
 #define mov_from_reg_or_mem {
     @read_modrm(2)
@@ -1133,41 +1192,134 @@
     )
     @transfer_general(#REG_FIELD, 1) @clear_word(#L_IMMEDIATE) @retire
 }
-#define cmp_word_group {
-    @register_modrm(2,
-        // CMP r16,r/m16 subtracts the r/m field from the reg field.
-        @transfer_general(#REG_FIELD, 0)
-        @copy_word(#L_IMMEDIATE, #L_OPERAND)
-        @transfer_general(#RM_FIELD, 0)
-        @compare_operands(15, 8, 9)
-        @charge_clocks(3) @retire
+#define add_word_to_rm {
+    @read_modrm(2)
+    @reg_or_memory(
+        @transfer_general(#REG_FIELD, 0) @copy_word(#L_IMMEDIATE, #L_OPERAND)
+        @transfer_general(#RM_FIELD, 0) @add_register_operand(#L_IMMEDIATE, 15, 8, 9)
+        @transfer_general(#RM_FIELD, 1) @clear_word(#L_IMMEDIATE) @charge_clocks(3),
+        @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE) @decrement_word(#L_OPERAND)
+        @copy_word(#L_OPERAND, #L_ADDRESS) @copy_word(#L_IMMEDIATE, #L_OPERAND)
+        @transfer_general(#REG_FIELD, 0) @add_register_operand(#L_IMMEDIATE, 15, 8, 9)
+        @copy_word(#L_ADDRESS, #L_OPERAND) @clear_word(#L_ADDRESS)
+        @store_word_operand @charge_clocks(24)
     )
+    @retire
+}
+#define exchange_word {
+    @read_modrm(2)
+    @reg_or_memory(
+        @transfer_general(#RM_FIELD, 0) @copy_word(#L_IMMEDIATE, #L_AUX)
+        @transfer_general(#REG_FIELD, 0) @transfer_general(#RM_FIELD, 1) @charge_clocks(4),
+        @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_AUX) @decrement_word(#L_OPERAND)
+        @transfer_general(#REG_FIELD, 0) @store_word_operand @charge_clocks(24)
+    )
+    @copy_word(#L_AUX, #L_IMMEDIATE) @transfer_general(#REG_FIELD, 1)
+    @clear_word(#L_AUX) @clear_word(#L_IMMEDIATE) @retire
+}
+#define exchange_byte {
+    @read_modrm(2)
+    @reg_or_memory(
+        @transfer_general_byte(#RM_FIELD, 0) @unpack_byte(0, #L_AUX)
+        @transfer_general_byte(#REG_FIELD, 0) @transfer_general_byte(#RM_FIELD, 1)
+        @charge_clocks(4),
+        @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND) @unpack_byte(0, #L_AUX)
+        @transfer_general_byte(#REG_FIELD, 0) @write_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @charge_clocks(20)
+    )
+    @pack_byte(0, #L_AUX) @transfer_general_byte(#REG_FIELD, 1)
+    @clear_byte(#L_AUX, 0) @retire
+}
+#define subtract_byte_from_rm {
+    @read_modrm(2)
+    @reg_or_memory(
+        @transfer_general_byte(#RM_FIELD, 0) @unpack_byte(0, #L_OPERAND)
+        @transfer_general_byte(#REG_FIELD, 0) @unpack_byte(0, #L_IMMEDIATE)
+        @subtract_operands(7, 0, 1)
+        @pack_byte(0, #L_OPERAND) @transfer_general_byte(#RM_FIELD, 1)
+        @clear_word(#L_OPERAND) @charge_clocks(3),
+        @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @copy_word(#L_OPERAND, #L_ADDRESS) @clear_word(#L_OPERAND) @unpack_byte(0, #L_OPERAND)
+        @transfer_general_byte(#REG_FIELD, 0) @unpack_byte(0, #L_IMMEDIATE)
+        @subtract_operands(7, 0, 1) @pack_byte(0, #L_OPERAND)
+        @copy_word(#L_ADDRESS, #L_OPERAND) @clear_word(#L_ADDRESS)
+        @write_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND) @charge_clocks(20)
+    )
+    @retire
+}
+#define word_alu_to_register(alu, result, write) {
+    @read_modrm(2)
+    @reg_or_memory(
+        @transfer_general(#RM_FIELD, 0) @charge_clocks(3),
+        @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE) @charge_clocks(18)
+    )
+    @copy_word(#L_IMMEDIATE, #L_OPERAND)
+    @transfer_general(#REG_FIELD, 0)
+    // L_IMMEDIATE is left and L_OPERAND is right. SUB and CMP swap them.
+    alu
+    {if(write, result @transfer_general(#REG_FIELD, 1), @next(0))}
+    @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE) @retire
+}
+#define swap_alu_words {
+    @word_rows(@move(#L_OPERAND, #L_AUX) @move(#L_IMMEDIATE, #L_OPERAND) @move(#L_AUX, #L_IMMEDIATE))
+}
+#define word_logic_flags(reg) {
+    @clear_logic_flags @at_row(7, @lane(#L_FLAGS, @clear))
+    @copy_bit_rows(reg, 15, #L_FLAGS, 7)
+    @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
+}
+#define or_alu_bit {
+    @take_if_set(#L_OPERAND, @lane(#L_IMMEDIATE, @clear +))
+}
+#define xor_alu_bit {
+    @move(#L_OPERAND, #L_TOTAL) @move(#L_IMMEDIATE, #L_TOTAL)
+    @sum_bit(#L_IMMEDIATE) @lane(#L_QUOTIENT, @clear)
 }
 #define invert_bit(reg) {
     @lane(#L_TEST, +)
     @take_if_set(reg, @lane(#L_TEST, @clear))
     @take_if_set(#L_TEST, @lane(reg, +))
 }
-#define not_al {
-    @next(#CORE_HEADER)
-    {repeat(8, @invert_bit(#L_AX) @nextword)}
-    @prevwords(8) @prev(#CORE_HEADER)
+#define invert_register_byte(reg, first) {
+    @next(#CORE_HEADER) @nextwords(first)
+    {repeat(8, @invert_bit(reg) @nextword)}
+    @prevwords(8) @prevwords(first) @prev(#CORE_HEADER)
+}
+#define multiply_al_byte {
+    @move(#DATA_BYTE, #SHIFT_COUNT)
+    @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND) @clear_word(#L_AX)
+    @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT) @add_word(#L_OPERAND, #L_AX) @next(#SHIFT_COUNT)])
+    @clear_word(#L_OPERAND) @clear_logic_flags
+    @pack_byte(8, #L_AX)
+    @take_if_set(#DATA_BYTE, @at_row(0, @lane(#L_FLAGS, +)) @at_row(11, @lane(#L_FLAGS, +)))
+    @charge_clocks(70) @retire
 }
 #define unary_byte_group {
     @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
-    @decode_byte(#REG_FIELD, 0xD0, @not_al @charge_clocks(3) @retire)
+    @decode_byte(#REG_FIELD, 0xD1, @invert_register_byte(#L_CX, 0) @charge_clocks(3) @retire)
+    @decode_byte(#REG_FIELD, 0xD0, @invert_register_byte(#L_AX, 0) @charge_clocks(3) @retire)
     @decode_byte(#REG_FIELD, 0xC4, @test_ah_immediate @charge_clocks(5) @retire)
     @decode_byte(#REG_FIELD, 0x06,
         @logic_direct_byte(@and_low_byte(#L_IMMEDIATE, #L_AUX), 0, @fetch) @charge_clocks(15) @retire
     )
-    @decode_byte(#REG_FIELD, 0xE4,
-        @pack_byte(8, #L_AX) @move(#DATA_BYTE, #SHIFT_COUNT)
-        @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND) @clear_word(#L_AX)
-        @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT) @add_word(#L_OPERAND, #L_AX) @next(#SHIFT_COUNT)])
-        @clear_word(#L_OPERAND) @clear_logic_flags
-        @pack_byte(8, #L_AX)
-        @take_if_set(#DATA_BYTE, @at_row(0, @lane(#L_FLAGS, +)) @at_row(11, @lane(#L_FLAGS, +)))
-        @charge_clocks(70) @retire
+    @decode_byte(#REG_FIELD, 0x26,
+        @fetch_word(#L_OPERAND) @select_data_segment
+        @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @clear_word(#L_OPERAND) @multiply_al_byte
+    )
+    @decode_byte(#REG_FIELD, 0xD4,
+        @invert_register_byte(#L_AX, 8)
+        @charge_clocks(3) @retire
+    )
+    @decode_byte(#REG_FIELD, 0xE4, @pack_byte(8, #L_AX) @multiply_al_byte)
+    @decode_byte(#REG_FIELD, 0xF6,
+        @pack_byte(8, #L_DX) @unpack_byte(0, #L_IMMEDIATE)
+        @divide_unsigned(#L_ZERO, 7, 8, 1) @charge_clocks(90) @retire
+    )
+    @decode_byte(#REG_FIELD, 0x66,
+        @fetch @unpack_signed_byte(#L_OPERAND) @add_word(#L_BP, #L_OPERAND)
+        @select_segment(#L_SS) @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @clear_word(#L_OPERAND) @multiply_al_byte
     )
 }
 #define shift_word_bits_left(reg) {
@@ -1210,90 +1362,101 @@
     )
     @prevwords(15) @prev(#CORE_HEADER)
 }
+#define division_trial(upper) {
+    @copy_word(upper, #L_OPERAND) @copy_word(#L_ADDRESS, #L_IMMEDIATE)
+    @subtract_operands(15, 8, 9)
+}
+#define count_division_bits(n) {repeat(n, +)}
+#define divide_unsigned(upper, top, bits, byte) {
+    // If the high dividend word is at least the divisor, the quotient cannot
+    // fit in AX. This test also detects a zero divisor.
+    {if(byte, @pack_byte(8, #L_AX) @unpack_byte(0, upper), @next(0))}
+    @copy_word(#L_IMMEDIATE, #L_ADDRESS)
+    @copy_word(#L_FLAGS, #L_DATA_SEGMENT)
+    @division_trial(upper)
+    @lane(#MOD_FIELD, @clear +)
+    @at_row(0, @take_if_set(#L_FLAGS,
+        @prev(#CORE_HEADER) @lane(#MOD_FIELD, @clear) @next(#CORE_HEADER)
+    ))
+    @lane(#SHIFT_COUNT, @count_division_bits(bits))
+    @copy(#MOD_FIELD, #CONTROL_TMP, #DECODE_TMP)
+    @take_if_set(#CONTROL_TMP, @lane(#SHIFT_COUNT, @clear))
+    @lane(#SHIFT_COUNT, [
+        - @prev(#SHIFT_COUNT)
+        @lane(#RM_FIELD, @clear)
+        @at_row(15, @copy(upper, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST,
+            @prevwords(15) @prev(#CORE_HEADER) @lane(#RM_FIELD, +) @next(#CORE_HEADER) @nextwords(15)
+        ))
+        @shift_word_bits_left(upper) @copy_bit_rows(#L_AX, top, upper, 0)
+        @shift_word_bits_left(#L_AX)
+        @division_trial(upper)
+        @at_row(0,
+            @lane(#L_TEST, +) @take_if_set(#L_FLAGS, @lane(#L_TEST, @clear))
+            @take_if_set(#L_TEST, @prev(#CORE_HEADER) @lane(#RM_FIELD, @clear +) @next(#CORE_HEADER))
+        )
+        @take_if_set(#RM_FIELD, @copy_word(#L_OPERAND, upper) @at_row(0, @lane(#L_AX, +)))
+        @next(#SHIFT_COUNT)
+    ])
+    @copy_word(#L_DATA_SEGMENT, #L_FLAGS)
+    @clear_word(#L_ADDRESS) @clear_word(#L_OPERAND)
+    {if(byte,
+        @decode_byte(#MOD_FIELD, 0, @pack_byte(0, upper) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX))
+        @clear_word(upper),
+        @next(0)
+    )}
+    @take_if_set(#MOD_FIELD, @enter_interrupt)
+}
+#define unary_word_operand {
+    @reg_or_memory(
+        @transfer_general(#RM_FIELD, 0),
+        @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
+    )
+}
 #define unary_word_group {
     @read_modrm(2)
-    @decode_byte(#REG_FIELD, 4,
+    @decode_byte(#REG_FIELD, 0,
+        @unary_word_operand @fetch_word(#L_OPERAND)
+        @word_rows(@move(#L_IMMEDIATE, #L_TEST)
+            @take_if_set(#L_TEST, @move(#L_OPERAND, #L_IMMEDIATE)) @lane(#L_OPERAND, @clear))
+        @word_logic_flags(#L_IMMEDIATE) @clear_word(#L_IMMEDIATE) @charge_clocks(18) @retire
+    )
+    @decode_byte(#REG_FIELD, 3,
         @reg_or_memory(
-            @transfer_general(#RM_FIELD, 0),
-            @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
+            @transfer_general(#RM_FIELD, 0) @subtract_operands(15, 8, 9)
+            @copy_word(#L_OPERAND, #L_IMMEDIATE) @transfer_general(#RM_FIELD, 1)
+            @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE) @charge_clocks(3) @retire,
+            @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE) @decrement_word(#L_OPERAND)
+            @copy_word(#L_OPERAND, #L_ADDRESS) @clear_word(#L_OPERAND)
+            @subtract_operands(15, 8, 9)
+            @copy_word(#L_OPERAND, #L_IMMEDIATE) @copy_word(#L_ADDRESS, #L_OPERAND) @clear_word(#L_ADDRESS)
+            @store_word_operand @charge_clocks(24) @retire
         )
-        @copy_word(#L_IMMEDIATE, #L_OPERAND)
+    )
+    @decode_byte(#REG_FIELD, 4,
+        @unary_word_operand @copy_word(#L_IMMEDIATE, #L_OPERAND)
         @multiply_word @charge_clocks(118) @retire
     )
-}
-#define add_byte_group {
-    @fetch @decode_byte(#DATA_BYTE, 0x07, @add_al_from_bx @retire)
-}
-#define or_bl_bit {
-    @move(#L_BX, #L_TOTAL)
-    @copy(#L_AX, #L_TOTAL, #L_COPY_TMP)
-    @take_if_set(#L_TOTAL, @lane(#L_BX, +))
-}
-#define and_bl_bit {
-    @move(#L_BX, #L_TEST)
-    @take_if_set(#L_TEST, @copy(#L_AX, #L_BX, #L_COPY_TMP))
-}
-#define logic_bl_al(bit_result) {
-    @next(#CORE_HEADER)
-    {repeat(8, bit_result @nextword)}
-    @prevwords(8) @prev(#CORE_HEADER)
-    @clear_logic_flags @result_byte_flags(#L_BX)
-}
-#define or_byte_group {
-    @fetch
-    @decode_byte(#DATA_BYTE, 0xC0,
-        @clear_logic_flags @result_byte_flags(#L_AX) @charge_clocks(3) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xD8, @logic_bl_al(@or_bl_bit) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xE4,
-        @pack_byte(8, #L_AX) @unpack_byte(0, #L_OPERAND)
-        @clear_logic_flags @result_byte_flags(#L_OPERAND)
-        @clear_byte(#L_OPERAND, 0) @charge_clocks(3) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xF6,
-        @pack_byte(8, #L_DX) @unpack_byte(0, #L_OPERAND)
-        @clear_logic_flags @result_byte_flags(#L_OPERAND) @clear_byte(#L_OPERAND, 0) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xC2, @pack_byte(0, #L_DX) @unpack_byte(0, #L_OPERAND) @or_al_operand @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xC3, @pack_byte(0, #L_BX) @unpack_byte(0, #L_OPERAND) @or_al_operand @retire)
-    @decode_byte(#DATA_BYTE, 0xE2,
-        @pack_byte(8, #L_AX) @unpack_byte(0, #L_IMMEDIATE)
-        @pack_byte(0, #L_DX) @unpack_byte(0, #L_AUX) @or_direct_byte
-        @clear_logic_flags @result_byte_flags(#L_IMMEDIATE)
-        @pack_byte(0, #L_IMMEDIATE) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX)
-        @clear_byte(#L_IMMEDIATE, 0) @charge_clocks(3) @retire
+    @decode_byte(#REG_FIELD, 6,
+        @unary_word_operand @divide_unsigned(#L_DX, 15, 16, 0) @charge_clocks(145) @retire
     )
 }
-#define and_byte_group {
-    @fetch
-    @decode_byte(#DATA_BYTE, 0xD8, @logic_bl_al(@and_bl_bit) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xC4,
-        @pack_byte(8, #L_AX) @unpack_byte(0, #L_OPERAND)
-        @and_low_byte(#L_AX, #L_OPERAND) @clear_logic_flags @result_byte_flags(#L_AX)
-        @charge_clocks(3) @retire
+#define byte_alu_to_register(alu, result, write) {
+    @read_modrm(2)
+    @reg_or_memory(
+        @transfer_general_byte(#RM_FIELD, 0) @charge_clocks(3),
+        @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND) @charge_clocks(13)
     )
+    @unpack_byte(0, #L_OPERAND)
+    @transfer_general_byte(#REG_FIELD, 0) @unpack_byte(0, #L_IMMEDIATE)
+    alu
+    {if(write, @pack_byte(0, result) @transfer_general_byte(#REG_FIELD, 1), @next(0))}
+    @clear_byte(#L_OPERAND, 0) @clear_byte(#L_IMMEDIATE, 0) @retire
 }
-#define subtract_self_word(reg) {
-    @clear_word(reg) @clear_logic_flags
-    @at_row(4, @lane(#L_FLAGS, @clear))
-    @at_row(7, @lane(#L_FLAGS, @clear))
-    @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
+#define byte_logic(operate) {
+    operate @clear_logic_flags @result_byte_flags(#L_IMMEDIATE)
 }
-#define sub_word_group {
-    @fetch
-    @decode_byte(#DATA_BYTE, 0xC6,
-        @copy_word(#L_AX, #L_OPERAND) @copy_word(#L_SI, #L_IMMEDIATE)
-        @subtract_operands(15, 8, 9) @copy_word(#L_OPERAND, #L_AX) @clear_word(#L_OPERAND)
-        @charge_clocks(3) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xD8,
-        @copy_word(#L_BX, #L_OPERAND) @copy_word(#L_AX, #L_IMMEDIATE)
-        @subtract_operands(15, 8, 9) @copy_word(#L_OPERAND, #L_BX) @clear_word(#L_OPERAND)
-        @charge_clocks(3) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xC0, @subtract_self_word(#L_AX) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xC9, @subtract_self_word(#L_CX) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xFF, @subtract_self_word(#L_DI) @charge_clocks(3) @retire)
+#define or_low_byte {
+    @next(#CORE_HEADER) {repeat(8, @or_alu_bit @nextword)} @prevwords(8) @prev(#CORE_HEADER)
 }
 #define and_low_byte(dst, src) {
     @next(#CORE_HEADER)
@@ -1316,23 +1479,6 @@
     @clear_logic_flags @result_byte_flags(#L_IMMEDIATE)
     @clear_byte(#L_IMMEDIATE, 0)
 }
-#define sub_byte_group {
-    @fetch
-    @decode_byte(#DATA_BYTE, 0xC1,
-        @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND)
-        @pack_byte(0, #L_CX) @unpack_byte(0, #L_IMMEDIATE)
-        @subtract_operands(7, 0, 1) @write_ax_byte(0) @charge_clocks(3) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xE4,
-        @xor_register_byte(#L_AX, 8) @at_row(4, @lane(#L_FLAGS, @clear)) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xC0,
-        // SUB AL,AL produces zero with ZF and PF set.
-        @clear_byte(#L_AX, 0) @clear_logic_flags
-        @at_row(4, @lane(#L_FLAGS, @clear))
-        @result_byte_flags(#L_OPERAND) @charge_clocks(3) @retire
-    )
-}
 #define increment_high_byte(reg) {
     @pack_byte(8, reg) @unpack_byte(0, #L_OPERAND)
     @increment_register(#L_OPERAND, 7, 0, 1)
@@ -1351,14 +1497,23 @@
 #define inc_byte_group {
     @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
     @decode_byte(#REG_FIELD, 0xC0, @increment_register(#L_AX, 7, 0, 1) @retire)
+    @decode_byte(#REG_FIELD, 0xC2, @increment_register(#L_DX, 7, 0, 1) @charge_clocks(3) @retire)
     @decode_byte(#REG_FIELD, 0xC3, @increment_register(#L_BX, 7, 0, 1) @retire)
     @decode_byte(#REG_FIELD, 0xC4, @increment_high_byte(#L_AX) @retire)
     @decode_byte(#REG_FIELD, 0xC5, @increment_high_byte(#L_CX) @charge_clocks(3) @retire)
+    @decode_byte(#REG_FIELD, 0xC6, @increment_high_byte(#L_DX) @charge_clocks(3) @retire)
     @decode_byte(#REG_FIELD, 0xC8, @decrement_register_byte(#L_AX, 0) @retire)
     @decode_byte(#REG_FIELD, 0xCA, @decrement_register_byte(#L_DX, 0) @retire)
     @decode_byte(#REG_FIELD, 0xCB, @decrement_register_byte(#L_BX, 0) @retire)
     @decode_byte(#REG_FIELD, 0xCC, @decrement_register_byte(#L_AX, 8) @retire)
+    @decode_byte(#REG_FIELD, 0xCD, @decrement_register_byte(#L_CX, 8) @charge_clocks(3) @retire)
     @decode_byte(#REG_FIELD, 0xCE, @decrement_register_byte(#L_DX, 8) @retire)
+    @decode_byte(#REG_FIELD, 0x06,
+        @fetch_word(#L_OPERAND) @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @unpack_byte(0, #L_IMMEDIATE) @increment_register(#L_IMMEDIATE, 7, 0, 1)
+        @pack_byte(0, #L_IMMEDIATE) @write_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @clear_word(#L_IMMEDIATE) @clear_word(#L_OPERAND) @charge_clocks(21) @retire
+    )
     @decode_byte(#REG_FIELD, 0x0E,
         @fetch_word(#L_OPERAND) @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
         @unpack_byte(0, #L_IMMEDIATE)
@@ -1379,6 +1534,43 @@
     {repeat(8, @move(#L_AUX, #L_TOTAL) @take_if_set(#L_TOTAL, @lane(#L_IMMEDIATE, @clear +)) @nextword)}
     @prevwords(8) @prev(#CORE_HEADER)
 }
+#define logic_register_immediate(reg, first, op) {
+    @pack_byte(first, reg) @unpack_byte(0, #L_IMMEDIATE)
+    @fetch @unpack_byte(0, #L_OPERAND)
+    @byte_logic(op)
+    @pack_byte(0, #L_IMMEDIATE) @clear_byte(reg, first) @unpack_byte(first, reg)
+    @clear_byte(#L_IMMEDIATE, 0) @clear_byte(#L_OPERAND, 0) @charge_clocks(4) @retire
+}
+#define compare_memory_immediate {
+    @fetch @unpack_byte(0, #L_IMMEDIATE)
+    @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+    @clear_word(#L_OPERAND) @unpack_byte(0, #L_OPERAND)
+    @compare_operands(7, 0, 1) @charge_clocks(16) @retire
+}
+#define add_immediate_to_byte_register(carry) {
+    @transfer_general_byte(#RM_FIELD, 0) @unpack_byte(0, #L_IMMEDIATE)
+    @fetch @unpack_byte(0, #L_OPERAND)
+    @add_register_operand_with_carry(#L_IMMEDIATE, 7, 0, 1, carry)
+    @pack_byte(0, #L_IMMEDIATE) @transfer_general_byte(#RM_FIELD, 1)
+    @clear_byte(#L_IMMEDIATE, 0) @charge_clocks(4) @retire
+}
+#define byte_immediate_alias {
+    // 82h is an alias for the 8088 byte-immediate group.
+    @read_modrm(2)
+    @decode_byte(#REG_FIELD, 0,
+        @decode_byte(#DATA_BYTE, 3, @add_immediate_to_byte_register(0))
+    )
+    @decode_byte(#REG_FIELD, 2,
+        @decode_byte(#DATA_BYTE, 3, @add_immediate_to_byte_register(1))
+    )
+    @decode_byte(#REG_FIELD, 7,
+        @reg_or_memory(
+            @transfer_general_byte(#RM_FIELD, 0) @unpack_byte(0, #L_OPERAND)
+            @fetch @unpack_byte(0, #L_IMMEDIATE) @compare_operands(7, 0, 1) @charge_clocks(4) @retire,
+            @compare_memory_immediate
+        )
+    )
+}
 #define or_memory_immediate {
     @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
     @unpack_byte(0, #L_IMMEDIATE) @fetch @unpack_byte(0, #L_AUX) @or_direct_byte
@@ -1395,24 +1587,15 @@
     {if(write, @pack_byte(0, #L_IMMEDIATE) @write_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND), @next(0))}
     @clear_word(#L_IMMEDIATE) @clear_word(#L_OPERAND)
 }
-#define cmp_al_reg(reg, first) {
-    @pack_byte(first, reg) @unpack_byte(0, #L_IMMEDIATE)
-    @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND)
-    @compare_operands(7, 0, 1)
-}
 #define or_al_operand {
     @next(#CORE_HEADER)
     {repeat(8, @take_if_set(#L_OPERAND, @lane(#L_AX, @clear +)) @nextword)}
     @prevwords(8) @prev(#CORE_HEADER)
     @clear_logic_flags @result_byte_flags(#L_AX)
 }
-#define xor_al_ah {
-    @pack_byte(8, #L_AX) @unpack_byte(0, #L_OPERAND)
-    @next(#CORE_HEADER)
-    {repeat(8, @add_bit(#L_OPERAND, #L_AX) @lane(#L_QUOTIENT, @clear) @nextword)}
-    @prevwords(8) @prev(#CORE_HEADER)
-    @clear_byte(#L_OPERAND, 0)
-    @clear_logic_flags @result_byte_flags(#L_AX)
+#define exchange_ax(reg) {
+    @word_rows(@move(#L_AX, #L_OPERAND) @move(reg, #L_AX) @move(#L_OPERAND, reg))
+    @charge_clocks(3) @retire
 }
 #define exchange_dx_bytes {
     @pack_byte(8, #L_DX) @unpack_byte(0, #L_OPERAND)
@@ -1420,42 +1603,58 @@
     @pack_byte(0, #L_OPERAND) @clear_byte(#L_DX, 0) @unpack_byte(0, #L_DX)
     @clear_byte(#L_OPERAND, 0)
 }
-#define xor_byte_group {
-    @fetch
-    @decode_byte(#DATA_BYTE, 0xC0, @xor_register_byte(#L_AX, 0) @retire)
-    @decode_byte(#DATA_BYTE, 0xC4, @xor_al_ah @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xE4, @xor_register_byte(#L_AX, 8) @retire)
-    @decode_byte(#DATA_BYTE, 0xED, @xor_register_byte(#L_CX, 8) @charge_clocks(3) @retire)
+#define decimal_adjust_al {
+    // Decide both corrections from the original AL, AF and CF.
+    @copy_word(#L_FLAGS, #L_DATA_SEGMENT)
+    @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND)
+    @lane(#DATA_BYTE, @clear @count_division_bits(154)) @unpack_byte(0, #L_IMMEDIATE)
+    @compare_operands(7, 0, 1)
+    @lane(#MOD_FIELD, @clear +)
+    @at_row(0, @take_if_set(#L_FLAGS,
+        @prev(#CORE_HEADER) @lane(#MOD_FIELD, @clear) @next(#CORE_HEADER)
+    ))
+    @at_row(0, @copy(#L_DATA_SEGMENT, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST,
+        @prev(#CORE_HEADER) @lane(#MOD_FIELD, @clear +) @next(#CORE_HEADER)
+    ))
+    @pack_bits(0, 3, #L_AX, #DATA_BYTE) @unpack_byte(0, #L_OPERAND)
+    @lane(#DATA_BYTE, @clear ++++++++++) @unpack_byte(0, #L_IMMEDIATE)
+    @compare_operands(7, 0, 1)
+    @lane(#RM_FIELD, @clear +)
+    @at_row(0, @take_if_set(#L_FLAGS,
+        @prev(#CORE_HEADER) @lane(#RM_FIELD, @clear) @next(#CORE_HEADER)
+    ))
+    @at_row(4, @copy(#L_DATA_SEGMENT, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST,
+        @prevwords(4) @prev(#CORE_HEADER) @lane(#RM_FIELD, @clear +) @next(#CORE_HEADER) @nextwords(4)
+    ))
+    @copy_word(#L_DATA_SEGMENT, #L_FLAGS)
+    @at_row(0, @lane(#L_FLAGS, @clear))
+    @at_row(4, @lane(#L_FLAGS, @clear))
+    // Add the correction once so the unadjusted AH is preserved.
+    @lane(#DATA_BYTE, @clear)
+    @copy(#RM_FIELD, #CONTROL_TMP, #DECODE_TMP)
+    @take_if_set(#CONTROL_TMP, @lane(#DATA_BYTE, ++++++))
+    @copy(#MOD_FIELD, #CONTROL_TMP, #DECODE_TMP)
+    @take_if_set(#CONTROL_TMP, @lane(#DATA_BYTE, @count_division_bits(96)))
+    @unpack_byte(0, #L_OPERAND)
+    @add_al_operand
+    @at_row(0, @lane(#L_FLAGS, @clear))
+    @at_row(4, @lane(#L_FLAGS, @clear))
+    @take_if_set(#MOD_FIELD, @at_row(0, @lane(#L_FLAGS, +)))
+    @take_if_set(#RM_FIELD, @at_row(4, @lane(#L_FLAGS, +)))
 }
-#define xor_self_word(reg) {
-    @clear_word(reg) @clear_logic_flags @at_row(7, @lane(#L_FLAGS, @clear))
-    @next(#CORE_HEADER) @parity_and_zero(reg, 8, 9) @prev(#CORE_HEADER)
-}
-#define xor_word_group {
-    @fetch
-    @decode_byte(#DATA_BYTE, 0xC0, @xor_self_word(#L_AX) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xC9, @xor_self_word(#L_CX) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xD2, @xor_self_word(#L_DX) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xFF, @xor_self_word(#L_DI) @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xC7,
-        @logic_ax_di(@sum_bit(#L_AX) @lane(#L_QUOTIENT, @clear)) @retire
-    )
-}
-#define or_word_group {
-    @fetch
-    @decode_byte(#DATA_BYTE, 0xD2,
-        @clear_logic_flags @at_row(7, @lane(#L_FLAGS, @clear))
-        @copy_bit_rows(#L_DX, 15, #L_FLAGS, 7)
-        @next(#CORE_HEADER) @parity_and_zero(#L_DX, 8, 9) @prev(#CORE_HEADER)
-        @charge_clocks(3) @retire
-    )
-    @decode_byte(#DATA_BYTE, 0xC7,
-        @logic_ax_di(@take_if_set(#L_TOTAL, @lane(#L_AX, +))) @retire
-    )
+#define shift_right_register_byte(reg, first) {
+    @pack_byte(first, reg) @unpack_byte(0, #L_OPERAND)
+    @at_row(11, @lane(#L_FLAGS, @clear)) @copy_bit_rows(#L_OPERAND, 7, #L_FLAGS, 11)
+    @shift_right_once(#L_OPERAND, 7) @result_byte_flags(#L_OPERAND)
+    @pack_byte(0, #L_OPERAND) @clear_byte(reg, first) @unpack_byte(first, reg)
+    @clear_byte(#L_OPERAND, 0) @charge_clocks(2) @retire
 }
 #define shift_once_group {
     @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
     @decode_byte(#REG_FIELD, 0xE0, @shift_left_ax_once(0) @retire)
+    @decode_byte(#REG_FIELD, 0xE8, @shift_right_register_byte(#L_AX, 0))
+    @decode_byte(#REG_FIELD, 0xEA, @shift_right_register_byte(#L_DX, 0))
+    @decode_byte(#REG_FIELD, 0xEF, @shift_right_register_byte(#L_BX, 8))
     @decode_byte(#REG_FIELD, 0xE4, @shift_left_ax_once(8) @retire)
 }
 #define shift_al_cl(op) {
@@ -1498,9 +1697,6 @@
     @fetch @unpack_signed_byte(#L_IMMEDIATE)
     @copy_word(reg, #L_OPERAND) @compare_operands(15, 8, 9)
 }
-#define add_word_from_reg(src, dst) {
-    @copy_word(src, #L_OPERAND) @add_register_operand(dst, 15, 8, 9)
-}
 #define and_word_immediate(reg) {
     @fetch_word(#L_OPERAND)
     @word_rows(@move(reg, #L_TEST) @take_if_set(#L_TEST, @move(#L_OPERAND, reg)) @lane(#L_OPERAND, @clear))
@@ -1511,6 +1707,18 @@
 #define word_imm_group {
     @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
     @decode_byte(#REG_FIELD, 0xC3, @fetch_word(#L_OPERAND) @add_register_operand(#L_BX, 15, 8, 9) @charge_clocks(4) @retire)
+    @decode_byte(#REG_FIELD, 0xC7, @fetch_word(#L_OPERAND) @add_register_operand(#L_DI, 15, 8, 9) @charge_clocks(4) @retire)
+    @decode_byte(#REG_FIELD, 0xF9, @fetch_word(#L_IMMEDIATE) @copy_word(#L_CX, #L_OPERAND)
+        @compare_operands(15, 8, 9) @charge_clocks(4) @retire
+    )
+    @decode_byte(#REG_FIELD, 0xFF, @fetch_word(#L_IMMEDIATE) @copy_word(#L_DI, #L_OPERAND)
+        @compare_operands(15, 8, 9) @charge_clocks(4) @retire
+    )
+    @decode_byte(#REG_FIELD, 0xEF,
+        @fetch_word(#L_IMMEDIATE) @copy_word(#L_DI, #L_OPERAND)
+        @subtract_operands(15, 8, 9) @copy_word(#L_OPERAND, #L_DI) @clear_word(#L_OPERAND)
+        @charge_clocks(4) @retire
+    )
     @decode_byte(#REG_FIELD, 0xE9,
         @fetch_word(#L_IMMEDIATE) @copy_word(#L_CX, #L_OPERAND)
         @subtract_operands(15, 8, 9) @copy_word(#L_OPERAND, #L_CX) @clear_word(#L_OPERAND)
@@ -1560,15 +1768,24 @@
 // Instruction fetches still use CS.
 #define fetch_opcode {
     @lane(#SEGMENT_OVERRIDE, @clear)
+    // String instructions have no ModR/M byte. Keep the prefix count here
+    // so an interrupted repeat can restart at its first prefix.
+    @lane(#MOD_FIELD, @clear)
     @lane(#PREFIX_PENDING, +)
     @lane(#PREFIX_PENDING, [
         - @prev(#PREFIX_PENDING)
         @fetch
         @decode_byte(#DATA_BYTE, 0x2E,
-            @lane(#SEGMENT_OVERRIDE, @clear +) @lane(#PREFIX_PENDING, +)
+            @lane(#SEGMENT_OVERRIDE, @clear +) @lane(#PREFIX_PENDING, +) @lane(#MOD_FIELD, +)
         )
         @decode_byte(#DATA_BYTE, 0x26,
-            @lane(#SEGMENT_OVERRIDE, @clear ++) @lane(#PREFIX_PENDING, +)
+            @lane(#SEGMENT_OVERRIDE, @clear ++) @lane(#PREFIX_PENDING, +) @lane(#MOD_FIELD, +)
+        )
+        @decode_byte(#DATA_BYTE, 0x36,
+            @lane(#SEGMENT_OVERRIDE, @clear +++) @lane(#PREFIX_PENDING, +) @lane(#MOD_FIELD, +)
+        )
+        @decode_byte(#DATA_BYTE, 0x3E,
+            @lane(#SEGMENT_OVERRIDE, @clear ++++) @lane(#PREFIX_PENDING, +) @lane(#MOD_FIELD, +)
         )
         @next(#PREFIX_PENDING)
     ])
@@ -1585,6 +1802,8 @@
     @try_opcode(0x07, @pop_word(#L_ES) @lane(#IRQ_SHADOW, +) @charge_clocks(12) @retire)
     @try_opcode(0x1E, @push_word(#L_DS) @charge_clocks(14) @retire)
     @try_opcode(0x48, @decrement_register_word(#L_AX) @charge_clocks(2) @retire)
+    @try_opcode(0x49, @decrement_register_word(#L_CX) @charge_clocks(2) @retire)
+    @try_opcode(0x4E, @decrement_register_word(#L_SI) @charge_clocks(2) @retire)
     @try_opcode(0x4A, @decrement_register_word(#L_DX) @charge_clocks(2) @retire)
     @try_opcode(0x51, @push_word(#L_CX) @charge_clocks(15) @retire)
     @try_opcode(0x52, @push_word(#L_DX) @charge_clocks(15) @retire)
@@ -1599,11 +1818,8 @@
     @try_opcode(0x5E, @pop_word(#L_SI) @charge_clocks(12) @retire)
     @try_opcode(0x5F, @pop_word(#L_DI) @charge_clocks(12) @retire)
     @try_opcode(0x3C, @cmp_register_byte_immediate(#L_AX, 0) @charge_clocks(4) @retire)
-    @try_opcode(0x3A, @fetch
-        @decode_byte(#DATA_BYTE, 0xC1, @cmp_al_reg(#L_CX, 0) @charge_clocks(3) @retire)
-        @decode_byte(#DATA_BYTE, 0xC4, @cmp_al_reg(#L_AX, 8) @charge_clocks(3) @retire)
-        @decode_byte(#DATA_BYTE, 0xC5, @cmp_al_reg(#L_CX, 8) @charge_clocks(3) @retire)
-    )
+    @try_opcode(0x38, @byte_alu_to_register(@compare_operands(7, 0, 1), #L_OPERAND, 0))
+    @try_opcode(0x3A, @byte_alu_to_register(@swap_alu_words @compare_operands(7, 0, 1), #L_OPERAND, 0))
     @try_opcode(0x3D, @cmp_ax_immediate @charge_clocks(4) @retire)
     @try_opcode(0xB2, @load_register_byte(0, #L_DX) @charge_clocks(4) @retire)
     @try_opcode(0xB3, @load_register_byte(0, #L_BX) @charge_clocks(4) @retire)
@@ -1612,11 +1828,15 @@
     @try_opcode(0xB7, @load_register_byte(8, #L_BX) @charge_clocks(4) @retire)
     @try_opcode(0xBD, @fetch_word(#L_BP) @charge_clocks(4) @retire)
     @try_opcode(0x90, @charge_clocks(3) @retire)
-    @try_opcode(0x96, @copy_word(#L_AX, #L_OPERAND) @copy_word(#L_SI, #L_AX)
-        @copy_word(#L_OPERAND, #L_SI) @clear_word(#L_OPERAND) @charge_clocks(3) @retire
-    )
+    @try_opcode(0x91, @exchange_ax(#L_CX))
+    @try_opcode(0x92, @exchange_ax(#L_DX))
+    @try_opcode(0x93, @exchange_ax(#L_BX))
+    @try_opcode(0x95, @exchange_ax(#L_BP))
+    @try_opcode(0x96, @exchange_ax(#L_SI))
+    @try_opcode(0x97, @exchange_ax(#L_DI))
     @try_opcode(0x76, @branch_if_set(6) @at_row(0, @copy(#L_FLAGS, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST, @prev(#CORE_HEADER) @lane(#BRANCH_TAKEN, @clear +) @next(#CORE_HEADER))) @retire)
     @try_opcode(0x40, @increment_register(#L_AX, 15, 8, 9) @retire)
+    @try_opcode(0x41, @increment_register(#L_CX, 15, 8, 9) @charge_clocks(2) @retire)
     @try_opcode(0x45, @increment_register(#L_BP, 15, 8, 9) @retire)
     @try_opcode(0x46, @increment_register(#L_SI, 15, 8, 9) @retire)
     @try_opcode(0x42, @increment_register(#L_DX, 15, 8, 9) @charge_clocks(2) @retire)
@@ -1627,10 +1847,19 @@
     @try_opcode(0x58, @pop_word(#L_AX) @charge_clocks(12) @retire)
     @try_opcode(0x80, @cmp_group)
     @try_opcode(0x81, @word_imm_group)
+    @try_opcode(0x82, @byte_immediate_alias)
     @try_opcode(0x83, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
         @decode_byte(#REG_FIELD, 0xC1, @fetch @unpack_signed_byte(#L_OPERAND) @add_register_operand(#L_CX, 15, 8, 9) @charge_clocks(4) @retire)
         @decode_byte(#REG_FIELD, 0xC3, @fetch @unpack_signed_byte(#L_OPERAND) @add_register_operand(#L_BX, 15, 8, 9) @charge_clocks(4) @retire)
         @decode_byte(#REG_FIELD, 0xC2, @fetch @unpack_signed_byte(#L_OPERAND) @add_register_operand(#L_DX, 15, 8, 9) @charge_clocks(4) @retire)
+        @decode_byte(#REG_FIELD, 0xC6, @fetch @unpack_signed_byte(#L_OPERAND) @add_register_operand(#L_SI, 15, 8, 9) @charge_clocks(4) @retire)
+        @decode_byte(#REG_FIELD, 0xC7, @fetch @unpack_signed_byte(#L_OPERAND) @add_register_operand(#L_DI, 15, 8, 9) @charge_clocks(4) @retire)
+        @decode_byte(#REG_FIELD, 0xD2,
+            @fetch @unpack_signed_byte(#L_OPERAND)
+            @add_register_operand_with_carry(#L_DX, 15, 8, 9, 1) @charge_clocks(4) @retire
+        )
+        @decode_byte(#REG_FIELD, 0xF9, @cmp_word_signed_immediate(#L_CX) @charge_clocks(4) @retire)
+        @decode_byte(#REG_FIELD, 0xFE, @cmp_word_signed_immediate(#L_SI) @charge_clocks(4) @retire)
         @decode_byte(#REG_FIELD, 0xFB, @cmp_word_signed_immediate(#L_BX) @charge_clocks(4) @retire)
         @decode_byte(#REG_FIELD, 0xFF, @cmp_word_signed_immediate(#L_DI) @charge_clocks(4) @retire)
         @decode_byte(#REG_FIELD, 0x3E,
@@ -1639,13 +1868,9 @@
             @compare_operands(15, 8, 9) @charge_clocks(20) @retire
         )
     )
-    @try_opcode(0x02, @add_byte_group)
-    @try_opcode(0x03, @fetch
-        @decode_byte(#DATA_BYTE, 0xC1, @add_word_from_reg(#L_CX, #L_AX) @charge_clocks(3) @retire)
-        @decode_byte(#DATA_BYTE, 0xD8, @add_word_from_reg(#L_AX, #L_BX) @charge_clocks(3) @retire)
-        @decode_byte(#DATA_BYTE, 0xD9, @add_word_from_reg(#L_CX, #L_BX) @charge_clocks(3) @retire)
-        @decode_byte(#DATA_BYTE, 0xC3, @add_word_from_reg(#L_BX, #L_AX) @charge_clocks(3) @retire)
-    )
+    @try_opcode(0x01, @add_word_to_rm)
+    @try_opcode(0x02, @byte_alu_to_register(@add_register_operand(#L_IMMEDIATE, 7, 0, 1), #L_IMMEDIATE, 1))
+    @try_opcode(0x03, @word_alu_to_register(@add_register_operand(#L_IMMEDIATE, 15, 8, 9), @next(0), 1))
     @try_opcode(0x04, @fetch @unpack_byte(0, #L_OPERAND) @add_al_operand @charge_clocks(4) @retire)
     @try_opcode(0x05, @fetch_word(#L_OPERAND) @add_register_operand(#L_AX, 15, 8, 9) @charge_clocks(4) @retire)
     @try_opcode(0x08, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
@@ -1656,52 +1881,89 @@
             @logic_direct_byte(@or_direct_byte, 1, @pack_byte(8, #L_AX)) @charge_clocks(17) @retire
         )
     )
-    @try_opcode(0x0A, @or_byte_group)
+    @try_opcode(0x0A, @byte_alu_to_register(@byte_logic(@or_low_byte), #L_IMMEDIATE, 1))
     @try_opcode(0x0C, @fetch @unpack_byte(0, #L_OPERAND) @or_al_operand @charge_clocks(4) @retire)
-    @try_opcode(0x0B, @or_word_group)
+    @try_opcode(0x0B, @word_alu_to_register(@word_rows(@or_alu_bit) @word_logic_flags(#L_IMMEDIATE), @next(0), 1))
+    @try_opcode(0x12,
+        @byte_alu_to_register(@add_register_operand_with_carry(#L_IMMEDIATE, 7, 0, 1, 1), #L_IMMEDIATE, 1)
+    )
+    @try_opcode(0x13, @word_alu_to_register(@add_register_operand_with_carry(#L_IMMEDIATE, 15, 8, 9, 1), @next(0), 1))
+    @try_opcode(0x14, @fetch @unpack_byte(0, #L_OPERAND) @add_register_operand_with_carry(#L_AX, 7, 0, 1, 1) @charge_clocks(4) @retire)
+    @try_opcode(0x15, @fetch_word(#L_OPERAND) @add_register_operand_with_carry(#L_AX, 15, 8, 9, 1) @charge_clocks(4) @retire)
+    @try_opcode(0x1B, @word_alu_to_register(@swap_alu_words @subtract_operands_with_borrow(15, 8, 9, 1), @copy_word(#L_OPERAND, #L_IMMEDIATE), 1))
     @try_opcode(0x0E, @push_word(#L_CS) @charge_clocks(14) @retire)
     @try_opcode(0x1F, @pop_word(#L_DS) @lane(#IRQ_SHADOW, +) @charge_clocks(12) @retire)
     @try_opcode(0x17,
         @pop_word(#L_OPERAND) @copy_word(#L_OPERAND, #L_SS) @clear_word(#L_OPERAND)
         @lane(#IRQ_SHADOW, +) @charge_clocks(12) @retire
     )
-    @try_opcode(0x22, @and_byte_group)
+    @try_opcode(0x22, @byte_alu_to_register(@byte_logic(@and_low_byte(#L_IMMEDIATE, #L_OPERAND)), #L_IMMEDIATE, 1))
     @try_opcode(0x24, @and_al_immediate @charge_clocks(4) @retire)
     @try_opcode(0x25, @and_word_immediate(#L_AX) @charge_clocks(4) @retire)
-    @try_opcode(0x2A, @sub_byte_group)
-    @try_opcode(0x2B, @sub_word_group)
-    @try_opcode(0x32, @xor_byte_group)
-    @try_opcode(0x33, @xor_word_group)
-    @try_opcode(0x3B, @cmp_word_group)
+    @try_opcode(0x27, @decimal_adjust_al @charge_clocks(4) @retire)
+    @try_opcode(0x28, @subtract_byte_from_rm)
+    @try_opcode(0x2A, @byte_alu_to_register(@swap_alu_words @subtract_operands(7, 0, 1), #L_OPERAND, 1))
+    @try_opcode(0x2B, @word_alu_to_register(@swap_alu_words @subtract_operands(15, 8, 9), @copy_word(#L_OPERAND, #L_IMMEDIATE), 1))
+    @try_opcode(0x2C,
+        @fetch @unpack_byte(0, #L_IMMEDIATE) @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND)
+        @subtract_operands(7, 0, 1) @write_ax_byte(0) @charge_clocks(4) @retire
+    )
+    @try_opcode(0x32, @byte_alu_to_register(
+        @byte_logic(@next(#CORE_HEADER) {repeat(8, @xor_alu_bit @nextword)} @prevwords(8) @prev(#CORE_HEADER)),
+        #L_IMMEDIATE, 1
+    ))
+    @try_opcode(0x33, @word_alu_to_register(@word_rows(@xor_alu_bit) @word_logic_flags(#L_IMMEDIATE), @next(0), 1))
+    @try_opcode(0x3B, @word_alu_to_register(@swap_alu_words @compare_operands(15, 8, 9), #L_OPERAND, 0))
     @try_opcode(0x70, @branch_if_set(11) @retire)
     @try_opcode(0x71, @branch_if_clear(11) @retire)
     @try_opcode(0x72, @branch_if_set(0) @retire)
     @try_opcode(0x73, @branch_if_clear(0) @retire)
     @try_opcode(0x74, @branch_if_set(6) @retire)
     @try_opcode(0x75, @branch_if_clear(6) @retire)
+    @try_opcode(0x77, @branch_if_clear(0) @if_zero_flag(@lane(#BRANCH_TAKEN, @clear)) @retire)
     @try_opcode(0x78, @branch_if_set(7) @retire)
     @try_opcode(0x79, @branch_if_clear(7) @retire)
     @try_opcode(0x7A, @branch_if_set(2) @retire)
     @try_opcode(0x7B, @branch_if_clear(2) @retire)
-    @try_opcode(0x86, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
-        @decode_byte(#REG_FIELD, 0xF2, @exchange_dx_bytes @charge_clocks(3) @retire)
-        @decode_byte(#REG_FIELD, 0xC4, @lane(#SHIFT_SINGLE, +))
-        @decode_byte(#REG_FIELD, 0xE0, @lane(#SHIFT_SINGLE, +))
-        @take_if_set(#SHIFT_SINGLE,
-            @pack_byte(8, #L_AX) @unpack_byte(0, #L_OPERAND)
-            @pack_byte(0, #L_AX) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX)
-            @write_ax_byte(0) @charge_clocks(3) @retire
+    @try_opcode(0x7E,
+        @lane(#BRANCH_REQUEST, +)
+        @copy_bit_rows(#L_FLAGS, 7, #L_TOTAL, 0) @copy_bit_rows(#L_FLAGS, 11, #L_TOTAL, 0)
+        @at_row(0, @sum_bit(#L_TEST) @lane(#L_QUOTIENT, @clear)
+            @take_if_set(#L_TEST, @prev(#CORE_HEADER) @lane(#BRANCH_TAKEN, +) @next(#CORE_HEADER))
         )
+        @if_zero_flag(@lane(#BRANCH_TAKEN, @clear +)) @retire
     )
-    @try_opcode(0x84, @fetch @decode_byte(#DATA_BYTE, 0x06,
-        @logic_direct_byte(@and_low_byte(#L_IMMEDIATE, #L_AUX), 0, @pack_byte(0, #L_AX)) @charge_clocks(15) @retire
-    ))
+    @try_opcode(0x84,
+        @byte_alu_to_register(@byte_logic(@and_low_byte(#L_IMMEDIATE, #L_OPERAND)), #L_IMMEDIATE, 0)
+    )
+    @try_opcode(0x86, @exchange_byte)
+    @try_opcode(0x87, @exchange_word)
     @try_opcode(0x88, @mov_byte_to_reg_or_mem)
     @try_opcode(0x89, @mov_word_to_reg_or_mem)
     @try_opcode(0x8A, @mov_byte_from_reg_or_mem)
     @try_opcode(0x8B, @mov_from_reg_or_mem)
     @try_opcode(0x8C, @mov_from_segment)
+    @try_opcode(0x8D, @read_modrm(2) @reg_or_memory(@next(0),
+        @copy_word(#L_OPERAND, #L_IMMEDIATE) @transfer_general(#REG_FIELD, 1)
+        @clear_word(#L_IMMEDIATE) @charge_clocks(9) @retire
+    ))
     @try_opcode(0x8E, @mov_to_segment)
+    @try_opcode(0x8F, @read_modrm(2) @decode_byte(#REG_FIELD, 0,
+        @reg_or_memory(
+            @pop_word(#L_OPERAND) @copy_word(#L_OPERAND, #L_IMMEDIATE)
+            @transfer_general(#RM_FIELD, 1) @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE)
+            @charge_clocks(12) @retire,
+            @pop_word(#L_AUX) @copy_word(#L_AUX, #L_IMMEDIATE) @clear_word(#L_AUX)
+            @store_word_operand @charge_clocks(24) @retire
+        )
+    ))
+    @try_opcode(0x98,
+        @clear_byte(#L_AX, 8)
+        @at_row(7, @copy(#L_AX, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST,
+            {repeat(8, @nextword @lane(#L_AX, +))} @prevwords(8)
+        ))
+        @charge_clocks(2) @retire
+    )
     @try_opcode(0x9A, @jump_far(1) @charge_clocks(36) @retire)
     @try_opcode(0x9C, @push_word(#L_FLAGS) @charge_clocks(14) @retire)
     @try_opcode(0x9D, @pop_flags @charge_clocks(12) @retire)
@@ -1716,11 +1978,14 @@
         @and_low_byte(#L_IMMEDIATE, #L_OPERAND) @clear_logic_flags @result_byte_flags(#L_IMMEDIATE)
         @clear_byte(#L_IMMEDIATE, 0) @charge_clocks(4) @retire
     )
+    @try_opcode(0xA4, @move_string_byte @charge_clocks(18) @retire)
     @try_opcode(0xA5, @move_string_word @charge_clocks(26) @retire)
     @try_opcode(0xA6, @compare_string_byte @charge_clocks(22) @retire)
     @try_opcode(0xAA, @store_al @charge_clocks(11) @retire)
     @try_opcode(0xAB, @store_ax @charge_clocks(15) @retire)
     @try_opcode(0xAC, @load_al @charge_clocks(12) @retire)
+    @try_opcode(0xAD, @load_ax_string @charge_clocks(16) @retire)
+    @try_opcode(0xAE, @scan_string_byte @charge_clocks(15) @retire)
     @try_opcode(0xB0, @load_register_byte(0, #L_AX) @charge_clocks(4) @retire)
     @try_opcode(0xB1, @load_register_byte(0, #L_CX) @charge_clocks(4) @retire)
     @try_opcode(0xB4, @load_register_byte(8, #L_AX) @charge_clocks(4) @retire)
@@ -1732,6 +1997,7 @@
     @try_opcode(0xBE, @fetch_word(#L_SI) @charge_clocks(4) @retire)
     @try_opcode(0xBF, @fetch_word(#L_DI) @charge_clocks(4) @retire)
     @try_opcode(0xC3, @return_near @retire)
+    @try_opcode(0xC4, @load_far_segment(#L_ES))
     @try_opcode(0xC5, @load_far_segment(#L_DS))
     @try_opcode(0xC6, @mov_byte_immediate)
     @try_opcode(0xC7, @mov_word_immediate)
@@ -1741,20 +2007,59 @@
     @try_opcode(0xCF, @interrupt_return @charge_clocks(36) @retire)
     @try_opcode(0xD0, @shift_once_group)
     @try_opcode(0xD1, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
+        @decode_byte(#REG_FIELD, 0xD2, @rotate_left_through_carry(#L_DX) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xD3, @rotate_left_through_carry(#L_BX) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xD7, @rotate_left_through_carry(#L_DI) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xE0, @shift_left_word(#L_AX) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xE1, @shift_left_word(#L_CX) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xE3, @shift_left_word(#L_BX) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xE5, @shift_left_word(#L_BP) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xE6, @shift_left_word(#L_SI) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xE7, @shift_left_word(#L_DI) @charge_clocks(2) @retire)
         @decode_byte(#REG_FIELD, 0xE8, @shift_right_word(#L_AX) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xE9, @shift_right_word(#L_CX) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xEA, @shift_right_word(#L_DX) @charge_clocks(2) @retire)
         @decode_byte(#REG_FIELD, 0xEB, @shift_right_word(#L_BX) @charge_clocks(2) @retire)
-        @decode_byte(#REG_FIELD, 0xE0,
-        @shift_left_word_once(#L_AX) @left_shift_overflow(#L_AX, 15)
-        @at_row(7, @lane(#L_FLAGS, @clear)) @copy_bit_rows(#L_AX, 15, #L_FLAGS, 7)
-        @next(#CORE_HEADER) @parity_and_zero(#L_AX, 8, 9) @prev(#CORE_HEADER)
-        @charge_clocks(2) @retire
-    ))
+        @decode_byte(#REG_FIELD, 0xEF, @shift_right_word(#L_DI) @charge_clocks(2) @retire)
+        @decode_byte(#REG_FIELD, 0xF9, @shift_arithmetic_word(#L_CX) @charge_clocks(2) @retire)
+    )
     @try_opcode(0xD2, @shift_cl_group)
     @try_opcode(0xD3, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
         @decode_byte(#REG_FIELD, 0xC0, @rotate_ax_cl(1, 15) @retire)
-        @decode_byte(#REG_FIELD, 0xE0, @shift_left_ax_cl @retire)
-        @decode_byte(#REG_FIELD, 0xE8, @shift_right_ax_cl @retire)
+        @decode_byte(#REG_FIELD, 0xE0, @shift_left_word_cl(#L_AX) @retire)
+        @decode_byte(#REG_FIELD, 0xE2, @shift_left_word_cl(#L_DX) @retire)
+        @decode_byte(#REG_FIELD, 0xE8, @shift_right_word_cl(#L_AX) @retire)
+        @decode_byte(#REG_FIELD, 0xEA, @shift_right_word_cl(#L_DX) @retire)
+        @decode_byte(#REG_FIELD, 0xEF, @shift_right_word_cl(#L_DI) @retire)
     )
+    @try_opcode(0xD4,
+        @fetch
+        @lane(#BRANCH_TAKEN, +)
+        @decode_byte(#DATA_BYTE, 0, @lane(#BRANCH_TAKEN, @clear) @enter_interrupt)
+        @take_if_set(#BRANCH_TAKEN,
+            @unpack_byte(0, #L_IMMEDIATE) @clear_byte(#L_AX, 8)
+            @divide_unsigned(#L_ZERO, 7, 8, 1)
+            @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND)
+            @pack_byte(8, #L_AX) @clear_byte(#L_AX, 0) @unpack_byte(0, #L_AX)
+            @pack_byte(0, #L_OPERAND) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX)
+            @clear_byte(#L_OPERAND, 0) @result_byte_flags(#L_AX)
+        )
+        @charge_clocks(83) @retire
+    )
+    @try_opcode(0xD5,
+        @pack_byte(8, #L_AX) @move(#DATA_BYTE, #SHIFT_COUNT)
+        @fetch @unpack_byte(0, #L_OPERAND) @clear_byte(#L_AX, 8)
+        @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT) @add_word(#L_OPERAND, #L_AX) @next(#SHIFT_COUNT)])
+        @clear_word(#L_OPERAND) @clear_byte(#L_AX, 8)
+        @result_byte_flags(#L_AX) @charge_clocks(60) @retire
+    )
+    @try_opcode(0xD7,
+        @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND) @add_word(#L_BX, #L_OPERAND)
+        @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @clear_word(#L_OPERAND) @clear_byte(#L_AX, 0) @unpack_byte(0, #L_AX)
+        @charge_clocks(11) @retire
+    )
+    @try_opcode(0xE0, @loop_on_cx @if_zero_flag(@lane(#BRANCH_TAKEN, @clear)) @charge_clocks(2) @retire)
     @try_opcode(0xE1, @loop_on_cx @charge_clocks(2)
         @lane(#CONTROL_TMP, +)
         @at_row(6, @copy(#L_FLAGS, #L_TEST, #L_COPY_TMP)
@@ -1774,9 +2079,13 @@
     @try_opcode(0xEB, @fetch @apply_relative_byte @charge_clocks(15) @retire)
     @try_opcode(0xEC, @prepare_dx_port @charge_clocks(8) @prepare_port_input)
     @try_opcode(0xEE, @prepare_dx_port @charge_clocks(8) @prepare_port_output)
+    @try_opcode(0xF2, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
+        @decode_byte(#REG_FIELD, 0xAE, @repeat_while(poll, @scan_string_byte, 0, 15) @retire)
+    )
     @try_opcode(0xF3, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
+        @decode_byte(#REG_FIELD, 0xA4, @repeat_string(poll, @move_string_byte, 17) @retire)
         @decode_byte(#REG_FIELD, 0xA5, @repeat_string(poll, @move_string_word, 25) @retire)
-        @decode_byte(#REG_FIELD, 0xA6, @repeat_equal_byte(poll) @retire)
+        @decode_byte(#REG_FIELD, 0xA6, @repeat_while(poll, @compare_string_byte, 1, 22) @retire)
         @decode_byte(#REG_FIELD, 0xAA, @repeat_string(poll, @store_al, 10) @retire)
         @decode_byte(#REG_FIELD, 0xAB, @repeat_string(poll, @store_ax, 14) @retire)
     )

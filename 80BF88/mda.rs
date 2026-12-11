@@ -5,7 +5,8 @@ pub struct Display {
     index: u8,
     regs: [u8; 18],
     mode: u8,
-    pub parallel_data: u8,
+    parallel_data: u8,
+    parallel_control: u8,
 }
 
 impl Display {
@@ -22,9 +23,38 @@ impl Display {
             0x3B8 => self.mode = value,
             0x3B9 => {} // Unused on the IBM monochrome adapter.
             0x3BC => self.parallel_data = value,
+            0x3BE => self.parallel_control = value & 0x1F,
             _ => return Err("unsupported MDA write"),
         }
         Ok(())
+    }
+
+    pub fn read_parallel(&self, port: u16) -> Result<u8, &'static str> {
+        match port {
+            0x3BC => Ok(self.parallel_data),
+            // The adapter is present with no printer attached.
+            0x3BD => Ok(0xFF),
+            0x3BE => Ok(self.parallel_control),
+            _ => Err("unsupported MDA parallel read"),
+        }
+    }
+
+    pub fn text(&self, mut video_byte: impl FnMut(u32) -> u8) -> Vec<String> {
+        let start = u32::from(u16::from_be_bytes([self.regs[12], self.regs[13]]));
+        (0..25)
+            .map(|row| {
+                let line: String = (0..80)
+                    .map(|column| {
+                        let cell = (start + row * 80 + column) % 2048;
+                        match video_byte(Self::BASE + cell * 2) {
+                            byte @ 0x20..=0x7E => char::from(byte),
+                            _ => ' ',
+                        }
+                    })
+                    .collect();
+                line.trim_end().to_owned()
+            })
+            .collect()
     }
 
     pub fn mode(&self) -> u8 {

@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core boots the original IBM 5150 BIOS on a 32 KiB monochrome machine, reads the PC DOS 1.00 boot sector from the mounted diskette, and runs that loader through its handoff to `IBMBIO.COM`. The earlier 16 KiB POST and preloaded boot-sector replays remain available.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core cold-boots unmodified IBM PC DOS 1.00 to the `A>` prompt on a 32 KiB monochrome IBM 5150 configuration and runs `DIR` from keyboard input. The earlier 16 KiB POST and preloaded boot-sector replays remain available.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -318,10 +318,10 @@ the MDA parallel port, enables NMI, and generates the short success beep
 through PIT channel 2. The checker stops at the bootstrap entry `F000:E6F2`.
 [IBM BIOS listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=204) · [NEC µPD765 command behavior](https://www.bitsavers.org/components/nec/_dataSheets/uPD765_Data_Sheet_Dec78.pdf#page=16)
 
-## Cold-boot the PC DOS 1.00 loader
+## Cold-boot PC DOS 1.00
 
 Supply the April 24, 1981 U33 BIOS, the combined 32 KiB Cassette BASIC ROMs,
-and an original raw 160 KiB PC DOS 1.00 disk image:
+and an original raw 160 KiB PC DOS 1.00 disk image.
 
 ```sh
 bash 80BF88/check-boot.sh /path/to/5700051.bin /path/to/BASIC100.rom /path/to/PCDOS100.img
@@ -336,11 +336,17 @@ observes the first instruction branch to `0000:7C31`, then follows the DOS
 loader through the directory reads and the 20-sector load to `0060:0000`
 (`IBMBIO.COM`). It checks the loaded bytes against the disk image.
 
+`IBMBIO.COM` installs DOS's BIOS interface and starts the `IBMDOS.COM`
+kernel. DOS loads `COMMAND.COM` from disk. The check reads the date prompt
+from monochrome VRAM and enters August 12, 1981 through the XT keyboard
+latch and IRQ1. It then types `DIR`, checks the resulting listing for known
+files, and verifies the return to `A>`. The bytes the BIOS writes to the
+video buffer on the tape are the console shown by the check.
+
 The PCjs archive's disk image has SHA-256
 `29a4c5eb355b2bfb1dbbece96d91eabc5c1331c6299437d00dd8d862ac126eb2`.
 The disk model covers read-only, single-sided 40-cylinder, 8-sector tracks
-with 512-byte sectors. Disk writes and DOS initialization follow this
-milestone.
+with 512-byte sectors. Disk writes are the next milestone.
 [IBM PC DOS 1.00 disk archive](https://www.pcjs.org/software/pcx86/sys/dos/ibm/1.00/) ·
 [Boot loader disassembly](https://www.pcjs.org/software/pcx86/sys/dos/ibm/1.00/debugger/)
 
