@@ -1,0 +1,7 @@
+#include "8088.bfm"
+
+// The port-write hook has the core pointer at zero. The host reads the
+// mailbox and delivers the byte, then Brainfuck retires the instruction.
+#define service_port_write @decode_byte(#STATUS, 3, ! @retire)
+
+@run_after_step(@service_port_write)

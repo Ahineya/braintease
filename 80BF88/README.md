@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core passes the IBM 5150 ROM’s CPU self-test from cold reset and runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its first device setup writes. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -44,7 +44,7 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,291,974 16-bit tape cells with the
+A full physical address space takes 6,291,977 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 Hardware queue refill and per-cycle bus comparisons remain open.
 
@@ -91,19 +91,40 @@ The loader places the ROM bytes at physical `FE000h`. Brainfuck applies reset,
 fetches the first instruction at `FFFF:0000`, and follows the far jump to
 `F000:E05B`. The replay checks the end of the flags test at `F000:E08A`, the
 all-ones register pattern at `F000:E0A4`, and the all-zeroes result at
-`F000:E0B0` after 57 instructions. The check stops there, before device setup.
+`F000:E0B0` after 57 instructions. A separate pass continues into device setup.
 
 The CPU path adds far immediate jumps, single-flag short branches,
 `SAHF` and `LAHF`, register-direct word and segment moves, and the shifts
 and logical instructions used by this ROM slice. Directed tests run the
 far jump, both outcomes of short branches, and byte shifts on both BF engines.
-The device boundary remains ahead at the motherboard’s first port writes.
 
 The ROM used for this replay has SHA-256
 `a259306c47b43e14ef6378d7bdeff67331a2519d363bc36b3f354bc91a6874c8`.
 The hardware listing and the matching ROM entry are available in the
 [August 1981 IBM Technical Reference](https://www.minuszerodegrees.net/manuals/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=198)
 and the [MAME IBM PC machine definition](https://github.com/mamedev/mame/blob/master/src/mame/pc/ibmpc.cpp).
+
+## Replay the first motherboard port writes
+
+The same `--bios` check runs through instruction 75 using [run-io.bfm](run-io.bfm).
+The BIOS sends these byte writes in order and then jumps to the ROM checksum
+routine at `F000:E20B`. [IBM BIOS listing](https://ps2.infania.net/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=199)
+
+| Port | Byte |
+| --- | --- |
+| `00A0h` | `00h` |
+| `0083h` | `00h` |
+| `0063h` | `99h` |
+| `0061h` | `FCh` |
+| `03D8h` | `00h` |
+| `03B8h` | `01h` |
+
+Brainfuck decodes `OUT imm8,AL` and `OUT DX,AL` and places the port's low byte,
+its high byte, and the data byte in tape cells 18 through 20. [run.bfm](run.bfm)
+remains ordinary BF and stops at a pending write with status 3. The device
+runner calls `!` at tape cell zero to deliver that write, then Brainfuck
+retires the instruction and continues. The test adapter records the writes.
+Peripheral state and the checksum routine are ahead.
 
 ## Who executes what
 

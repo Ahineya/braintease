@@ -11,7 +11,10 @@ const STATUS: usize = 1;
 const QUEUE_COUNT: usize = 3;
 const QUEUE_START: usize = 4;
 const STEP_COUNT: usize = 11;
-const CORE_HEADER: usize = 18;
+const PORT_LOW: usize = 18;
+const PORT_HIGH: usize = 19;
+const PORT_VALUE: usize = 20;
+const CORE_HEADER: usize = 21;
 const STRIDE: usize = 25;
 const AX: usize = 0;
 const CS: usize = 1;
@@ -926,7 +929,7 @@ fn check_reset_instructions(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) ->
     Ok(())
 }
 
-fn verify_cold_reset(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>, rom: &[u8]) -> Result<()> {
+fn cold_reset_snapshot(rom: &[u8]) -> Result<Snapshot> {
     if rom.len() != 8192 || &rom[0x1FF5..0x1FFD] != b"04/24/81" {
         return Err("expected the April 24, 1981 IBM 5150 U33 8 KiB ROM".into());
     }
@@ -935,7 +938,7 @@ fn verify_cold_reset(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>, rom: &[u8]) -
         .enumerate()
         .map(|(index, &byte)| (0xF_E000 + index as u32, byte))
         .collect();
-    let initial = Snapshot {
+    Ok(Snapshot {
         // Stale state makes reset initialization and queue invalidation visible.
         regs: Registers {
             cs: 0x1234,
@@ -948,7 +951,13 @@ fn verify_cold_reset(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>, rom: &[u8]) -
         },
         ram,
         queue: vec![0xFA, 0xFB, 0x40, 0x90],
-    };
+    })
+}
+
+fn verify_cold_reset(
+    run: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    initial: &Snapshot,
+) -> Result<()> {
     let reset = Registers {
         flags: 0xF002,
         cs: 0xF000,
@@ -989,7 +998,7 @@ fn verify_cold_reset(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>, rom: &[u8]) -
         (40, ones_checked),
         (57, cpu_test_done),
     ] {
-        let mut core = initial_core(&initial, true);
+        let mut core = initial_core(initial, true);
         core[STEP_COUNT] = steps;
         let tape = run(core, &initial.ram)?;
         assert_eq!(tape[STEP_COUNT], 0);
@@ -1008,14 +1017,243 @@ fn verify_cold_reset(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>, rom: &[u8]) -
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct PortWrite {
+    port: u16,
+    value: u8,
+}
+
+fn port_write(read_cell: impl Fn(usize) -> u16) -> Result<PortWrite> {
+    let lo = u8::try_from(read_cell(PORT_LOW))?;
+    let hi = u8::try_from(read_cell(PORT_HIGH))?;
+    Ok(PortWrite {
+        port: u16::from_le_bytes([lo, hi]),
+        value: u8::try_from(read_cell(PORT_VALUE))?,
+    })
+}
+
+/// The adapter observes the mailbox at port-write boundaries. It never
+/// services instruction fetches or ordinary memory accesses.
+fn execute_port_io(
+    program: &Program,
+    core: Core,
+    ram: &Ram,
+    mut write: impl FnMut(PortWrite),
+) -> Result<Machine> {
+    let mut machine = Machine::new(tape_size(ram))?;
+    initialize(machine.tape_mut(), core, ram);
+    loop {
+        let remaining = STEP_BUDGET.saturating_sub(machine.dispatches());
+        match machine.run(program, remaining)? {
+            Stop::Hook(b'!') if machine.pointer() == 0 && machine.read_cell(STATUS) == 3 => {
+                write(port_write(|index| machine.read_cell(index))?);
+            }
+            Stop::Halted if machine.pointer() == 0 => return Ok(machine),
+            stop => {
+                return Err(format!(
+                    "unexpected device-run stop {stop:?} at cell {}",
+                    machine.pointer()
+                )
+                .into())
+            }
+        }
+    }
+}
+
+fn check_port_output(
+    run_plain: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    io_program: &Program,
+) -> Result<()> {
+    let initial = Snapshot {
+        regs: Registers {
+            ax: 0x12CD,
+            dx: 0xBABE,
+            flags: 0xF002,
+            ..Registers::default()
+        },
+        ram: vec![(0, 0xE6), (1, 0xA0), (2, 0xEE), (3, 0x40)],
+        queue: vec![],
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 3;
+    let tape = run_plain(core, &initial.ram)?;
+    assert_eq!(tape[STEP_COUNT], 0);
+    assert_eq!(
+        outcome(&tape)?,
+        Outcome {
+            regs: Registers {
+                ip: 2,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 3
+        }
+    );
+    assert_eq!(
+        port_write(|index| tape[index])?,
+        PortWrite {
+            port: 0xA0,
+            value: 0xCD
+        }
+    );
+    verify_ram(&tape, &initial.ram);
+    verify_unseeded_ram(&tape, &initial.ram);
+
+    let mut writes = Vec::new();
+    let mut machine = execute_port_io(io_program, core, &initial.ram, |event| writes.push(event))?;
+    assert_eq!(
+        writes,
+        [
+            PortWrite {
+                port: 0x00A0,
+                value: 0xCD
+            },
+            PortWrite {
+                port: 0xBABE,
+                value: 0xCD
+            },
+        ]
+    );
+    let tape = machine.tape();
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0x12CE,
+                ip: 4,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 1
+        }
+    );
+    assert_eq!(tape[STEP_COUNT], 0);
+    verify_ram(tape, &initial.ram);
+    verify_unseeded_ram(tape, &initial.ram);
+    Ok(())
+}
+
+fn check_setup_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    for (opcode, before, after, flags) in [
+        (0x2A, 0xB2FC, 0xB200, 0xF246),
+        (0xFE, 0xB27F, 0xB280, 0xFA93),
+        (0xFE, 0xB2FF, 0xB200, 0xF257),
+    ] {
+        let initial = Snapshot {
+            regs: Registers {
+                ax: before,
+                flags: 0xF203,
+                ..Registers::default()
+            },
+            ram: vec![],
+            queue: vec![opcode, 0xC0],
+        };
+        assert_eq!(
+            run(&initial, false)?,
+            Outcome {
+                regs: Registers {
+                    ax: after,
+                    flags,
+                    ip: 2,
+                    ..initial.regs
+                },
+                queue: vec![],
+                status: 1
+            }
+        );
+    }
+    let near = Snapshot {
+        regs: Registers {
+            ip: 0x0000,
+            flags: 0xF202,
+            ..Registers::default()
+        },
+        ram: vec![],
+        queue: vec![0xE9, 0xFC, 0xFF, 0xFA],
+    };
+    assert_eq!(
+        run(&near, false)?,
+        Outcome {
+            regs: Registers {
+                ip: 0xFFFF,
+                ..near.regs
+            },
+            queue: vec![],
+            status: 1
+        }
+    );
+    Ok(())
+}
+
+fn check_bios_port_writes(program: &Program, initial: &Snapshot) -> Result<()> {
+    let mut core = initial_core(initial, true);
+    core[STEP_COUNT] = 75;
+    let mut writes = Vec::new();
+    let mut machine = execute_port_io(program, core, &initial.ram, |event| writes.push(event))?;
+    assert_eq!(
+        writes,
+        [
+            PortWrite {
+                port: 0x00A0,
+                value: 0x00
+            },
+            PortWrite {
+                port: 0x0083,
+                value: 0x00
+            },
+            PortWrite {
+                port: 0x0063,
+                value: 0x99
+            },
+            PortWrite {
+                port: 0x0061,
+                value: 0xFC
+            },
+            PortWrite {
+                port: 0x03D8,
+                value: 0x00
+            },
+            PortWrite {
+                port: 0x03B8,
+                value: 0x01
+            },
+        ]
+    );
+    let tape = machine.tape();
+    assert_eq!(tape[STEP_COUNT], 0);
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0xF000,
+                bx: 0xE000,
+                dx: 0x03B8,
+                cs: 0xF000,
+                ss: 0xF000,
+                sp: 0xE016,
+                ip: 0xE20B,
+                flags: 0xF002,
+                ..Registers::default()
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    verify_ram(tape, &initial.ram);
+    verify_unseeded_ram(tape, &initial.ram);
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let step_path = args.next().ok_or("missing expanded single-step BF image")?;
     let run_path = args.next().ok_or("missing expanded multi-step BF image")?;
+    let io_path = args.next().ok_or("missing expanded port-output BF image")?;
     let boot_sector = args.next().filter(|path| !path.is_empty());
     let bios_rom = args.next().filter(|path| !path.is_empty());
     let source = fs::read_to_string(step_path)?;
     let run_source = fs::read_to_string(run_path)?;
+    let io_source = fs::read_to_string(io_path)?;
     let mut input = serde_json::Deserializer::from_reader(io::BufReader::new(io::stdin().lock()))
         .into_iter::<Vec<Capture>>();
     let captures = input.next().ok_or("missing INC AX captures")??;
@@ -1033,6 +1271,7 @@ fn main() -> Result<()> {
     check_prefetch(run_literal)?;
     check_backward_jump(run_literal)?;
     check_reset_instructions(run_literal)?;
+    check_setup_arithmetic(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
         .iter()
@@ -1065,6 +1304,7 @@ fn main() -> Result<()> {
     check_prefetch(run_inc)?;
     check_backward_jump(run_inc)?;
     check_reset_instructions(run_inc)?;
+    check_setup_arithmetic(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
@@ -1094,6 +1334,9 @@ fn main() -> Result<()> {
         0x120,
     )?;
     println!("PASS: literal multi-step BF, relocated bootstrap and INT 13h stack frame");
+    let io_program = Program::parse(&io_source, true, true)?;
+    check_port_output(|core, ram| literal_batch.execute(core, ram), &io_program)?;
+    println!("PASS: plain BF stops at OUT and the device adapter delivers each port write once");
     let optimized_batch = Program::parse(&run_source, true, false)?;
     let run_batch = |core, ram: &Ram| {
         Ok(execute_optimized(&optimized_batch, core, ram)?
@@ -1112,10 +1355,13 @@ fn main() -> Result<()> {
     }
     if let Some(path) = bios_rom {
         let rom = fs::read(path)?;
-        verify_cold_reset(run_batch, &rom)?;
+        let initial = cold_reset_snapshot(&rom)?;
+        verify_cold_reset(run_batch, &initial)?;
         println!(
             "PASS: original 5150 ROM, FFFF:0000 through CPU POST to F000:E0B0 in 57 instructions"
         );
+        check_bios_port_writes(&io_program, &initial)?;
+        println!("PASS: original 5150 ROM delivered six OUT writes and reached F000:E20B in 75 instructions");
     }
     Ok(())
 }

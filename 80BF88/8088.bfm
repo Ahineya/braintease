@@ -1,6 +1,6 @@
 // MARK: ------------- TAPE -------------
 //
-// Eighteen CPU mailbox cells precede twenty rows of least-significant-first bits.
+// Twenty-one CPU mailbox cells precede twenty rows of least-significant-first bits.
 // The RAM map starts after those rows. Each physical byte has a data cell
 // beside the navigation scratch. All scratch starts at zero.
 
@@ -23,8 +23,11 @@
 #define BRANCH_REQUEST 15
 #define BRANCH_TAKEN 16
 #define SHIFT_COUNT 17
+#define PORT_LOW 18
+#define PORT_HIGH 19
+#define PORT_VALUE 20
 
-#define CORE_HEADER 18
+#define CORE_HEADER 21
 #define LANES_COUNT 25
 #define L_AX 0
 #define L_CS 1
@@ -283,26 +286,32 @@
     @take_if_set(#L_AUX, @prevwords(rows_to_zf) @lane(#L_FLAGS, @clear) @nextwords(rows_to_zf))
     @prevwords(upper_bits) @prevwords(7)
 }
-#define inc_ax {
-    @next(#CORE_HEADER)
-    @lane(#L_TOTAL, +)
+#define increment_ax_width(sign_row, upper_bits, rows_to_zf) {
+    @next(#CORE_HEADER) @lane(#L_TOTAL, +)
     {repeat(4, @increment_bit(#L_AX) @carry_to_next_row)}
     @lane(#L_FLAGS, @clear) @copy(#L_TOTAL, #L_FLAGS, #L_COPY_TMP)
-    {repeat(11, @increment_bit(#L_AX) @carry_to_next_row)}
+    {repeat(3, @increment_bit(#L_AX) @carry_to_next_row)}
+    {repeat(upper_bits, @increment_bit(#L_AX) @carry_to_next_row)}
     @copy(#L_TOTAL, #L_AUX, #L_COPY_TMP)
     @increment_bit(#L_AX) @lane(#L_QUOTIENT, @clear)
+    @prevwords(sign_row) @prev(#CORE_HEADER)
 
-    // Overflow is carry into bit 15 with the result's sign bit set.
-    @prevwords(4) @lane(#L_FLAGS, @clear) @nextwords(4)
-    @prevwords(8) @lane(#L_FLAGS, @clear) @nextwords(8)
-    @copy(#L_AX, #L_TEST, #L_COPY_TMP)
-    @take_if_set(#L_TEST,
-        @prevwords(8) @lane(#L_FLAGS, +) @nextwords(8)
-        @take_if_set(#L_AUX, @prevwords(4) @lane(#L_FLAGS, +) @nextwords(4))
+    @at_row(7, @lane(#L_FLAGS, @clear))
+    @copy_bit_rows(#L_AX, sign_row, #L_FLAGS, 7)
+    @at_row(11, @lane(#L_FLAGS, @clear))
+    // A carry into the sign bit and a set result sign indicate overflow.
+    @at_row(sign_row,
+        @copy(#L_AX, #L_TEST, #L_COPY_TMP)
+        @take_if_set(#L_TEST,
+            @take_if_set(#L_AUX,
+                @prevwords(sign_row) @nextwords(11) @lane(#L_FLAGS, +)
+                @prevwords(11) @nextwords(sign_row)
+            )
+        )
+        @lane(#L_AUX, @clear)
     )
-    @lane(#L_AUX, @clear)
-    @prevwords(15)
-    @parity_and_zero(#L_AX, 8, 9)
+    @next(#CORE_HEADER)
+    @parity_and_zero(#L_AX, upper_bits, rows_to_zf)
     @prev(#CORE_HEADER)
 }
 
@@ -428,6 +437,11 @@
 
 // MARK: ------------- BOOT CONTROL FLOW -------------
 
+#define apply_relative_word {
+    @add_word(#L_OPERAND, #L_IP)
+    @clear_word(#L_OPERAND)
+    @flush_queue
+}
 #define apply_relative_byte {
     @unpack_byte(0, #L_OPERAND)
     @next(#CORE_HEADER) @nextwords(7)
@@ -436,9 +450,7 @@
         {repeat(8, @nextword @lane(#L_OPERAND, +))} @prevwords(8)
     )
     @prevwords(7) @prev(#CORE_HEADER)
-    @add_word(#L_OPERAND, #L_IP)
-    @clear_word(#L_OPERAND)
-    @flush_queue
+    @apply_relative_word
 }
 #define jump_far {
     // Both destination words come from the old CS and sequential IP.
@@ -571,6 +583,29 @@
     @next(#CORE_HEADER) @parity_and_zero(#L_AX, 8, 9) @prev(#CORE_HEADER)
 }
 
+// MARK: ------------- PORT OUTPUT -------------
+
+// The CPU prepares one byte and a 16-bit port number. Status 3 is a pending
+// device write. The plain runner stops there; the hosted runner dispatches it.
+#define prepare_port_output {
+    @pack_byte(0, #L_AX)
+    @lane(#PORT_VALUE, @clear) @move(#DATA_BYTE, #PORT_VALUE)
+    @lane(#STATUS, @clear +++)
+}
+#define out_imm8 {
+    @fetch
+    @lane(#PORT_LOW, @clear) @move(#DATA_BYTE, #PORT_LOW)
+    @lane(#PORT_HIGH, @clear)
+    @prepare_port_output
+}
+#define out_dx {
+    @pack_byte(0, #L_DX)
+    @lane(#PORT_LOW, @clear) @move(#DATA_BYTE, #PORT_LOW)
+    @pack_byte(8, #L_DX)
+    @lane(#PORT_HIGH, @clear) @move(#DATA_BYTE, #PORT_HIGH)
+    @prepare_port_output
+}
+
 // MARK: ------------- DECODE AND RUN -------------
 
 #define decode_byte(src, value, body) {
@@ -643,6 +678,17 @@
         @clear_word(#L_IMMEDIATE) @retire
     )
 }
+#define sub_byte_group {
+    @fetch @decode_byte(#DATA_BYTE, 0xC0,
+        // SUB AL,AL produces zero with ZF and PF set.
+        @clear_byte(#L_AX, 0) @clear_logic_flags
+        @at_row(4, @lane(#L_FLAGS, @clear))
+        @result_byte_flags @retire
+    )
+}
+#define inc_byte_group {
+    @fetch @decode_byte(#DATA_BYTE, 0xC0, @increment_ax_width(7, 0, 1) @retire)
+}
 #define xor_byte_group {
     @fetch @decode_byte(#DATA_BYTE, 0xE4, @xor_ah_ah @retire)
 }
@@ -683,12 +729,13 @@
 }
 #define step {
     @take_if_set(#RESET, @reset_cpu)
-    // Status 1 means retired. Status 2 stops at an unsupported opcode/form.
+    // Status 1 is retired, 2 is unsupported, and 3 is a pending port write.
     @lane(#STATUS, @clear ++)
     @fetch @move(#DATA_BYTE, #OPCODE)
-    @try_opcode(0x40, @inc_ax @retire)
+    @try_opcode(0x40, @increment_ax_width(15, 8, 9) @retire)
     @try_opcode(0x80, @cmp_group)
     @try_opcode(0x0B, @or_word_group)
+    @try_opcode(0x2A, @sub_byte_group)
     @try_opcode(0x32, @xor_byte_group)
     @try_opcode(0x33, @xor_word_group)
     @try_opcode(0x70, @branch_if_set(11) @retire)
@@ -712,26 +759,33 @@
     @try_opcode(0xB4, @load_register_byte(8, #L_AX) @retire)
     @try_opcode(0xB8, @fetch_word(#L_AX) @retire)
     @try_opcode(0xBA, @fetch_word(#L_DX) @retire)
+    @try_opcode(0xBB, @fetch_word(#L_BX) @retire)
     @try_opcode(0xBC, @fetch_word(#L_SP) @retire)
     @try_opcode(0xCD, @interrupt_immediate @retire)
     @try_opcode(0xD0, @shift_once_group)
     @try_opcode(0xD2, @shift_cl_group)
+    @try_opcode(0xE6, @out_imm8)
+    @try_opcode(0xE9, @fetch_word(#L_OPERAND) @apply_relative_word @retire)
     @try_opcode(0xEA, @jump_far @retire)
     @try_opcode(0xEB, @lane(#BRANCH_REQUEST, +) @lane(#BRANCH_TAKEN, +) @retire)
+    @try_opcode(0xEE, @out_dx)
     @try_opcode(0xF8, @at_row(0, @lane(#L_FLAGS, @clear)) @retire)
     @try_opcode(0xF9, @at_row(0, @lane(#L_FLAGS, @clear +)) @retire)
     @try_opcode(0xFA, @interrupt_enable(@next(0)) @retire)
     @try_opcode(0xFB, @interrupt_enable(+) @retire)
+    @try_opcode(0xFE, @inc_byte_group)
     @lane(#OPCODE, @clear)
     @take_if_set(#BRANCH_REQUEST, @relative_branch)
 }
-#define run_steps {
+#define run_after_step(service_device) {
     @lane(#STEP_COUNT, [
         - @prev(#STEP_COUNT)
         @step
+        service_device
         @copy(#STATUS, #DECODE_TMP, #CONTROL_TMP)
         @lane(#DECODE_TMP, -)
         @take_if_set(#DECODE_TMP, @lane(#STEP_COUNT, @clear))
         @next(#STEP_COUNT)
     ])
 }
+#define run_steps @run_after_step(@next(0))
