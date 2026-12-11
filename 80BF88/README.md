@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 16 KiB onboard RAM clear and receives the keyboard reset reply through IRQ1. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the 16 KiB onboard RAM pattern test, including the keyboard reset reply through IRQ1. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -44,8 +44,11 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,292,006 16-bit tape cells with the
+A full physical address space takes 6,292,007 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
+On the tape, the physical block at `FC000h`–`FFFFFh` follows the first
+16 KiB of RAM. The intervening blocks come after it in address order. This
+shortens tape walks to the BIOS while preserving the layout of low RAM.
 Hardware queue refill and per-cycle bus comparisons remain open.
 
 ## Replay the PC DOS bootstrap through INT 13h
@@ -240,6 +243,21 @@ The original POST handler masks the PIC, sends EOI and executes `IRET`. The
 reset routine then reads `AAh`, clears the keyboard latch through port `61h`
 and returns to `F000:E1D1` with `BL=AAh`. The checker verifies the port and
 acknowledge sequence, the IRQ frame in tape RAM, and the restored stack.
+
+## Replay the onboard RAM pattern test
+
+From `F000:E1D1`, the ROM compares the keyboard reply against the
+manufacturing-test code, selects the normal cold-start path, and enters its
+storage test at `F000:E01A`. `REP STOSB` fills the 16 KiB bank with `FFh`.
+The BIOS then alternates backward and forward passes, using `LODSB` to verify
+one byte and `STOSB` to write the next pattern. In order, it verifies `FFh`,
+`55h`, `AAh`, `01h`, and `00h`. [IBM storage-test listing](https://ps2.infania.net/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=197) · [Intel string instructions](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=65)
+
+The `--bios` check observes the full bank at the start of each verification
+pass, counts 81,920 reads from the 8255A parity-status port, and checks the
+RAM boundary byte and ROM. The PPI supplies inactive parity-error pins for
+this replay. The last pass leaves the bank zeroed. The ROM returns through
+its dummy stack and takes the success branch to `F000:E1F2`.
 
 ## Who executes what
 
