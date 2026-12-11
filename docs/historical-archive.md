@@ -2368,7 +2368,9 @@ The first archive ends where Riplix froze its copy of RFL. This part follows the
 
 **Extent.** Three repositories. Standalone RFL has 539 reachable commits, 452 of them on `main` at `aef46214`. The rest are on local branches, and two are the halves of a stash. The museum, `themike`, has 141 commits, all on `main` at `8c8fee6f`. Braintease has 38 commits after [b4b1c7db](https://github.com/Ahineya/braintease/commit/b4b1c7db512ff905a1971f166802a0713ee4974f), up to `e64bd434`. Times are Git author times with the recorded offset, which is +01:00 throughout. Links go to GitHub when the commit is an ancestor of the locally recorded `origin/main`. A bare hash exists only in the local checkout: `themike` has no remote, and the new Braintease commits and many RFL branches were not pushed when this was written. Later on December 10, Mike's branch was merged and all three repositories were pushed. The marks, links and bare hashes below still describe the snapshot. Remotes were not refreshed for it and no programs were run. Percentages, timings and hardware results are the repositories' own records of their runs. There is no directory concordance for these repositories.
 
-**Reading routes** — [Chronology](#chronology-of-the-continuation) · [Standalone RFL](#standalone-rfl) · [Jerk the Ripper](#jerk-the-ripper) · [Mischievous Mike](#mischievous-mike) · [Old machines on new firmware](#old-machines-on-new-firmware) · [The museum](#the-museum) · [Ripple I](#ripple-i-one-evening) · [Threads](#threads) · [The Institute's record](#the-institutes-record-against-the-clock) · [Commit register](#commit-register-of-the-continuation).
+**Extended the same evening.** [AhiBasic](#ahibasic-the-other-beginning) and [the rest of December 10](#the-rest-of-december-10) were added at 22:30, when Braintease stood at `73bbf978`, the museum at `4f8e3606` and AhiBasic at `1a1cb844`. AhiBasic has no remote. Links in those two sections point to what the recorded `origin/main` had at that moment. The hosted Ripple I's own test and the AIM-65 Brainfuck were run for this addition. Everything else in it is, as before, the repositories' record.
+
+**Reading routes** — [Chronology](#chronology-of-the-continuation) · [Standalone RFL](#standalone-rfl) · [Jerk the Ripper](#jerk-the-ripper) · [Mischievous Mike](#mischievous-mike) · [Old machines on new firmware](#old-machines-on-new-firmware) · [The museum](#the-museum) · [Ripple I](#ripple-i-one-evening) · [AhiBasic](#ahibasic-the-other-beginning) · [The rest of December 10](#the-rest-of-december-10) · [Threads](#threads) · [The Institute's record](#the-institutes-record-against-the-clock) · [Commit register](#commit-register-of-the-continuation).
 
 ## Chronology of the continuation
 
@@ -2383,6 +2385,7 @@ The first archive ends where Riplix froze its copy of RFL. This part follows the
 | December 3–4 | The gallery gained Apple DOS, ProDOS, three early Unix systems and ITS. | `12ac6f31` · `2aae8068` · `80054808` · `1eee41f3` |
 | December 6–9 | The single-board and front-panel machines arrived: AIM-65, KIM-1, Altair 8800, with a BBC Micro and a Commodore 64. RFL's experiments received descriptive folder names. | `9924d13d` · `0314c399` · `2f812004` · `015d1536` |
 | December 9–10 | Braintease resumed after 48 days. A resident monitor booted at 18:24. By 01:56 the machine had a front panel, a cassette recorder, a place in the museum and a 230-page manual. At 02:17 rOS was forked for its successor. | `e7f9ffa2` · `c54618c1` · `460f9940` · `c162b694` · `e64bd434` |
+| December 10, the rest of it | Ripple II learned to make its own programs, in assembly, BASIC and Oberon. By 21:52 it could also be a Ripple I. Half an hour later the AIM-65 had Brainfuck. | `26bc344b` · `dabaa181` · `3718b2fd` · `8d56acb5` · `36e5a347` · `73bbf978` · `4f8e3606` |
 
 ### How the descendants multiplied
 
@@ -2400,6 +2403,9 @@ flowchart TD
   R1 --> MIKU
   BT --> R2["Ripple II"]
   R1 -->|"its cassettes"| R2
+  AB["AhiBasic"] -->|"its language"| R2
+  R2 -->|"its BASIC, on tape"| R1
+  R2 ==>|"runs the whole machine"| R1
 ```
 
 ## Standalone RFL
@@ -2567,15 +2573,80 @@ From the first prompt to the printed manual took seven and a half hours. What ma
 
 Every program in the manual is run by its build, on the VM and through the monitor. The build also operates the panel and the cassette recorder, and compares its first recording with the reference tape. [book/README.md](../book/README.md)
 
+## AhiBasic, the other beginning
+
+AhiBasic was begun on December 2 in a repository of its own, which was not part of the first survey. Nothing in its history derives it from Braintease. Eight days later it was running on both Ripples.
+
+| December | What changed | Evidence |
+| --- | --- | --- |
+| 2, 01:51 | A BASIC in TypeScript with a playground in the browser. "Sane basic dialect" followed within the hour. | `3d186aeb` · `e6eada55` |
+| 2, 21:12 | Records, vectors and the example shelf. A Brainfuck interpreter is on it. | `6ff4550d` |
+| 3, 00:48 | A book, whose programs are run while it is being built. The Ripple I manual was made the same way. | `7af6a972` |
+| 8, 14:47 | AhiCardiac, a simulator of the cardboard computer from Bell Labs, with a book of its own. | `14c44165` |
+| 8, 19:51 | A translator into the BASIC of the Rockwell AIM-65: numbered lines, two-letter variables, and a listing that a person can type in. | `1a1cb844` |
+
+## The rest of December 10
+
+The first version of this archive was committed at 02:58. The machine it described as a fork then had a busy day.
+
+### A DOS that makes its own programs
+
+| December 10 | What Ripple II could do afterwards | Evidence |
+| --- | --- | --- |
+| 02:41 | Run the early Ripple C collection from its disk, with BF and FORTH among the commands. | [8cb4db20](https://github.com/Ahineya/braintease/commit/8cb4db2007b090a8524cb1155c9fc57472d2aceb) |
+| 03:30 | Manage files in two panels, in NC. | [11a39bcc](https://github.com/Ahineya/braintease/commit/11a39bcc43d362980fe215939828bfab2d63baae) |
+| 04:03 | Edit source in Rift, from DOS or with F4. | `6013f0ee` |
+| 04:35 | Assemble and link on the machine itself, with RedAs and LINK. | `26bc344b` |
+| 05:31–06:03 | Run AhiBasic, written again in Ripple assembly. Half an hour later a BASIC script rebuilt the interpreter that was running it. | `7c72d2e0` · `dabaa181` |
+| 06:46–07:05 | Compile Oberon modules, then local variables and control flow. | `3718b2fd` · `e2daf028` |
+| 07:25–07:50 | Play Ripple Freight, a warehouse puzzle in Oberon, and then 107 SokEvo levels from a file. | `fc808ec0` · `deea3d7a` |
+| 08:28 | Survive bad arithmetic and runaway recursion in guest programs. | `428caf56` |
+| 18:08 | Correct a Brainfuck program at the cursor, and interrupt one that doesn't end. | `46f07abc` |
+
+In between, at 16:05, the younger machine's BASIC went back to the older one. A Ripple I without a disk loads the same interpreter from a cassette, and the museum got the cassettes in the same minute. `8d56acb5` · `25843c3e`
+
+### The Ripple I, inside its successor
+
+At `C:\>`, the command `RIPPLE1` starts a complete Ripple I as an ordinary DOS program. The machine inside it runs its stock monitor, whose first version had booted 26 hours earlier. Its instructions run on the Ripple II's processor.
+
+| December 10 | What the Ripple I could do in there | Evidence |
+| --- | --- | --- |
+| 20:26 | Start its monitor, load a cassette record from a DOS file, add 21 + 21, and be stopped, stepped and patched. `Q` returns to DOS. | `36e5a347` |
+| 21:07 | Take interrupts and timer ticks. Boot AhiBasic from its original cassette records, load Lights Out, and save a listing as a new recording. | `ec75693e` |
+| 21:52 | Draw on its text and colour screens, use a disk of its own, and set up memory maps and a user mode, with programs of its own underneath. | `73bbf978` |
+
+**It doesn't find out.** A user program on RVM could always read which mode it was in, and that would have given the game away. The processor therefore gained one new feature bit. With it the host catches the question, and answers as a Ripple I would. [docs/arch/mmu.md](../docs/arch/mmu.md)
+
+**The manual was the test.** All 73 assembly listings from the owner's manual were typed into the hosted monitor, each on a disposable disk. Seventy finished and agreed with the standalone machine as far as each lesson could be compared. Two are endless loops, and gave the monitor back when they were stopped. The last one asks the machine what hardware it has, and reports the hosted profile. There is no network and no audio device in there, because those stay with the outer machine. [ripple-ii/HOSTED-BOOK.md](../ripple-ii/HOSTED-BOOK.md)
+
+**Checked for this archive.** The integration test was run once interpreted and once with the JIT, and passed both times: monitor, debug controls, interrupts, timer, AhiBasic, and a cassette saved and loaded again.
+
+Counted from the bottom, a program in the last lesson runs under a Ripple I supervisor, which runs as a DOS program, which runs on a virtual machine, which began as a reference for a processor made of Brainfuck.
+
+### Eight commands on a Rockwell
+
+At 22:22, while this addition was being written, the museum's repository received a BASIC listing and a cassette. The listing is a Brainfuck interpreter for the AIM-65, forty lines long. The cassette lasts twenty seconds. Both are in `external-programs/aim65/brainfuck`. `4f8e3606`
+
+- Loops are written with `(` and `)` in place of the square brackets.
+- A line of input that ends with `&` is continued on the next one. The whole program can have 255 characters, the longest string that the BASIC can hold.
+- The matching brackets are found once, before the run, and kept in a table. There are 128 cells, and loops can be 32 deep.
+- Letters are printed as capitals, so "Hello World!" comes out louder than it was written.
+
+It was run for this archive on an emulated 6502 with Rockwell's original BASIC ROM. `++++++++(>++++++++<-)>+.` printed A, the customary greeting printed `HELLO WORLD!` after fifteen seconds at the AIM's 1 MHz, and an open loop and a step off the tape were both refused politely.
+
+AhiBasic's example shelf has had a Brainfuck interpreter since December 2. The AIM-65 translator can't carry that one over, because it uses records, growing vectors and SELECT CASE, all of which are outside what the translator supports.
+
 ## Threads
 
 **42.** Mike's first native program returns 42. The Altair's notebook begins with "21 + 21 by hand", and its BASIC instructions suggest `PRINT 21+21`. The KIM-1's notebook teaches the same sum. The Ripple I's panel specification, its reference cassette and its manual all use the same sum, and Ripple II's README greets the visitor with `21 21 + .` in Forth. Nobody appears to have planned this, at first. [91acf3d0](https://github.com/Ahineya/rfl/commit/91acf3d03377ca7328c970bb866909c5eb0d2f06) · `64ff7467` · `0a191e5e` · `3e465394` · `8b33810f` · `e64bd434`
+
+By evening the sum had reached the second level. Under DOS, the hosted Ripple I loads the same cassette record, runs it, and stops with 002A in its register. `36e5a347`
 
 **The tube.** Mike's console credits its CRT treatment to Grave-Signal. The museum took the tube from Mike, and gave it to its exhibits. [65ae5159](https://github.com/Ahineya/rfl/commit/65ae5159f8f4257a12f2ab4ffa23b5e0a638c6ee) · [c9e362d5](https://github.com/Ahineya/rfl/commit/c9e362d52e5d35ff5e4f684cf4168639c9244d40) · `9eb3517f`
 
 **The operator's notebook.** It was made for the Altair, reused for the KIM-1 and then for the Ripple I. `64ff7467` · `3e465394` · `3699b9ad`
 
-**The cassette.** Decks were built for the AIM-65, shared with the Altair, and became the Ripple I's recorder. Ripple II reads its tapes. `2cb81a24` · `defb62aa` · `2b0f764b` · `e64bd434`
+**The cassette.** Decks were built for the AIM-65, shared with the Altair, and became the Ripple I's recorder. Ripple II reads its tapes, and a Ripple I running inside it loads and records them as files. `2cb81a24` · `defb62aa` · `2b0f764b` · `e64bd434` · `ec75693e`
 
 **The monks.** "All Hail the Code Monk" is a commit subject from August 12, 2025, on the day of the 32-register migration. It is the earliest occurrence in Braintease, and the author confirmed in December 2026 that the joke began there. [480de524](https://github.com/Ahineya/braintease/commit/480de524ab434dac860474958d1b6ee7466e15d1)
 
@@ -3352,6 +3423,74 @@ Every commit reachable from the local refs, once per repository. In RFL, + marks
 2026-12-10 01:53  403ba8db  Book: typeset the PDF
 2026-12-10 01:56  c162b694  Book: the FULL manual
 2026-12-10 02:17  e64bd434  Fork rOS for Ripple II and archive cassette records on its work disk
+````
+
+</details>
+
+<details>
+<summary>AhiBasic · 2026-12 · 11 commits</summary>
+
+````text
+2026-12-02 01:51  3d186aeb  Ahibasic
+2026-12-02 02:47  e6eada55  Sane basic dialect
+2026-12-02 15:25  c447a9be  More syntax extensions
+2026-12-02 21:12  6ff4550d  Really nice basic
+2026-12-03 00:20  cf388f84  More basic, reference, book
+2026-12-03 00:48  7af6a972  The book
+2026-12-03 01:25  644d77e6  Updates
+2026-12-03 02:56  a25fc24a  Enough for today :)
+2026-12-03 22:33  c4a60ab8  Funny additions
+2026-12-08 14:47  14c44165  AhiCardiac
+2026-12-08 19:51  1a1cb844  Translation
+````
+
+</details>
+
+<details>
+<summary>Mikuseum · 2026-12, after the survey · 2 commits</summary>
+
+````text
+2026-12-10 16:05  25843c3e  Give Ripple I protected BASIC cassettes and a notebook lesson
+2026-12-10 22:22  4f8e3606  Preserve the AIM-65 Brainfuck interpreter and cassette
+````
+
+</details>
+
+<details>
+<summary>Standalone RFL · 2026-12, after the survey · 1 commit</summary>
+
+````text
+2026-12-10 03:23  7f0f8f91  Merge Mischievous Mike's escape from the basics
+````
+
+</details>
+
+<details>
+<summary>Braintease · 2026-12, after the survey · 22 commits</summary>
+
+````text
+2026-12-10 02:41  8cb4db20  Bring the early Ripple C collection to the Ripple II DOS work disk
+2026-12-10 02:58  79ff1b92  Add the historical archive, continued to December 10, 2026
+2026-12-10 03:01  86cc8a55  Organize Ripple II applications and resolve commands through ROS.INI PATH
+2026-12-10 03:30  11a39bcc  Ripple II: add DOS file services and the NC two-panel file manager
+2026-12-10 03:31  382a981c  Archive: Mike escaped
+2026-12-10 03:34  ae66b789  Ripple II: keep Commander panels legible across terminal themes
+2026-12-10 03:40  f438b893  Ripple II: align Commander shortcuts below the complete function-key bar
+2026-12-10 04:03  6013f0ee  Ripple II: pass guest arguments and edit source in Rift from DOS and Commander
+2026-12-10 04:35  26bc344b  Ripple II: ship RedAs and LINK for guest assembly development
+2026-12-10 05:31  7c72d2e0  Ripple II: build AhiBasic in guest RedAs and run BASIC scripts from DOS
+2026-12-10 06:03  dabaa181  Ripple II: let BASIC rebuild itself with a guest build script
+2026-12-10 06:46  3718b2fd  Ripple II: bootstrap Oberon modules with guest RedAs
+2026-12-10 07:05  e2daf028  Ripple II: compile local variables and control flow for the Oberon walking room
+2026-12-10 07:25  fc808ec0  Ripple II: build graphical freight puzzle and compile part of OBC in Oberon
+2026-12-10 07:31  8b40185b  RVM: reacquire raw keyboard input after switching to graphics
+2026-12-10 07:50  deea3d7a  Ripple II: stream SokEvo levels from DOS files in Oberon
+2026-12-10 08:28  428caf56  Ripple II: guard guest arithmetic and calls, improve DOS, and separate Freight
+2026-12-10 16:05  8d56acb5  Ripple I: boot the shared AhiBasic interpreter from cassette
+2026-12-10 18:08  46f07abc  Ripple II: edit Brainfuck input at the cursor and interrupt loops
+2026-12-10 20:26  36e5a347  Ripple II: host the stock Ripple I monitor and cassette records under DOS
+2026-12-10 21:07  ec75693e  Ripple II: host IRQs and boot the original AhiBasic cassette under DOS
+2026-12-10 21:52  73bbf978  Run the Ripple I graphics, disk and inner-MMU lessons under rOS
 ````
 
 </details>

@@ -103,7 +103,7 @@ None of this slows your machine down. It has kept the habits of a creature that 
 
 **Part V** is the deep end. It is there when you want it.
 
-**Part VI** is about working at the machine: finding mistakes, repairing programs, and keeping them overnight. You can read it any time after Part III, and the sooner the better.
+**Part VI** is about working at the machine: finding mistakes, repairing programs, and keeping them overnight. You can read its first two chapters any time after Part III, and the sooner the better. The last one uses the disk, so read Chapter 19 first.
 
 Programs are printed as a table. The left-hand columns are what you type, and the right-hand columns are what it means. `LI T0, 6` in this kind of lettering is something the machine would recognise, or something you would type.
 
@@ -181,28 +181,39 @@ A line starts with a command, which says what you want. Some of the commands are
 
 Notice that the thing you will do most, writing, has the shortest command. That is the last time this panel will try to make your life easier.
 
-Let us go somewhere. Programs in this manual begin at offset `0200`. The table above turns that into lamps: `0000 0010 0000 0000`. You can leave out the zeros at the front:
+Let us go somewhere. Programs in this manual begin at offset `0200`. This is not two hundred, by the way. It is hexadecimal, and it is 512. If you went looking for two hundred in the lamps, you are in good company.
 
-```panel | Going to 0200
+The table above turns `0200` into lamps: `0000 0010 0000 0000`. You can leave out the zeros at the front. So press `10`, the command for going to an offset, and then a 1 and nine zeros:
+
+```panel | After Enter: we are at 0200
 10 1000000000 ⏎
 ```
 @expect code at=1:0200 cell=0 contents=0042
 
-One lamp is lit in Offset, in the second group. There is another `0042` here, because there is one everywhere.
+Two parts of the panel are telling you two different things:
+
+- **Offset** says where you are. All its lamps were dark before. Now one is lit, in the second group, and that is the number you pressed.
+- **Contents** says what the machine found there. It is `0042` again, the instruction that does nothing. You didn't put it there. Code memory was full of them when you switched on, and this is one of them.
+
+> Until you press Enter, Contents shows everything you have pressed, and that includes the command. So on the way here you will see an extra lamp, which belongs to the `10`. Don't let it worry you.
 
 ## cells-of | Four Cells at a Time
 
 An instruction is made of four cells. The first says what to do, and the other three say what to do it with. The Cell lamps show which of the four is in front of you: OP is the first, and then 1, 2 and 3.
 
-When you write a number, the panel moves on to the next cell by itself. After cell 3, it goes on to OP in the next instruction. Let us write the number 14, which is `1110`:
+When you write a number, the panel moves on to the next cell by itself. After cell 3, it goes on to OP in the next instruction. Let us write the number 14, which is `1110`. Press the command and the number, but leave Enter alone for a moment:
 
-```panel | One cell written
-0 1110 ⏎
+```panel | Fourteen, not written yet
+0 1110
 ```
 @continue
-@expect code at=1:0200 cell=1 contents=0000
+@expect code entry at=1:0200 cell=0 contents=000E
 
-The machine doesn't show you what you have written. It shows you what is in the *next* place, because that is where you are now. This catches everybody once.
+There is your number, in the last group of Contents. The `0` in front of it is the command, and doesn't light anything. This is the time to check that the lamps say what you meant.
+
+Now press Enter. The 14 is written in OP, the Cell lamp moves on to 1, and Contents goes dark.
+
+Nothing has been lost. The machine doesn't show you what you have written. It shows you what is in the *next* place, because that is where you are now, and there is a 0 there. This catches everybody once.
 
 If you want to leave a cell as it is, press Enter by itself, and the panel moves on without changing anything. That is also how you read through a program to see what is there.
 
@@ -268,7 +279,7 @@ We are still where we were. The lamp goes out when you press the next key. It li
 - the number is too large for a cell, or too large for an OP, which must be less than 256
 - the place doesn't exist
 - you ask it to run data
-- you ask it to continue, or press STEP, and nothing has been stopped.
+- you ask it to continue, or press STEP, which we are coming to, and nothing has been stopped.
 
 It does not say which. The Institute has had letters about this.
 
@@ -314,29 +325,6 @@ The program doesn't know that this has happened. You could look around, or chang
 
 RESET doesn't touch your program. It is still where you put it. Only switching off the machine makes it forget.
 
-## switch | The Switch
-
-There is one thing on the panel that we have not mentioned. It is at the top, on the left, and it has two positions: PANEL and TERMINAL.
-
-We thought it best not to bring it up before now.
-
-If the 42 is still in your lamps, or you feel like putting it back there, do this:
-
-```panel | The other way
-TERMINAL
-> D 3:0105
-```
-@continue The answer
-@expect dark
-
-The lamps have gone out, and the keys have stopped working. And on the terminal, the machine has told you its name and is waiting for you to type. With letters. On a keyboard. With a Backspace.
-
-It is the same machine, and it is in the same place. The panel was looking at `3:0105`, so the terminal is, too. We asked to see what was there, and it said `002A`, without making us count anything.
-
-You can turn the switch back whenever you like, and both sides will always agree about where you are. Your programs don't care which way it points. They can use the terminal and the screens in either position.
-
-The rest of this manual is written for the terminal. But it is worth remembering that you can do all of it from here. Everything in this book, the pictures and the interrupts and the two programs at once, could be put in with three keys. People used to do it. Some of them were even cheerful.
-
 ## panel-card | The Panel on One Page
 
 Most significant lamp on the left. Zeros at the front of a number make no difference, and no number at all means 0.
@@ -375,6 +363,31 @@ The registers of a stopped program are in data bank 3, from `0100` to `011F`, in
 # 3 | The Terminal Side
 
 @epigraph I had not realised how tired my finger was. -- owner, on turning the switch
+
+## switch | The Switch
+
+There is one thing on the front panel that we have not mentioned. It is at the top, on the left, and it has two positions: PANEL and TERMINAL.
+
+We thought it best not to bring it up before now.
+
+> No panel? Then you have been on the right side all along. Go on to the monitor.
+
+If the 42 is still in your lamps, or you feel like putting it back there, do this:
+
+```panel | The other way
+TERMINAL
+> D 3:0105
+```
+@continue The answer
+@expect dark
+
+The lamps have gone out, and the keys have stopped working. And on the terminal, the machine has told you its name and is waiting for you to type. With letters. On a keyboard. With a Backspace.
+
+It is the same machine, and it is in the same place. The panel was looking at `3:0105`, so the terminal is, too. We asked to see what was there, and it said `002A`, without making us count anything.
+
+You can turn the switch back whenever you like, and both sides will always agree about where you are. Your programs don't care which way it points. They can use the terminal and the screens in either position.
+
+The rest of this manual is written for the terminal. But it is worth remembering that you can do all of it from the panel. Everything in this book, the pictures and the interrupts and the two programs at once, could be put in with three keys. People used to do it. Some of them were even cheerful.
 
 ## on | The Monitor
 
@@ -840,13 +853,13 @@ What happens when you add one to 65,535? There is no room for a seventeenth bit,
 
 You have not been introduced to these instructions yet. Read the right-hand column and trust it for now. Every listing in this manual has a comment on every line, because a program at this level says *how* and never says *why*.
 
-The last one is BRK, which you met in Chapter 3. Type `REGS` when the program stops, and you will see all the registers exactly as it left them. The panel under each listing shows the ones worth looking at.
+The last one is BRK, which you met in Chapter 3. Type `REGS` when the program stops, and you will see all the registers exactly as it left them. The table under each listing, called *After the run*, shows the ones worth looking at.
 
 This is called **wrapping**, and it works like the mileage counter in a car: after all nines come all zeros, and if you drive backwards from zero you get all nines. The machine does not stop or complain, and it does not leave a note. If a result might not fit, checking is your job. Chapter 8 shows how to notice, and how to use two cells for numbers that need them.
 
 ## negative | Below Zero
 
-Look at `T1` in the panel above. Zero minus one gave 65,535, or `FFFF`. The last column says −1. Both are right.
+Look at `T1` in the table above. Zero minus one gave 65,535, or `FFFF`. The last column says −1. Both are right.
 
 Here is the idea. If adding 1 to `FFFF` gives zero, then `FFFF` is behaving exactly as −1 should. So let us agree to call it −1. In the same way `FFFE` is −2, `FFFD` is −3, and so on down. Nothing in the machine has changed. We have only decided to read the upper half of the numbers differently:
 
@@ -1065,7 +1078,7 @@ To try it, select `I 1:0200` at the monitor and type each row after a `W`. You c
 
 The program stops at the BRK. `REGS` shows `T2=002A`, which is 42. Then type `C`, for "continue", and the RET takes you back to the monitor.
 
-Every other listing in this manual has its cells in a single column, to save space. They are the same four numbers, and you can type in anything in the book. There is a blank sheet at the back of the manual, and you have our permission to photocopy it.
+Most of the listings in this manual have their cells in a single column, to save space. They are the same four numbers, and you can type in anything in the book. There is a blank sheet at the back of the manual, and you have our permission to photocopy it.
 
 >* Write the register numbers in hex from the start. `T0` is `0F`, `A0` is `07`, `S0` is `17`. After a page or two you will know the common ones the way you know your own telephone number.
 
@@ -2025,26 +2038,26 @@ This arrangement is called **memory-mapped input and output**. It means the proc
 
 | Cell | Hex | What it is | Store | Load | Chapter |
 | --- | --- | --- | --- | --- | --- |
-| 0 | `0000` | Terminal output | prints a character | always 0 | 13 |
-| 1 | `0001` | Terminal ready | ignored | 1 when it can print | 13 |
-| 2 | `0002` | Terminal input | ignored | takes the next character | 13 |
-| 3 | `0003` | Terminal waiting | ignored | 1 if a character is waiting | 13 |
-| 4 | `0004` | Random number | ignored | a new number every time | 14 |
-| 5 | `0005` | Random seed | sets the seed | half of where it has got to | 14 |
-| 6 | `0006` | Screen mode | chooses the mode | the mode | 15, 16 |
-| 7 | `0007` | Screen status | ignored | 1 for ready, plus 2 for shown | 15 |
-| 8 | `0008` | Screen control | 1 turns on, 2 clears the text | 1 if it is on | 15 |
-| 9 | `0009` | Show the screen | anything but 0 shows it | always 0 | 15, 16 |
+| 0 | `0000` | Terminal output | prints a character | always 0 | 15 |
+| 1 | `0001` | Terminal ready | ignored | 1 when it can print | 15 |
+| 2 | `0002` | Terminal input | ignored | takes the next character | 15 |
+| 3 | `0003` | Terminal waiting | ignored | 1 if a character is waiting | 15 |
+| 4 | `0004` | Random number | ignored | a new number every time | 16 |
+| 5 | `0005` | Random seed | sets the seed | half of where it has got to | 16 |
+| 6 | `0006` | Screen mode | chooses the mode | the mode | 17, 18 |
+| 7 | `0007` | Screen status | ignored | 1 for ready, plus 2 for shown | 17 |
+| 8 | `0008` | Screen control | 1 turns on, 2 clears the text | 1 if it is on | 17 |
+| 9 | `0009` | Show the screen | anything but 0 shows it | always 0 | 17, 18 |
 | 10 | `000A` | Arithmetic unit | see the supplement | 1 | |
 | 11 | `000B` | Front panel | for the monitor only | 0 while your program runs | |
 | 12 to 15 | `000C` to `000F` | Not connected | ignored | always 0 | |
-| 16 | `0010` | Picture size | sets the size | the size | 16 |
-| 17 | `0011` | Disk block | chooses a block | always 0 | 17 |
-| 18 | `0012` | Disk position | chooses a position | always 0 | 17 |
-| 19 | `0013` | Disk data | writes a cell | reads a cell | 17 |
-| 20 | `0014` | Disk control | commits | the state of things | 17 |
-| 21 to 26 | `0015` to `001A` | Interrupts | | | 20 |
-| 27 to 31 | `001B` to `001F` | The mailbox | | | 18 |
+| 16 | `0010` | Picture size | sets the size | the size | 18 |
+| 17 | `0011` | Disk block | chooses a block | always 0 | 19 |
+| 18 | `0012` | Disk position | chooses a position | always 0 | 19 |
+| 19 | `0013` | Disk data | writes a cell | reads a cell | 19 |
+| 20 | `0014` | Disk control | commits | the state of things | 19 |
+| 21 to 26 | `0015` to `001A` | Interrupts | | | 22 |
+| 27 to 31 | `001B` to `001F` | The mailbox | | | 20 |
 
 Straight after them, from cell 32 to cell 1031, come the thousand cells of the text screen. Those *are* memory. They remember what you put there, and Chapter 17 turns them into a picture. After that, from cell 1032, come the monitor's own belongings. Leave those alone.
 
@@ -2137,7 +2150,7 @@ last:   DEC  SP           ; (last used place)
 @output "48879"
 @after SP=0
 
-This was the last exercise in Chapter 10, so if you did it, compare notes. There is no special case for zero, and no code to suppress leading zeros. Both come out right by themselves, which is the sort of thing that makes people fond of recursion.
+This was one of the exercises in Chapter 10, so if you did it, compare notes. There is no special case for zero, and no code to suppress leading zeros. Both come out right by themselves, which is the sort of thing that makes people fond of recursion.
 
 Hexadecimal is easier, because each digit is exactly four bits. Shift the digit you want to the bottom, cut off the rest, and look up its character in a table:
 
@@ -3346,7 +3359,7 @@ The alternative is a doorbell. You get on with your work. When the bell rings, y
 
 The important part is *exactly where you were*. The interrupted program did not ask for this, and it was not consulted. When it carries on, every register must hold what it held before. Done properly, it never finds out.
 
-## controller | The Doorbell Panel
+## controller | The Doorbells
 
 Six of the magic cells from Chapter 14 look after interrupts:
 
@@ -3363,7 +3376,7 @@ The monitor has a handler of its own, which answers politely and does nothing. Y
 
 There are sixteen bells. Number 1, whose bit is worth 2, belongs to the timer, and has the next chapter to itself. The others ring only when a program rings them, by storing the bit in cell 21. Number 0, whose bit is worth 1, is the one set aside for that.
 
-Between any two instructions, the processor glances at the panel. If a bell is ringing, and it is enabled, and no handler is already at work, this is what happens:
+Between any two instructions, the processor listens for a bell. If a bell is ringing, and it is enabled, and no handler is already at work, this is what happens:
 
 1. It picks the lowest numbered bell, and stops it ringing.
 2. It makes a private note of `PC`, `PCB`, the enabled bells, `SB`, `SP` and `FP`.
@@ -4397,6 +4410,14 @@ Each of these is a little cleverer than the one before, and needs the one before
 
 Break off the tab on that cassette. Write BOOT on the label, and underline it.
 
+## keeping-exercises | Exercises
+
+1. Write a saver and a loader for data: 1,024 cells from `D 1:0000`.
+2. Give the saver a block number in `A0`, and use the trick with `3:0107` from Chapter 27 to set it. What has to change at the start?
+3. Put the saver itself on the disk, in another block, so that only the loader has to come from the tape.
+4. Can you make the loader shorter than sixteen instructions? We got it down to eleven, by keeping the program in a different block. A little thought will show which one, and why.
+5. Write a program that you would miss if it were gone. Save it twice.
+
 ## dayone | Where to Go from Here
 
 That is the end of the manual. The rest is tables.
@@ -4406,14 +4427,6 @@ You have a machine, and you know all of it. There is no part that has been left 
 What you do with it is your own affair. You could write a game, or a better monitor. You could teach it to understand a simpler language, so that other people needn't learn this one. You could do 21 and 21 again, for old times' sake. It will still be 42, and it will still have been quicker in your head.
 
 It was never about the answer.
-
-## keeping-exercises | Exercises
-
-1. Write a saver and a loader for data: 1,024 cells from `D 1:0000`.
-2. Give the saver a block number in `A0`, and use the trick with `3:0107` from Chapter 27 to set it. What has to change at the start?
-3. Put the saver itself on the disk, in another block, so that only the loader has to come from the tape.
-4. Can you make the loader shorter than sixteen instructions? We got it down to eleven, by keeping the program in a different block. A little thought will show which one, and why.
-5. Write a program that you would miss if it were gone. Save it twice.
 
 # Part VII | At the Back
 
