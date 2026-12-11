@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its channel 1 timer test. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 8237A DMA register test and refresh setup. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -149,8 +149,9 @@ from tape memory.
 The same `--bios` replay resumes from the verified checksum checkpoint. The
 BIOS disables DMA, configures 8253 channel 1 for binary mode 2 with low-byte
 access, and polls its latched count. The OR loop reaches `FFh`, the AND loop
-reaches zero, and the BIOS programs the refresh count `12h`. The run pauses
-at the pending DMA master-clear write to port `0Dh` with `CS:IP=F000:E119`.
+reaches zero, and the BIOS programs the refresh count `12h`. The replay checks this state
+at the pending DMA master-clear write to port `0Dh` with `CS:IP=F000:E119`,
+then services the write and resumes the same machine.
 [IBM POST listing](https://www.minuszerodegrees.net/manuals/IBM/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=199)
 
 Brainfuck prepares port reads just as it prepares writes. Plain BF stops at
@@ -163,7 +164,24 @@ latching, and deferred reload. At port hooks the motherboard advances the
 counter using the elapsed nominal 8088 instruction clocks on tape. Four
 CPU clocks make one timer tick. This replay uses the timing of the supported
 timer-test instruction forms. Prefetch and per-bus-cycle timing remain open.
-DMA behavior starts after the pending request. [Intel 8253 data sheet](https://datasheet.lcsc.com/datasheet/pdf/8183a3872317c3c0684882d5099c342c.pdf#page=7)
+[Intel 8253 data sheet](https://datasheet.lcsc.com/datasheet/pdf/8183a3872317c3c0684882d5099c342c.pdf#page=7)
+
+## Replay the 8237A DMA register test
+
+After the timer checkpoint, the same `--bios` replay resumes the Brainfuck
+machine with its timer state intact. The [8237A model](dma.rs) holds each
+channel's base and current address and count words. Its shared first/last
+flip-flop selects the low or high byte for each register access. The model
+also handles the master clear, byte-pointer clear, command, mode, and
+single-channel mask writes used by the replay. [Intel 8237A data sheet](https://pdos.csail.mit.edu/6.1810/2018/readings/hardware/8237A.pdf#page=9)
+
+The April 1981 ROM writes and reads back `FFFFh` in all eight channel
+address/count registers. After the last `INC DX`, ZF is clear. `NOT AL`
+preserves it, so the following `JZ` falls through after one pattern pass.
+The BIOS programs channel 0 for auto-initialized refresh, unmasks it, and
+reaches `F000:E158`. The check verifies the port trace and the controller's
+resulting register state. DMA bus transfers and memory refresh are still open.
+[IBM DMA test listing](https://www.minuszerodegrees.net/manuals/IBM/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=200) · [Intel 8086/8088 instruction reference](https://www.inf.pucrs.br/~calazans/undergrad/orgcomp_EC/mat_microproc/intel-8086_family_Users_Manual.pdf#page=53)
 
 ## Who executes what
 

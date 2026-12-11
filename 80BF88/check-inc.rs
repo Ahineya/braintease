@@ -1,3 +1,4 @@
+mod dma;
 mod pit;
 
 use bf_wasm::engine::{Machine, Program, Stop};
@@ -1061,20 +1062,31 @@ fn execute_device_io(
     core: Core,
     ram: &Ram,
     dispatch_budget: u64,
-    mut service: impl FnMut(PortAccess, u16) -> Result<PortReply>,
+    service: impl FnMut(PortAccess, u16) -> Result<PortReply>,
 ) -> Result<Machine> {
     let mut machine = Machine::new(tape_size(ram))?;
     initialize(machine.tape_mut(), core, ram);
+    resume_device_io(program, &mut machine, dispatch_budget, service)?;
+    Ok(machine)
+}
+
+fn resume_device_io(
+    program: &Program,
+    machine: &mut Machine,
+    dispatch_budget: u64,
+    mut service: impl FnMut(PortAccess, u16) -> Result<PortReply>,
+) -> Result<()> {
+    let start = machine.dispatches();
     loop {
-        let remaining = dispatch_budget.saturating_sub(machine.dispatches());
+        let remaining = dispatch_budget.saturating_sub(machine.dispatches() - start);
         let access = match machine.run(program, remaining)? {
             Stop::Hook(b'!') if machine.pointer() == 0 && machine.read_cell(STATUS) == 3 => {
                 PortAccess::Write(port_write(|index| machine.read_cell(index))?)
             }
             Stop::Hook(b'?') if machine.pointer() == 0 && machine.read_cell(STATUS) == 4 => {
-                PortAccess::Read(port_number(&machine)?)
+                PortAccess::Read(port_number(machine)?)
             }
-            Stop::Halted if machine.pointer() == 0 => return Ok(machine),
+            Stop::Halted if machine.pointer() == 0 => return Ok(()),
             stop => {
                 return Err(format!(
                     "unexpected device-run stop {stop:?} at cell {}",
@@ -1087,7 +1099,7 @@ fn execute_device_io(
         match service(access, machine.read_cell(CPU_CLOCK))? {
             PortReply::Complete if !is_read => {}
             PortReply::Input(byte) if is_read => machine.write_cell(PORT_VALUE, u16::from(byte)),
-            PortReply::Stop => return Ok(machine),
+            PortReply::Stop => return Ok(()),
             _ => return Err("device response does not match port request".into()),
         }
     }
@@ -1556,47 +1568,283 @@ fn check_pit_latch() -> Result<()> {
     Ok(())
 }
 
+struct TimerClock {
+    channel: pit::Channel1,
+    previous_clock: u16,
+    phase: u32,
+}
+
+impl TimerClock {
+    fn new(clock: u16) -> Self {
+        Self {
+            channel: pit::Channel1::default(),
+            previous_clock: clock,
+            phase: u32::from(clock % 4),
+        }
+    }
+
+    fn advance(&mut self, clock: u16) {
+        // The PIT input is one quarter of the CPU clock, including the
+        // fractional tick between requests and the 16-bit clock wrap.
+        self.phase += u32::from(clock.wrapping_sub(self.previous_clock));
+        self.previous_clock = clock;
+        self.channel.advance(self.phase / 4);
+        self.phase %= 4;
+    }
+}
+
+fn check_dma_registers() -> Result<()> {
+    let mut dma = dma::Controller::default();
+    dma.write(0x00, 0x34)?;
+    dma.write(0x02, 0x12)?;
+    // The second access selects high byte even on another channel.
+    assert_eq!(dma.read(0x00)?, 0x34);
+    assert_eq!(dma.read(0x02)?, 0x12);
+    dma.write(0x01, 0xAB)?;
+    dma.write(0x0B, 0x58)?;
+    dma.write(0x01, 0xCD)?;
+    assert_eq!(
+        dma.channels()[0].count,
+        dma::Register {
+            base: 0xCDAB,
+            current: 0xCDAB
+        }
+    );
+    assert_eq!(
+        dma.channels()[1].address,
+        dma::Register {
+            base: 0x1200,
+            current: 0x1200
+        }
+    );
+
+    dma.write(0x08, 0x04)?;
+    dma.write(0x0A, 0x02)?;
+    assert_eq!(dma.command(), 0x04);
+    assert_eq!(dma.mask(), 0x0B);
+    dma.write(0x0A, 0x06)?;
+    assert_eq!(dma.mask(), 0x0F);
+    dma.write(0x0A, 0x00)?;
+    assert_eq!(dma.read(0x01)?, 0xAB);
+    assert_eq!(dma.read(0x01)?, 0xCD);
+    assert_eq!(dma.read(0x01)?, 0xAB);
+    dma.write(0x0C, 0)?;
+    assert_eq!(dma.read(0x01)?, 0xAB);
+    dma.write(0x0D, 0x12)?;
+    assert_eq!(dma.command(), 0);
+    assert_eq!(dma.mask(), 0x0F);
+    assert_eq!(
+        dma.read(0x01)?,
+        0xAB,
+        "master clear resets the pointer and keeps the count"
+    );
+    assert_eq!(dma.read(0x01)?, 0xCD);
+    Ok(())
+}
+
+fn check_dma_instructions(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    for (bx, ax, flags) in [(0x8000, 1, 0xFA16), (0, 1, 0xF297)] {
+        let test = Snapshot {
+            regs: Registers {
+                bx,
+                ax,
+                flags: 0xF202,
+                ..Registers::default()
+            },
+            ram: vec![],
+            queue: vec![0x3B, 0xD8],
+        };
+        assert_eq!(
+            run(&test, false)?,
+            Outcome {
+                regs: Registers {
+                    flags,
+                    ip: 2,
+                    ..test.regs
+                },
+                queue: vec![],
+                status: 1,
+            }
+        );
+    }
+    let invert = Snapshot {
+        regs: Registers {
+            ax: 0xA5FF,
+            flags: 0xF293,
+            ..Registers::default()
+        },
+        ram: vec![],
+        queue: vec![0xF6, 0xD0],
+    };
+    assert_eq!(
+        run(&invert, false)?,
+        Outcome {
+            regs: Registers {
+                ax: 0xA500,
+                ip: 2,
+                ..invert.regs
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    let increment = Snapshot {
+        regs: Registers {
+            dx: 0xFFFF,
+            flags: 0xF203,
+            ..Registers::default()
+        },
+        ram: vec![],
+        queue: vec![0x42],
+    };
+    assert_eq!(
+        run(&increment, false)?,
+        Outcome {
+            regs: Registers {
+                dx: 0,
+                flags: 0xF257,
+                ip: 1,
+                ..increment.regs
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    Ok(())
+}
+
+fn check_bios_dma(
+    program: &Program,
+    machine: &mut Machine,
+    ram: &Ram,
+    timer: &mut TimerClock,
+    dma: &mut dma::Controller,
+) -> Result<()> {
+    let pending = port_write(|index| machine.read_cell(index))?;
+    assert_eq!(
+        pending,
+        PortWrite {
+            port: 0x0D,
+            value: 0x12
+        }
+    );
+    dma.write(pending.port, pending.value)?;
+
+    // After master clear: five setup instructions, eight ten-instruction
+    // register checks, NOT and JZ, then fourteen configuration instructions.
+    const DMA_INSTRUCTIONS: u16 = 5 + 8 * 10 + 2 + 14;
+    machine.write_cell(STEP_COUNT, DMA_INSTRUCTIONS);
+    let mut writes = Vec::new();
+    let mut reads = Vec::new();
+    resume_device_io(program, machine, STEP_BUDGET, |access, clock| {
+        timer.advance(clock);
+        match access {
+            PortAccess::Write(event) => {
+                dma.write(event.port, event.value)?;
+                writes.push((event.port, event.value));
+                Ok(PortReply::Complete)
+            }
+            PortAccess::Read(port) => {
+                let value = dma.read(port)?;
+                reads.push((port, value));
+                Ok(PortReply::Input(value))
+            }
+        }
+    })?;
+    let register_bytes: Vec<_> = (0..8).flat_map(|port| [(port, 0xFF); 2]).collect();
+    assert_eq!(reads, register_bytes);
+    let mut expected_writes = register_bytes;
+    expected_writes.extend([
+        (0x01, 0xFF),
+        (0x01, 0xFF),
+        (0x0B, 0x58),
+        (0x08, 0),
+        (0x0A, 0),
+        (0x0B, 0x41),
+        (0x0B, 0x42),
+        (0x0B, 0x43),
+    ]);
+    assert_eq!(writes, expected_writes);
+    assert_eq!(dma.command(), 0);
+    assert_eq!(dma.mask(), 0x0E);
+    for (channel, mode) in dma.channels().iter().zip([0x58, 0x40, 0x40, 0x40]) {
+        assert_eq!(
+            channel.address,
+            dma::Register {
+                base: 0xFFFF,
+                current: 0xFFFF
+            }
+        );
+        assert_eq!(
+            channel.count,
+            dma::Register {
+                base: 0xFFFF,
+                current: 0xFFFF
+            }
+        );
+        assert_eq!(channel.mode, mode);
+    }
+    let tape = machine.tape();
+    assert_eq!(tape[STEP_COUNT], 0);
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0xFF43,
+                bx: 0xFFFF,
+                cx: 0,
+                dx: 8,
+                cs: 0xF000,
+                ss: 0xF000,
+                sp: 0xE018,
+                ip: 0xE158,
+                flags: 0xF002,
+                ..Registers::default()
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    verify_ram(tape, ram);
+    verify_unseeded_ram(tape, ram);
+    println!("PASS: BIOS verified eight DMA registers, enabled channel 0 for refresh, and reached F000:E158");
+    Ok(())
+}
+
 fn check_bios_timer(program: &Program, mut core: Core, ram: &Ram) -> Result<()> {
     // Resume at the already-verified checksum exit. Timer 1 has not yet been
     // programmed, and the initial port writes did not touch it.
     core[STEP_COUNT] = 4096;
-    let mut clock = core[CPU_CLOCK];
-    let mut phase = u32::from(clock % 4);
-    let mut timer = pit::Channel1::default();
+    let mut timer = TimerClock::new(core[CPU_CLOCK]);
+    let mut dma = dma::Controller::default();
     let mut counts_written = Vec::new();
     let mut samples = [Vec::new(), Vec::new()];
-    let mut dma_disabled = false;
     let mut machine = execute_device_io(program, core, ram, 600_000_000, |access, new_clock| {
-        // The PIT input is one quarter of the CPU clock. Keep the sub-tick
-        // phase between requests, including across the 16-bit clock wrap.
-        phase += u32::from(new_clock.wrapping_sub(clock));
-        clock = new_clock;
-        timer.advance(phase / 4);
-        phase %= 4;
+        timer.advance(new_clock);
         match access {
             PortAccess::Write(PortWrite {
                 port: 0x08,
                 value: 0x04,
             }) => {
-                dma_disabled = true;
+                dma.write(0x08, 0x04)?;
                 Ok(PortReply::Complete)
             }
             PortAccess::Write(PortWrite { port: 0x43, value }) => {
-                assert!(dma_disabled);
-                timer.control(value)?;
+                assert_eq!(dma.command() & 4, 4);
+                timer.channel.control(value)?;
                 Ok(PortReply::Complete)
             }
             PortAccess::Write(PortWrite { port: 0x41, value }) => {
                 counts_written.push(value);
-                timer.write_low(value)?;
+                timer.channel.write_low(value)?;
                 Ok(PortReply::Complete)
             }
             PortAccess::Read(0x41) if (1..=2).contains(&counts_written.len()) => {
-                let value = timer.read_low()?;
+                let value = timer.channel.read_low()?;
                 samples[counts_written.len() - 1].push(value);
                 Ok(PortReply::Input(value))
             }
-            // Stop at the DMA master-clear request, leaving it for a DMA model.
+            // Observe the timer checkpoint before delivering DMA master clear.
             PortAccess::Write(PortWrite {
                 port: 0x0D,
                 value: 0x12,
@@ -1644,7 +1892,7 @@ fn check_bios_timer(program: &Program, mut core: Core, ram: &Ram) -> Result<()> 
     verify_ram(tape, ram);
     verify_unseeded_ram(tape, ram);
     println!("PASS: BIOS timer 1 OR/AND tests ({} and {} reads), refresh count 12h, DMA reset pending at F000:E119", samples[0].len(), samples[1].len());
-    Ok(())
+    check_bios_dma(program, &mut machine, ram, &mut timer, &mut dma)
 }
 
 fn main() -> Result<()> {
@@ -1675,6 +1923,7 @@ fn main() -> Result<()> {
     check_backward_jump(run_literal)?;
     check_reset_instructions(run_literal)?;
     check_setup_arithmetic(run_literal)?;
+    check_dma_instructions(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
         .iter()
@@ -1708,6 +1957,7 @@ fn main() -> Result<()> {
     check_backward_jump(run_inc)?;
     check_reset_instructions(run_inc)?;
     check_setup_arithmetic(run_inc)?;
+    check_dma_instructions(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
@@ -1743,6 +1993,8 @@ fn main() -> Result<()> {
     check_port_output(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_port_input(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_pit_latch()?;
+    check_dma_registers()?;
+    println!("PASS: 8237A shared byte flip-flop, register data, masks and master clear");
     println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");
     println!("PASS: plain BF stops at OUT and the device adapter delivers each port write once");
     let optimized_batch = Program::parse(&run_source, true, false)?;
