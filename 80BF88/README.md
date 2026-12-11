@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the 16 KiB onboard RAM pattern test, including the keyboard reset reply through IRQ1. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the 16 KiB onboard RAM pattern test and the system timer test on IRQ0. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -258,6 +258,23 @@ pass, counts 81,920 reads from the 8255A parity-status port, and checks the
 RAM boundary byte and ROM. The PPI supplies inactive parity-error pins for
 this replay. The last pass leaves the bank zeroed. The ROM returns through
 its dummy stack and takes the success branch to `F000:E1F2`.
+
+## Replay the PIC mask and system timer tests
+
+From `F000:E1F2`, the BIOS installs the NMI and Print Screen vectors, writes
+and reads back PIC masks `00h` and `FFh`, and sets all eight hardware IRQ
+vectors to its temporary handler. It enables CPU interrupts with all PIC
+inputs masked and sees no IRQ during two complete 65,536-iteration waits.
+The checker verifies the vector words on tape and observes the branch to
+`F000:E285`. [IBM 8259 POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=199)
+
+The ROM then programs [PIT channel 0](pit.rs) for binary mode 0. The model
+loads the count on the next PIT tick, then raises OUT at terminal count.
+The short count `16h` produces IRQ0, and the 8259A returns vector `08h`.
+The ROM's temporary handler masks interrupts, sends EOI, and returns.
+The longer count `FFh` stays quiet throughout the second wait. The checker
+verifies both cases, the interrupt frame on tape, and the final jump to
+`F000:E2EC`. [IBM 8253 POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=200) · [Intel 8253 mode 0](https://bitsavers.trailing-edge.com/components/intel/_dataBooks/1979_Intel_Peripheral_Design_Handbook.pdf#page=49)
 
 ## Who executes what
 

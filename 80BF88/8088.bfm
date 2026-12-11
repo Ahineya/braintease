@@ -26,7 +26,7 @@
 #define PORT_LOW 18
 #define PORT_HIGH 19
 #define PORT_VALUE 20
-#define CS_OVERRIDE 21
+#define SEGMENT_OVERRIDE 21
 #define PREFIX_PENDING 22
 #define CPU_CLOCK 23
 #define CPU_CLOCK_HIGH 24
@@ -380,8 +380,8 @@
 }
 #define select_data_segment {
     @copy_word(#L_DS, #L_DATA_SEGMENT)
-    @copy(#CS_OVERRIDE, #CONTROL_TMP, #DECODE_TMP)
-    @take_if_set(#CONTROL_TMP, @copy_word(#L_CS, #L_DATA_SEGMENT))
+    @decode_byte(#SEGMENT_OVERRIDE, 1, @copy_word(#L_CS, #L_DATA_SEGMENT))
+    @decode_byte(#SEGMENT_OVERRIDE, 2, @copy_word(#L_ES, #L_DATA_SEGMENT))
 }
 #define read_cmp_operands {
     @fetch_word(#L_OPERAND)
@@ -457,21 +457,23 @@
     @pack_byte(first, reg) @unpack_byte(0, #L_OPERAND)
     @compare_operands(7, 0, 1)
 }
-#define add_al_bit {
-    @move(#L_AX, #L_TOTAL)
+#define add_operand_bit(reg) {
+    @move(reg, #L_TOTAL)
     @move(#L_OPERAND, #L_TOTAL)
-    @sum_bit(#L_AX)
+    @sum_bit(reg)
 }
-#define add_al_operand {
+#define add_register_operand(reg, sign_row, upper_bits, rows_to_zf) {
     @next(#CORE_HEADER)
-    {repeat(4, @add_al_bit @carry_to_next_row)}
+    {repeat(4, @add_operand_bit(reg) @carry_to_next_row)}
     @lane(#L_FLAGS, @clear) @copy(#L_TOTAL, #L_FLAGS, #L_COPY_TMP)
-    {repeat(3, @add_al_bit @carry_to_next_row)}
+    {repeat(3, @add_operand_bit(reg) @carry_to_next_row)}
+    {repeat(upper_bits, @add_operand_bit(reg) @carry_to_next_row)}
     @copy(#L_TOTAL, #L_AUX, #L_COPY_TMP)
-    @add_al_bit
-    @set_arithmetic_carry(7, @next(0), +)
-    @finish_arithmetic(#L_AX, 7, 0, 1)
+    @add_operand_bit(reg)
+    @set_arithmetic_carry(sign_row, @next(0), +)
+    @finish_arithmetic(reg, sign_row, upper_bits, rows_to_zf)
 }
+#define add_al_operand @add_register_operand(#L_AX, 7, 0, 1)
 
 #define add_al_from_bx {
     @select_data_segment
@@ -550,7 +552,7 @@
     @clear_word(#L_OPERAND)
     @flush_queue
 }
-#define apply_relative_byte {
+#define unpack_signed_byte {
     @unpack_byte(0, #L_OPERAND)
     @next(#CORE_HEADER) @nextwords(7)
     @copy(#L_OPERAND, #L_TEST, #L_COPY_TMP)
@@ -558,8 +560,8 @@
         {repeat(8, @nextword @lane(#L_OPERAND, +))} @prevwords(8)
     )
     @prevwords(7) @prev(#CORE_HEADER)
-    @apply_relative_word
 }
+#define apply_relative_byte @unpack_signed_byte @apply_relative_word
 #define call_near {
     @fetch_word(#L_OPERAND)
     @push_word(#L_IP)
@@ -736,8 +738,8 @@
     @at_row(0, @lane(#L_FLAGS, @clear))
     @at_row(11, @lane(#L_FLAGS, @clear))
 }
-#define xor_register_byte(first) {
-    @clear_byte(#L_AX, first)
+#define xor_register_byte(reg, first) {
+    @clear_byte(reg, first)
     @clear_logic_flags
     @result_byte_flags(#L_OPERAND)
 }
@@ -766,6 +768,12 @@
 #define store_al {
     @pack_byte(0, #L_AX) @write_segmented_byte(#L_ES, #L_DI)
     @advance_string_index(#L_DI)
+}
+#define store_ax {
+    @copy_word(#L_DI, #L_OPERAND)
+    @write_word(#L_ES, #L_OPERAND, #L_AX)
+    @clear_word(#L_OPERAND)
+    @advance_string_index(#L_DI) @advance_string_index(#L_DI)
 }
 #define load_al {
     @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_SI)
@@ -927,10 +935,16 @@
         )
     )
 }
+#define store_immediate_word(clocks) {
+    @fetch_word(#L_IMMEDIATE) @store_word_operand @charge_clocks(clocks) @retire
+}
 #define mov_word_immediate {
-    @fetch @decode_byte(#DATA_BYTE, 0x07,
-        @copy_word(#L_BX, #L_OPERAND) @fetch_word(#L_IMMEDIATE)
-        @store_word_operand @charge_clocks(19) @retire
+    @read_modrm(2)
+    @decode_byte(#DATA_BYTE, 0,
+        @decode_byte(#REG_FIELD, 0,
+            @decode_byte(#RM_FIELD, 6, @fetch_word(#L_OPERAND) @store_immediate_word(20))
+            @decode_byte(#RM_FIELD, 7, @copy_word(#L_BX, #L_OPERAND) @store_immediate_word(19))
+        )
     )
 }
 #define cmp_direct_word_immediate {
@@ -1022,6 +1036,11 @@
         @clear_logic_flags @result_byte_flags(#L_AX) @charge_clocks(3) @retire
     )
     @decode_byte(#DATA_BYTE, 0xD8, @logic_bl_al(@or_bl_bit) @charge_clocks(3) @retire)
+    @decode_byte(#DATA_BYTE, 0xE4,
+        @pack_byte(8, #L_AX) @unpack_byte(0, #L_OPERAND)
+        @clear_logic_flags @result_byte_flags(#L_OPERAND)
+        @clear_byte(#L_OPERAND, 0) @charge_clocks(3) @retire
+    )
 }
 #define and_byte_group {
     @fetch @decode_byte(#DATA_BYTE, 0xD8, @logic_bl_al(@and_bl_bit) @charge_clocks(3) @retire)
@@ -1086,9 +1105,10 @@
 }
 #define xor_byte_group {
     @fetch
-    @decode_byte(#DATA_BYTE, 0xC0, @xor_register_byte(0) @retire)
+    @decode_byte(#DATA_BYTE, 0xC0, @xor_register_byte(#L_AX, 0) @retire)
     @decode_byte(#DATA_BYTE, 0xC4, @xor_al_ah @charge_clocks(3) @retire)
-    @decode_byte(#DATA_BYTE, 0xE4, @xor_register_byte(8) @retire)
+    @decode_byte(#DATA_BYTE, 0xE4, @xor_register_byte(#L_AX, 8) @retire)
+    @decode_byte(#DATA_BYTE, 0xED, @xor_register_byte(#L_CX, 8) @charge_clocks(3) @retire)
 }
 #define xor_word_group {
     @fetch @decode_byte(#DATA_BYTE, 0xC7,
@@ -1128,16 +1148,19 @@
     @lane(#IRQ_SHADOW, @clear)
     @flush_queue
 }
-// CS override is part of the following instruction. Instruction fetches
-// continue through CS; only the selected data segment changes.
+// Overrides select the data segment for the following instruction.
+// Instruction fetches still use CS.
 #define fetch_opcode {
-    @lane(#CS_OVERRIDE, @clear)
+    @lane(#SEGMENT_OVERRIDE, @clear)
     @lane(#PREFIX_PENDING, +)
     @lane(#PREFIX_PENDING, [
         - @prev(#PREFIX_PENDING)
         @fetch
         @decode_byte(#DATA_BYTE, 0x2E,
-            @lane(#CS_OVERRIDE, @clear +) @lane(#PREFIX_PENDING, +)
+            @lane(#SEGMENT_OVERRIDE, @clear +) @lane(#PREFIX_PENDING, +)
+        )
+        @decode_byte(#DATA_BYTE, 0x26,
+            @lane(#SEGMENT_OVERRIDE, @clear ++) @lane(#PREFIX_PENDING, +)
         )
         @next(#PREFIX_PENDING)
     ])
@@ -1159,6 +1182,9 @@
     @try_opcode(0x58, @pop_word(#L_AX) @charge_clocks(12) @retire)
     @try_opcode(0x80, @cmp_group)
     @try_opcode(0x81, @cmp_direct_word_immediate)
+    @try_opcode(0x83, @fetch @decode_byte(#DATA_BYTE, 0xC3,
+        @fetch @unpack_signed_byte @add_register_operand(#L_BX, 15, 8, 9) @charge_clocks(4) @retire
+    ))
     @try_opcode(0x02, @add_byte_group)
     @try_opcode(0x04, @fetch @unpack_byte(0, #L_OPERAND) @add_al_operand @charge_clocks(4) @retire)
     @try_opcode(0x0A, @or_byte_group)
@@ -1195,9 +1221,10 @@
     @try_opcode(0x9F, @lahf @retire)
     @try_opcode(0xA1, @mov_ax_moffs @retire)
     @try_opcode(0xAA, @store_al @charge_clocks(11) @retire)
+    @try_opcode(0xAB, @store_ax @charge_clocks(15) @retire)
     @try_opcode(0xAC, @load_al @charge_clocks(12) @retire)
     @try_opcode(0xB0, @load_register_byte(0, #L_AX) @charge_clocks(4) @retire)
-    @try_opcode(0xB1, @load_register_byte(0, #L_CX) @retire)
+    @try_opcode(0xB1, @load_register_byte(0, #L_CX) @charge_clocks(4) @retire)
     @try_opcode(0xB4, @load_register_byte(8, #L_AX) @charge_clocks(4) @retire)
     @try_opcode(0xB8, @fetch_word(#L_AX) @charge_clocks(4) @retire)
     @try_opcode(0xB9, @fetch_word(#L_CX) @charge_clocks(4) @retire)
@@ -1205,6 +1232,7 @@
     @try_opcode(0xBB, @fetch_word(#L_BX) @retire)
     @try_opcode(0xBC, @fetch_word(#L_SP) @charge_clocks(4) @retire)
     @try_opcode(0xBE, @fetch_word(#L_SI) @charge_clocks(4) @retire)
+    @try_opcode(0xBF, @fetch_word(#L_DI) @charge_clocks(4) @retire)
     @try_opcode(0xC3, @return_near @retire)
     @try_opcode(0xC7, @mov_word_immediate)
     @try_opcode(0xCD, @interrupt_immediate @retire)

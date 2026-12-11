@@ -1651,7 +1651,8 @@ fn check_pit_latch() -> Result<()> {
 }
 
 struct TimerClock {
-    channel: pit::Channel1,
+    refresh: pit::Channel1,
+    system: pit::Channel0,
     previous_clock: u32,
     phase: u32,
 }
@@ -1659,7 +1660,8 @@ struct TimerClock {
 impl TimerClock {
     fn new(clock: u32) -> Self {
         Self {
-            channel: pit::Channel1::default(),
+            refresh: pit::Channel1::default(),
+            system: pit::Channel0::default(),
             previous_clock: clock,
             phase: clock % 4,
         }
@@ -1670,7 +1672,9 @@ impl TimerClock {
         // fractional tick between requests and the 32-bit clock wrap.
         let elapsed = u64::from(clock.wrapping_sub(self.previous_clock)) + u64::from(self.phase);
         self.previous_clock = clock;
-        self.channel.advance((elapsed / 4) as u32);
+        let ticks = (elapsed / 4) as u32;
+        self.refresh.advance(ticks);
+        self.system.advance(ticks);
         self.phase = (elapsed % 4) as u32;
     }
 }
@@ -1919,16 +1923,16 @@ fn check_bios_timer(
             }
             DeviceAccess::Write(PortWrite { port: 0x43, value }) => {
                 assert_eq!(dma.command() & 4, 4);
-                timer.channel.control(value)?;
+                timer.refresh.control(value)?;
                 Ok(DeviceReply::Complete)
             }
             DeviceAccess::Write(PortWrite { port: 0x41, value }) => {
                 counts_written.push(value);
-                timer.channel.write_low(value)?;
+                timer.refresh.write_low(value)?;
                 Ok(DeviceReply::Complete)
             }
             DeviceAccess::Read(0x41) if (1..=2).contains(&counts_written.len()) => {
-                let value = timer.channel.read_low()?;
+                let value = timer.refresh.read_low()?;
                 samples[counts_written.len() - 1].push(value);
                 Ok(DeviceReply::Input(value))
             }
@@ -2633,7 +2637,7 @@ fn check_bios_ram_patterns(
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     switches: &ppi::SystemPorts,
-    controller: &pic::Controller,
+    controller: &mut pic::Controller,
 ) -> Result<()> {
     let mut machine = Machine::new(checkpoint.len())?;
     machine.tape_mut().copy_from_slice(checkpoint);
@@ -2741,6 +2745,319 @@ fn check_bios_ram_patterns(
     verify_ram(tape, expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: original BIOS completed the 16 KiB RAM pattern test and reached F000:E1F2");
+    check_bios_pic_mask(program, tape, expected_ram, timer, controller)
+}
+
+fn check_signed_word_add(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    for (bx, byte, result, flags) in [(0x7FFF, 1, 0x8000, 0xF896), (1, 0xFF, 0, 0xF057)] {
+        let initial = Snapshot {
+            regs: Registers {
+                bx,
+                flags: 0xF003,
+                ..Registers::default()
+            },
+            ram: vec![],
+            queue: vec![0x83, 0xC3, byte],
+        };
+        assert_eq!(
+            run(&initial, false)?,
+            Outcome {
+                regs: Registers {
+                    bx: result,
+                    ip: 3,
+                    flags,
+                    ..initial.regs
+                },
+                queue: vec![],
+                status: 1,
+            }
+        );
+    }
+    Ok(())
+}
+
+fn check_es_word_stores(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+    let code = [0x26, 0xC7, 0x06, 0x10, 0, 0x34, 0x12, 0x2E, 0xAB];
+    let mut ram: Vec<_> = code
+        .into_iter()
+        .enumerate()
+        .map(|(offset, byte)| (0x100 + offset as u32, byte))
+        .collect();
+    ram.extend([(0x112, 0xA7), (0x210, 0xB8), (0x314, 0xC9)]);
+    let initial = Snapshot {
+        regs: Registers {
+            ax: 0xA55A,
+            di: 0x12,
+            cs: 0x10,
+            ds: 0x20,
+            es: 0x30,
+            flags: 0xF403,
+            ..Registers::default()
+        },
+        ram,
+        queue: vec![],
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 2;
+    let tape = run(core, &initial.ram)?;
+    assert_eq!(
+        outcome(&tape)?,
+        Outcome {
+            regs: Registers {
+                di: 0x10,
+                ip: 9,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    let mut expected = initial.ram;
+    expected.extend([(0x310, 0x34), (0x311, 0x12), (0x312, 0x5A), (0x313, 0xA5)]);
+    verify_ram(&tape, &expected);
+    verify_unseeded_ram(&tape, &expected);
+    Ok(())
+}
+
+fn check_pit_terminal_count() -> Result<()> {
+    let mut system = pit::Channel0::default();
+    assert!(system.write_low(3).is_err());
+    system.control(0x10)?;
+    system.write_low(3)?;
+    system.advance(3);
+    assert!(!system.output());
+    system.advance(1);
+    assert!(system.output());
+    system.advance(u32::MAX);
+    assert!(system.output(), "mode 0 holds OUT high at terminal count");
+    system.write_low(0)?;
+    assert!(!system.output());
+    system.advance(65_536);
+    assert!(
+        !system.output(),
+        "binary zero means 65536 after the load tick"
+    );
+    system.advance(1);
+    assert!(system.output());
+    system.control(0x10)?;
+    system.advance(100);
+    assert!(!system.output(), "a mode write cancels the previous count");
+    Ok(())
+}
+
+fn expect_onboard_word(ram: &mut Ram, address: usize, value: u16) {
+    let [low, high] = value.to_le_bytes();
+    assert_eq!(ram[address].0, address as u32);
+    assert_eq!(ram[address + 1].0, address as u32 + 1);
+    ram[address].1 = low;
+    ram[address + 1].1 = high;
+}
+
+fn check_bios_pic_mask(
+    program: &Program,
+    checkpoint: &[u16],
+    expected_ram: &mut Ram,
+    timer: &mut TimerClock,
+    controller: &mut pic::Controller,
+) -> Result<()> {
+    const LOOP_LENGTH: u32 = 65_536;
+    const WAIT_INSTRUCTIONS: u32 = 2 * LOOP_LENGTH;
+    let mut machine = Machine::new(checkpoint.len())?;
+    machine.tape_mut().copy_from_slice(checkpoint);
+    machine.write_cell(STEP_COUNT, u16::MAX);
+    let mut mask_accesses = Vec::new();
+    let mut samples = 0;
+    while let Some(access) = next_device_access(program, &mut machine, STEP_BUDGET)? {
+        timer.advance(cpu_clock(|index| machine.read_cell(index)));
+        match access {
+            DeviceAccess::Write(PortWrite { port: 0x21, value }) => {
+                controller.write(0x21, value)?;
+                mask_accesses.push((false, value));
+            }
+            DeviceAccess::Read(0x21) => {
+                let value = controller.read(0x21)?;
+                mask_accesses.push((true, value));
+                machine.write_cell(PORT_VALUE, u16::from(value));
+            }
+            DeviceAccess::SampleIntr => {
+                assert!(!controller.intr());
+                samples += 1;
+                let expected = match samples {
+                    1 => Some((0xE275, 0)),
+                    LOOP_LENGTH => Some((0xE275, 1)),
+                    n if n == LOOP_LENGTH + 1 => Some((0xE277, 0)),
+                    WAIT_INSTRUCTIONS => Some((0xE277, 1)),
+                    _ => None,
+                };
+                if let Some(expected) = expected {
+                    let regs = outcome(machine.tape())?.regs;
+                    assert_eq!((regs.ip, regs.cx), expected);
+                }
+                if samples == WAIT_INSTRUCTIONS {
+                    // The current LOOP is already in progress. Leave two
+                    // more instruction slots for OR and the success branch.
+                    machine.write_cell(STEP_COUNT, 2);
+                } else if samples < WAIT_INSTRUCTIONS && machine.read_cell(STEP_COUNT) < 32 {
+                    machine.write_cell(STEP_COUNT, u16::MAX);
+                }
+                machine.write_cell(PORT_VALUE, 0);
+            }
+            _ => return Err(format!("unexpected PIC mask-test device request {access:?}").into()),
+        }
+    }
+    assert_eq!(
+        mask_accesses,
+        [(false, 0), (true, 0), (false, 0xFF), (true, 0xFF)]
+    );
+    assert_eq!(samples, WAIT_INSTRUCTIONS + 2);
+    assert_eq!(controller.read(0x21)?, 0xFF);
+
+    let tape = machine.tape();
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                bx: 0x4020,
+                dx: 1,
+                si: 0xFFFF,
+                di: 0x0040,
+                cs: 0xF000,
+                ss: 0x0030,
+                sp: 0x0100,
+                ip: 0xE285,
+                flags: 0xF246,
+                ..Registers::default()
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    // NMI, Print Screen and the eight temporary hardware IRQ vectors.
+    for (address, offset) in [(0x08, 0xE2C3), (0x14, 0xFF54)]
+        .into_iter()
+        .chain((0x20..0x40).step_by(4).map(|address| (address, 0xE2B6)))
+    {
+        expect_onboard_word(expected_ram, address, offset);
+        expect_onboard_word(expected_ram, address + 2, 0xF000);
+    }
+    verify_ram(tape, expected_ram);
+    verify_unseeded_ram(tape, expected_ram);
+    println!("PASS: BIOS read back PIC masks 00h and FFh and saw no IRQs during {WAIT_INSTRUCTIONS} LOOP instructions");
+    check_bios_system_timer(program, tape, expected_ram, timer, controller)
+}
+
+fn check_bios_system_timer(
+    program: &Program,
+    checkpoint: &[u16],
+    expected_ram: &mut Ram,
+    timer: &mut TimerClock,
+    controller: &mut pic::Controller,
+) -> Result<()> {
+    let mut machine = Machine::new(checkpoint.len())?;
+    machine.tape_mut().copy_from_slice(checkpoint);
+    machine.write_cell(STEP_COUNT, 512);
+    let mut writes = Vec::new();
+    let mut count_clocks = Vec::new();
+    let mut ack_clocks = Vec::new();
+    let mut vectors = Vec::new();
+    while let Some(access) = next_device_access(program, &mut machine, STEP_BUDGET)? {
+        let clock = cpu_clock(|index| machine.read_cell(index));
+        timer.advance(clock);
+        controller.set_irq(0, timer.system.output());
+        match access {
+            DeviceAccess::SampleIntr => {
+                machine.write_cell(PORT_VALUE, u16::from(controller.intr()))
+            }
+            DeviceAccess::AcknowledgeFirst => {
+                controller.acknowledge_first()?;
+                assert_eq!(controller.in_service(), 1);
+                ack_clocks.push(clock);
+            }
+            DeviceAccess::AcknowledgeVector => {
+                let vector = controller.acknowledge_vector()?;
+                vectors.push(vector);
+                machine.write_cell(PORT_VALUE, u16::from(vector));
+            }
+            DeviceAccess::Write(PortWrite { port, value }) => {
+                writes.push((port, value));
+                match port {
+                    0x20 | 0x21 => controller.write(port, value)?,
+                    0x43 => timer.system.control(value)?,
+                    0x40 => {
+                        timer.system.write_low(value)?;
+                        count_clocks.push(clock);
+                    }
+                    _ => return Err(format!("unexpected timer 0 port write {port:04X}").into()),
+                }
+                controller.set_irq(0, timer.system.output());
+                if port == 0x21 && value == 0xFE && count_clocks.len() == 2 {
+                    // After retiring this OUT, the slow check polls exactly
+                    // 12h times with TEST/JNZ/LOOP before JMP TST8.
+                    machine.write_cell(STEP_COUNT, 3 * 0x12 + 1);
+                }
+            }
+            _ => return Err(format!("unexpected timer 0 device request {access:?}").into()),
+        }
+    }
+    assert_eq!(
+        writes,
+        [
+            (0x21, 0xFE),
+            (0x43, 0x10),
+            (0x40, 0x16),
+            (0x21, 0xFF),
+            (0x20, 0x20),
+            (0x40, 0xFF),
+            (0x21, 0xFE)
+        ]
+    );
+    assert_eq!(vectors, [8]);
+    assert_eq!(ack_clocks.len(), 1);
+    let irq_delay = ack_clocks[0].wrapping_sub(count_clocks[0]);
+    // 22 PIT ticks at four CPU clocks each, a load tick, and up to
+    // one instruction boundary of latency in the polling loop.
+    assert!((89..109).contains(&irq_delay));
+    timer.advance(cpu_clock(|index| machine.read_cell(index)));
+    assert!(!timer.system.output());
+    assert!(!controller.intr());
+    assert_eq!(controller.in_service(), 0);
+    assert_eq!(controller.read(0x21)?, 0xFE);
+
+    let tape = machine.tape();
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0x00FE,
+                bx: 0x4020,
+                dx: 1,
+                si: 0xFFFF,
+                di: 0x0040,
+                cs: 0xF000,
+                ss: 0x0030,
+                sp: 0x0100,
+                ip: 0xE2EC,
+                flags: 0xF246,
+                ..Registers::default()
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    // The handler's saved AX and the CPU's IP, CS and FLAGS at SS:00F8.
+    let interrupted_ip = tape[ram_cell(0x3FA)] | tape[ram_cell(0x3FB)] << 8;
+    assert!(matches!(interrupted_ip, 0xE297 | 0xE29A | 0xE29C));
+    for (address, word) in [
+        (0x3F8, 0x0116),
+        (0x3FA, interrupted_ip),
+        (0x3FC, 0xF000),
+        (0x3FE, 0xF246),
+    ] {
+        expect_onboard_word(expected_ram, address, word);
+    }
+    verify_ram(tape, expected_ram);
+    verify_unseeded_ram(tape, expected_ram);
+    println!("PASS: BIOS timer 0 raised IRQ0 through vector 08h after {irq_delay} clocks and reached F000:E2EC");
     Ok(())
 }
 
@@ -2772,6 +3089,7 @@ fn main() -> Result<()> {
     check_backward_jump(run_literal)?;
     check_reset_instructions(run_literal)?;
     check_setup_arithmetic(run_literal)?;
+    check_signed_word_add(run_literal)?;
     check_dma_instructions(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
@@ -2806,6 +3124,7 @@ fn main() -> Result<()> {
     check_backward_jump(run_inc)?;
     check_reset_instructions(run_inc)?;
     check_setup_arithmetic(run_inc)?;
+    check_signed_word_add(run_inc)?;
     check_dma_instructions(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
@@ -2831,6 +3150,7 @@ fn main() -> Result<()> {
     check_checksum_instructions(|core, ram| literal_batch.execute(core, ram))?;
     check_small_checksum(|core, ram| literal_batch.execute(core, ram))?;
     check_repeat_store(|core, ram| literal_batch.execute(core, ram))?;
+    check_es_word_stores(|core, ram| literal_batch.execute(core, ram))?;
     verify_bootstrap(
         |core, ram| literal_batch.execute(core, ram),
         &smoke_bootstrap(),
@@ -2843,6 +3163,7 @@ fn main() -> Result<()> {
     check_port_output(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_port_input(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_pit_latch()?;
+    check_pit_terminal_count()?;
     check_switch_ports()?;
     check_clock_wrap(&io_program)?;
     check_dma_registers()?;
@@ -2863,6 +3184,8 @@ fn main() -> Result<()> {
     check_small_checksum(run_batch)?;
     check_string_store(run_batch)?;
     check_repeat_store(run_batch)?;
+    check_es_word_stores(run_batch)?;
+    println!("PASS: literal and optimized BF, ES override and backwards STOSW");
     check_tape_block_boundaries(run_batch)?;
     println!("PASS: LODSB reads consecutive physical bytes across tape layout boundaries and 20-bit wrap");
     println!("PASS: literal and optimized REP STOSB, zero CX, both directions and IRQ restart");

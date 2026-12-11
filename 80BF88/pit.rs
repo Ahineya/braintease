@@ -1,3 +1,52 @@
+// The 5150 system timer drives IRQ0. Its POST configures binary mode 0,
+// with GATE held high and only the low byte of the count written.
+#[derive(Default)]
+pub struct Channel0 {
+    configured: bool,
+    until_terminal: Option<u32>,
+    out: bool,
+}
+
+impl Channel0 {
+    pub fn control(&mut self, value: u8) -> Result<(), &'static str> {
+        if value != 0x10 {
+            return Err("unsupported channel 0 control word");
+        }
+        *self = Self {
+            configured: true,
+            ..Self::default()
+        };
+        Ok(())
+    }
+
+    pub fn write_low(&mut self, value: u8) -> Result<(), &'static str> {
+        if !self.configured {
+            return Err("channel 0 is not configured for low-byte writes");
+        }
+        let count = if value == 0 { 65_536 } else { u32::from(value) };
+        // The first PIT tick loads the counter. It then takes count ticks
+        // to reach zero and raise OUT until the next write.
+        self.until_terminal = Some(count + 1);
+        self.out = false;
+        Ok(())
+    }
+
+    pub fn advance(&mut self, ticks: u32) {
+        if let Some(remaining) = self.until_terminal {
+            if ticks >= remaining {
+                self.out = true;
+                self.until_terminal = None;
+            } else {
+                self.until_terminal = Some(remaining - ticks);
+            }
+        }
+    }
+
+    pub fn output(&self) -> bool {
+        self.out
+    }
+}
+
 // The 5150 refresh timer uses 8253 channel 1 with GATE held high.
 // This models its binary, low-byte-only mode 2 and count latch.
 
