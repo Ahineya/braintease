@@ -14,8 +14,8 @@ const STEP_COUNT: usize = 11;
 const PORT_LOW: usize = 18;
 const PORT_HIGH: usize = 19;
 const PORT_VALUE: usize = 20;
-const CORE_HEADER: usize = 21;
-const STRIDE: usize = 25;
+const CORE_HEADER: usize = 23;
+const STRIDE: usize = 26;
 const AX: usize = 0;
 const CS: usize = 1;
 const IP: usize = 2;
@@ -36,6 +36,7 @@ const RAM_BYTE: usize = 5;
 // Use the character-by-character oracle on actual low-address captures.
 const LITERAL_MAX_ADDRESS: u32 = 0x03FF;
 const STEP_BUDGET: u64 = 8_000_000;
+const BIOS_CHECKSUM_DISPATCH_BUDGET: u64 = 1_500_000_000;
 const LITERAL_STEP_BUDGET: u64 = 100_000_000;
 
 type Core = [u16; RAM_BASE];
@@ -1038,12 +1039,13 @@ fn execute_port_io(
     program: &Program,
     core: Core,
     ram: &Ram,
+    dispatch_budget: u64,
     mut write: impl FnMut(PortWrite),
 ) -> Result<Machine> {
     let mut machine = Machine::new(tape_size(ram))?;
     initialize(machine.tape_mut(), core, ram);
     loop {
-        let remaining = STEP_BUDGET.saturating_sub(machine.dispatches());
+        let remaining = dispatch_budget.saturating_sub(machine.dispatches());
         match machine.run(program, remaining)? {
             Stop::Hook(b'!') if machine.pointer() == 0 && machine.read_cell(STATUS) == 3 => {
                 write(port_write(|index| machine.read_cell(index))?);
@@ -1100,7 +1102,9 @@ fn check_port_output(
     verify_unseeded_ram(&tape, &initial.ram);
 
     let mut writes = Vec::new();
-    let mut machine = execute_port_io(io_program, core, &initial.ram, |event| writes.push(event))?;
+    let mut machine = execute_port_io(io_program, core, &initial.ram, STEP_BUDGET, |event| {
+        writes.push(event)
+    })?;
     assert_eq!(
         writes,
         [
@@ -1185,62 +1189,209 @@ fn check_setup_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> R
     Ok(())
 }
 
-fn check_bios_port_writes(program: &Program, initial: &Snapshot) -> Result<()> {
-    let mut core = initial_core(initial, true);
-    core[STEP_COUNT] = 75;
-    let mut writes = Vec::new();
-    let mut machine = execute_port_io(program, core, &initial.ram, |event| writes.push(event))?;
+fn check_checksum_instructions(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+    // The two consecutive adds use different segments. Both CS prefixes
+    // belong to the first instruction, and neither leaks into the second.
+    let initial = Snapshot {
+        regs: Registers {
+            ax: 0x127F,
+            bx: 0x10,
+            cs: 4,
+            ds: 8,
+            flags: 0xF002,
+            ..Registers::default()
+        },
+        ram: vec![(0x44, 0x02), (0x45, 0x07), (0x50, 0x01), (0x90, 0x80)],
+        queue: vec![0x2E, 0x2E, 0x02, 0x07],
+    };
+    let mut core = initial_core(&initial, false);
+    for (steps, ax, ip, flags) in [(1, 0x1280, 4, 0xF892), (2, 0x1200, 6, 0xF847)] {
+        core[STEP_COUNT] = steps;
+        let tape = run(core, &initial.ram)?;
+        assert_eq!(
+            outcome(&tape)?,
+            Outcome {
+                regs: Registers {
+                    ax,
+                    ip,
+                    flags,
+                    ..initial.regs
+                },
+                queue: vec![],
+                status: 1,
+            }
+        );
+        verify_ram(&tape, &initial.ram);
+        verify_unseeded_ram(&tape, &initial.ram);
+    }
+
+    let wrap = Snapshot {
+        regs: Registers {
+            cx: 0,
+            ip: 0x20,
+            flags: 0xFAD7,
+            ..Registers::default()
+        },
+        ram: vec![],
+        queue: vec![0xE2, 0xFC, 0xFA],
+    };
+    let mut core = initial_core(&wrap, false);
+    core[STEP_COUNT] = 1;
+    let tape = run(core, &wrap.ram)?;
     assert_eq!(
-        writes,
-        [
-            PortWrite {
-                port: 0x00A0,
-                value: 0x00
-            },
-            PortWrite {
-                port: 0x0083,
-                value: 0x00
-            },
-            PortWrite {
-                port: 0x0063,
-                value: 0x99
-            },
-            PortWrite {
-                port: 0x0061,
-                value: 0xFC
-            },
-            PortWrite {
-                port: 0x03D8,
-                value: 0x00
-            },
-            PortWrite {
-                port: 0x03B8,
-                value: 0x01
-            },
-        ]
-    );
-    let tape = machine.tape();
-    assert_eq!(tape[STEP_COUNT], 0);
-    assert_eq!(
-        outcome(tape)?,
+        outcome(&tape)?,
         Outcome {
             regs: Registers {
-                ax: 0xF000,
-                bx: 0xE000,
-                dx: 0x03B8,
-                cs: 0xF000,
-                ss: 0xF000,
-                sp: 0xE016,
-                ip: 0xE20B,
-                flags: 0xF002,
-                ..Registers::default()
+                cx: 0xFFFF,
+                ip: 0x1E,
+                ..wrap.regs
             },
             queue: vec![],
             status: 1,
         }
     );
-    verify_ram(tape, &initial.ram);
-    verify_unseeded_ram(tape, &initial.ram);
+    Ok(())
+}
+
+fn check_small_checksum(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+    // The ROM loop with a three-byte count and a relocated return stack.
+    let code = [
+        0xB9, 0x03, 0x00, 0x32, 0xC0, 0x2E, 0x02, 0x07, 0x43, 0xE2, 0xFA, 0x0A, 0xC0, 0xC3,
+    ];
+    let mut ram: Vec<_> = code
+        .into_iter()
+        .enumerate()
+        .map(|(offset, byte)| (0x40 + offset as u32, byte))
+        .collect();
+    ram.extend([
+        (0x50, 0xAA),
+        (0x51, 0xBB),
+        (0x90, 0x11),
+        (0x91, 0x22),
+        (0x92, 0x33),
+        (0xC4, 0x22),
+        (0xC5, 0),
+    ]);
+    for (last, al, flags) in [(0x9B, 0, 0xF246), (0x9C, 1, 0xF202)] {
+        ram.push((0x52, last));
+        let initial = Snapshot {
+            regs: Registers {
+                ax: 0xA55A,
+                bx: 0x10,
+                cs: 4,
+                ds: 8,
+                ss: 0xC,
+                sp: 4,
+                flags: 0xF203,
+                ..Registers::default()
+            },
+            ram,
+            queue: vec![],
+        };
+        let mut core = initial_core(&initial, false);
+        core[STEP_COUNT] = 13;
+        let tape = run(core, &initial.ram)?;
+        assert_eq!(
+            outcome(&tape)?,
+            Outcome {
+                regs: Registers {
+                    ax: 0xA500 | al,
+                    bx: 0x13,
+                    cx: 0,
+                    sp: 6,
+                    ip: 0x22,
+                    flags,
+                    ..initial.regs
+                },
+                queue: vec![],
+                status: 1,
+            }
+        );
+        verify_ram(&tape, &initial.ram);
+        verify_unseeded_ram(&tape, &initial.ram);
+        ram = initial.ram;
+        ram.pop();
+    }
+    Ok(())
+}
+
+fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<()> {
+    let at_checksum = Registers {
+        ax: 0xF000,
+        bx: 0xE000,
+        dx: 0x03B8,
+        cs: 0xF000,
+        ss: 0xF000,
+        sp: 0xE016,
+        ip: 0xE20B,
+        flags: 0xF002,
+        ..Registers::default()
+    };
+    let past_checksum = Registers {
+        bx: 0,
+        sp: 0xE018,
+        ip: 0xE0DA,
+        flags: 0xF056,
+        ..at_checksum
+    };
+    let expected_writes = [
+        PortWrite {
+            port: 0x00A0,
+            value: 0x00,
+        },
+        PortWrite {
+            port: 0x0083,
+            value: 0x00,
+        },
+        PortWrite {
+            port: 0x0063,
+            value: 0x99,
+        },
+        PortWrite {
+            port: 0x0061,
+            value: 0xFC,
+        },
+        PortWrite {
+            port: 0x03D8,
+            value: 0x00,
+        },
+        PortWrite {
+            port: 0x03B8,
+            value: 0x01,
+        },
+    ];
+    // 75 instructions before ROS_CHECKSUM, two to prepare the loop,
+    // three per byte, OR and RET, then the caller's JNZ.
+    let checksum_steps = 75 + 2 + 3 * 8192 + 2 + 1;
+    for (steps, regs, dispatch_budget) in [
+        (75, at_checksum, STEP_BUDGET),
+        (checksum_steps, past_checksum, BIOS_CHECKSUM_DISPATCH_BUDGET),
+    ] {
+        let mut core = initial_core(initial, true);
+        core[STEP_COUNT] = steps;
+        let mut writes = Vec::new();
+        let mut machine = execute_port_io(program, core, &initial.ram, dispatch_budget, |event| {
+            writes.push(event)
+        })?;
+        assert_eq!(writes, expected_writes);
+        let tape = machine.tape();
+        assert_eq!(tape[STEP_COUNT], 0);
+        assert_eq!(
+            outcome(tape)?,
+            Outcome {
+                regs,
+                queue: vec![],
+                status: 1
+            },
+            "after {steps} ROM instructions"
+        );
+        verify_ram(tape, &initial.ram);
+        verify_unseeded_ram(tape, &initial.ram);
+        if steps == 75 {
+            println!("PASS: original 5150 ROM delivered six OUT writes and reached F000:E20B in 75 instructions");
+        }
+    }
+    println!("PASS: original 5150 ROM checksummed all 8192 bytes, returned through ROM, and reached F000:E0DA in {checksum_steps} instructions");
     Ok(())
 }
 
@@ -1326,6 +1477,8 @@ fn main() -> Result<()> {
     check_word_wrap(&optimized)?;
     println!("PASS: signed jump, queue flush, word-offset wrap and wrapped INT stack");
     let literal_batch = Literal::parse(&run_source)?;
+    check_checksum_instructions(|core, ram| literal_batch.execute(core, ram))?;
+    check_small_checksum(|core, ram| literal_batch.execute(core, ram))?;
     verify_bootstrap(
         |core, ram| literal_batch.execute(core, ram),
         &smoke_bootstrap(),
@@ -1343,6 +1496,9 @@ fn main() -> Result<()> {
             .tape()
             .to_vec())
     };
+    check_checksum_instructions(run_batch)?;
+    check_small_checksum(run_batch)?;
+    println!("PASS: both BF engines, segment override, ADD flags, LOOP wrap, and zero/nonzero checksum return");
     verify_bootstrap(run_batch, &smoke_bootstrap(), 9, 0, 0x120)?;
     println!("PASS: optimized multi-step BF, relocated bootstrap and INT 13h stack frame");
     if let Some(path) = boot_sector {
@@ -1360,8 +1516,7 @@ fn main() -> Result<()> {
         println!(
             "PASS: original 5150 ROM, FFFF:0000 through CPU POST to F000:E0B0 in 57 instructions"
         );
-        check_bios_port_writes(&io_program, &initial)?;
-        println!("PASS: original 5150 ROM delivered six OUT writes and reached F000:E20B in 75 instructions");
+        check_bios_checksum(&io_program, &initial)?;
     }
     Ok(())
 }

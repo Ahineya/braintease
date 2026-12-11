@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its first device setup writes. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its first ROM checksum. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -44,7 +44,7 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,291,977 16-bit tape cells with the
+A full physical address space takes 6,291,999 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 Hardware queue refill and per-cycle bus comparisons remain open.
 
@@ -123,8 +123,26 @@ Brainfuck decodes `OUT imm8,AL` and `OUT DX,AL` and places the port's low byte,
 its high byte, and the data byte in tape cells 18 through 20. [run.bfm](run.bfm)
 remains ordinary BF and stops at a pending write with status 3. The device
 runner calls `!` at tape cell zero to deliver that write, then Brainfuck
-retires the instruction and continues. The test adapter records the writes.
-Peripheral state and the checksum routine are ahead.
+retires the instruction and continues. The test adapter records the writes. Peripheral state remains ahead.
+
+## Replay the U33 ROM checksum
+
+The same `--bios` check runs past the port writes and through the checksum in
+the original April 1981 ROM. The BIOS scans its 8,192 bytes from `CS:E000h`
+through `CS:FFFFh` and adds each byte into AL with ordinary tape reads.
+The `CS:` prefix applies to the memory operand in the following instruction.
+[IBM ROS checksum listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=199)
+
+After the sum reaches zero, the BIOS executes `RET` using the word at
+`F000:E016` on its ROM-backed stack. The checksum error branch falls through.
+The replay ends at `F000:E0DA` after **24,656 instructions**, with
+`AL=00h`, `CX=0000h`, and `SP=E018h`. The port adapter observes the same
+six writes as before. The DMA and timer tests begin after this checkpoint.
+
+The literal interpreter and optimized engine also run a relocated
+three-byte version with both zero and nonzero sums. Those checks cover
+segment selection, addition flags, loop termination, and the return address
+from tape memory.
 
 ## Who executes what
 

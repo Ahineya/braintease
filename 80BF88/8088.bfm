@@ -1,6 +1,6 @@
 // MARK: ------------- TAPE -------------
 //
-// Twenty-one CPU mailbox cells precede twenty rows of least-significant-first bits.
+// Twenty-three CPU mailbox cells precede twenty rows of least-significant-first bits.
 // The RAM map starts after those rows. Each physical byte has a data cell
 // beside the navigation scratch. All scratch starts at zero.
 
@@ -26,9 +26,11 @@
 #define PORT_LOW 18
 #define PORT_HIGH 19
 #define PORT_VALUE 20
+#define CS_OVERRIDE 21
+#define PREFIX_PENDING 22
 
-#define CORE_HEADER 21
-#define LANES_COUNT 25
+#define CORE_HEADER 23
+#define LANES_COUNT 26
 #define L_AX 0
 #define L_CS 1
 #define L_IP 2
@@ -54,6 +56,7 @@
 #define L_BP 22
 #define L_SI 23
 #define L_DI 24
+#define L_DATA_SEGMENT 25
 
 // 4096 pages of 256 bytes. RAM_PAGE_STRIDE is 256 * RAM_STRIDE.
 #define RAM_STRIDE 6
@@ -286,22 +289,22 @@
     @take_if_set(#L_AUX, @prevwords(rows_to_zf) @lane(#L_FLAGS, @clear) @nextwords(rows_to_zf))
     @prevwords(upper_bits) @prevwords(7)
 }
-#define increment_ax_width(sign_row, upper_bits, rows_to_zf) {
+#define increment_register(reg, sign_row, upper_bits, rows_to_zf) {
     @next(#CORE_HEADER) @lane(#L_TOTAL, +)
-    {repeat(4, @increment_bit(#L_AX) @carry_to_next_row)}
+    {repeat(4, @increment_bit(reg) @carry_to_next_row)}
     @lane(#L_FLAGS, @clear) @copy(#L_TOTAL, #L_FLAGS, #L_COPY_TMP)
-    {repeat(3, @increment_bit(#L_AX) @carry_to_next_row)}
-    {repeat(upper_bits, @increment_bit(#L_AX) @carry_to_next_row)}
+    {repeat(3, @increment_bit(reg) @carry_to_next_row)}
+    {repeat(upper_bits, @increment_bit(reg) @carry_to_next_row)}
     @copy(#L_TOTAL, #L_AUX, #L_COPY_TMP)
-    @increment_bit(#L_AX) @lane(#L_QUOTIENT, @clear)
+    @increment_bit(reg) @lane(#L_QUOTIENT, @clear)
     @prevwords(sign_row) @prev(#CORE_HEADER)
 
     @at_row(7, @lane(#L_FLAGS, @clear))
-    @copy_bit_rows(#L_AX, sign_row, #L_FLAGS, 7)
+    @copy_bit_rows(reg, sign_row, #L_FLAGS, 7)
     @at_row(11, @lane(#L_FLAGS, @clear))
     // A carry into the sign bit and a set result sign indicate overflow.
     @at_row(sign_row,
-        @copy(#L_AX, #L_TEST, #L_COPY_TMP)
+        @copy(reg, #L_TEST, #L_COPY_TMP)
         @take_if_set(#L_TEST,
             @take_if_set(#L_AUX,
                 @prevwords(sign_row) @nextwords(11) @lane(#L_FLAGS, +)
@@ -311,7 +314,7 @@
         @lane(#L_AUX, @clear)
     )
     @next(#CORE_HEADER)
-    @parity_and_zero(#L_AX, upper_bits, rows_to_zf)
+    @parity_and_zero(reg, upper_bits, rows_to_zf)
     @prev(#CORE_HEADER)
 }
 
@@ -336,11 +339,17 @@
     @fetch @unpack_byte(0, dst)
     @fetch @unpack_byte(8, dst)
 }
+#define select_data_segment {
+    @copy_word(#L_DS, #L_DATA_SEGMENT)
+    @copy(#CS_OVERRIDE, #CONTROL_TMP, #DECODE_TMP)
+    @take_if_set(#CONTROL_TMP, @copy_word(#L_CS, #L_DATA_SEGMENT))
+}
 #define read_cmp_operands {
     @fetch_word(#L_OPERAND)
     @fetch @unpack_byte(0, #L_IMMEDIATE)
     @add_word(#L_BX, #L_OPERAND)
-    @read_segmented_byte(#L_DS, #L_OPERAND)
+    @select_data_segment
+    @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
     @clear_word(#L_OPERAND)
     @unpack_byte(0, #L_OPERAND)
 }
@@ -354,6 +363,24 @@
     @move(#L_OPERAND, #L_TOTAL)
     @sum_bit(#L_OPERAND)
 }
+// The last bit to enter and leave the sign row determine OF. The caller
+// chooses whether CF represents carry (ADD) or its complement (CMP).
+#define set_byte_carry(default, on_carry) {
+    @prevwords(7) @lane(#L_FLAGS, @clear default) @nextwords(7)
+    @copy(#L_QUOTIENT, #L_TEST, #L_COPY_TMP)
+    @take_if_set(#L_TEST, @prevwords(7) @lane(#L_FLAGS, on_carry) @nextwords(7))
+}
+#define finish_byte_arithmetic(result) {
+    @lane(#L_FLAGS, @clear) @copy(result, #L_FLAGS, #L_COPY_TMP)
+    @move(#L_AUX, #L_TOTAL)
+    @move(#L_QUOTIENT, #L_TOTAL)
+    @sum_bit(#L_TEST) @lane(#L_QUOTIENT, @clear)
+    @nextwords(4) @lane(#L_FLAGS, @clear) @prevwords(4)
+    @take_if_set(#L_TEST, @nextwords(4) @lane(#L_FLAGS, +) @prevwords(4))
+    @prevwords(7)
+    @parity_and_zero(result, 0, 1)
+    @prev(#CORE_HEADER)
+}
 #define cmp_bx_disp16 {
     @read_cmp_operands
     @next(#CORE_HEADER) @lane(#L_TOTAL, +)
@@ -361,27 +388,30 @@
     @lane(#L_FLAGS, @clear +)
     @copy(#L_TOTAL, #L_TEST, #L_COPY_TMP)
     @take_if_set(#L_TEST, @lane(#L_FLAGS, @clear))
-
     {repeat(3, @compare_bit @carry_to_next_row)}
     @copy(#L_TOTAL, #L_AUX, #L_COPY_TMP)
     @compare_bit
-    @lane(#L_FLAGS, @clear)
-    @copy(#L_OPERAND, #L_FLAGS, #L_COPY_TMP)
-
-    @prevwords(7) @lane(#L_FLAGS, @clear +) @nextwords(7)
-    @copy(#L_QUOTIENT, #L_TEST, #L_COPY_TMP)
-    @take_if_set(#L_TEST, @prevwords(7) @lane(#L_FLAGS, @clear) @nextwords(7))
-
-    @move(#L_AUX, #L_TOTAL)
-    @move(#L_QUOTIENT, #L_TOTAL)
-    @sum_bit(#L_TEST) @lane(#L_QUOTIENT, @clear)
-    @nextwords(4) @lane(#L_FLAGS, @clear) @prevwords(4)
-    @take_if_set(#L_TEST, @nextwords(4) @lane(#L_FLAGS, +) @prevwords(4))
-
-    @prevwords(7)
-    @parity_and_zero(#L_OPERAND, 0, 1)
-    {repeat(8, @lane(#L_OPERAND, @clear) @nextword)}
-    @prevwords(8) @prev(#CORE_HEADER)
+    @set_byte_carry(+, @clear)
+    @finish_byte_arithmetic(#L_OPERAND)
+    @clear_byte(#L_OPERAND, 0)
+}
+#define add_al_bit {
+    @move(#L_AX, #L_TOTAL)
+    @move(#L_OPERAND, #L_TOTAL)
+    @sum_bit(#L_AX)
+}
+#define add_al_from_bx {
+    @select_data_segment
+    @read_segmented_byte(#L_DATA_SEGMENT, #L_BX)
+    @unpack_byte(0, #L_OPERAND)
+    @next(#CORE_HEADER)
+    {repeat(4, @add_al_bit @carry_to_next_row)}
+    @lane(#L_FLAGS, @clear) @copy(#L_TOTAL, #L_FLAGS, #L_COPY_TMP)
+    {repeat(3, @add_al_bit @carry_to_next_row)}
+    @copy(#L_TOTAL, #L_AUX, #L_COPY_TMP)
+    @add_al_bit
+    @set_byte_carry(@next(0), +)
+    @finish_byte_arithmetic(#L_AX)
 }
 
 // MARK: ------------- WORD MEMORY AND STACK -------------
@@ -435,6 +465,14 @@
     @clear_word(#L_IMMEDIATE)
 }
 
+#define return_near {
+    @copy_word(#L_SP, #L_IMMEDIATE)
+    @read_word(#L_SS, #L_IMMEDIATE, #L_IP)
+    @increment_word(#L_SP) @increment_word(#L_SP)
+    @clear_word(#L_IMMEDIATE)
+    @flush_queue
+}
+
 // MARK: ------------- BOOT CONTROL FLOW -------------
 
 #define apply_relative_word {
@@ -474,6 +512,21 @@
 }
 #define branch_if_set(row) @branch_on_flag(row, @next(0), +)
 #define branch_if_clear(row) @branch_on_flag(row, +, @clear)
+#define loop_on_cx {
+    // Adding FFFF decrements CX modulo 16 bits. LOOP does not write FLAGS.
+    @next(#CORE_HEADER)
+    {repeat(15, @lane(#L_TOTAL, +) @increment_bit(#L_CX) @carry_to_next_row)}
+    @lane(#L_TOTAL, +) @increment_bit(#L_CX) @lane(#L_QUOTIENT, @clear)
+    @prevwords(15)
+    {repeat(15, @count_bit(#L_CX) @next_count_row)}
+    @count_bit(#L_CX)
+    @take_if_set(#L_AUX,
+        @prevwords(15) @prev(#CORE_HEADER) @lane(#BRANCH_TAKEN, +)
+        @next(#CORE_HEADER) @nextwords(15)
+    )
+    @prevwords(15) @prev(#CORE_HEADER)
+    @lane(#BRANCH_REQUEST, +)
+}
 #define relative_branch {
     @fetch
     @take_if_set(#BRANCH_TAKEN, @apply_relative_byte)
@@ -518,9 +571,9 @@
     @copy_bit_rows(#L_FLAGS, 6, #L_AX, 14)
     @copy_bit_rows(#L_FLAGS, 7, #L_AX, 15)
 }
-#define result_byte_flags {
-    @at_row(7, @lane(#L_FLAGS, @clear) @copy(#L_OPERAND, #L_FLAGS, #L_COPY_TMP))
-    @next(#CORE_HEADER) @parity_and_zero(#L_OPERAND, 0, 1) @prev(#CORE_HEADER)
+#define result_byte_flags(result) {
+    @at_row(7, @lane(#L_FLAGS, @clear) @copy(result, #L_FLAGS, #L_COPY_TMP))
+    @next(#CORE_HEADER) @parity_and_zero(result, 0, 1) @prev(#CORE_HEADER)
 }
 #define write_ax_byte(first) {
     @pack_byte(0, #L_OPERAND) @clear_byte(#L_AX, first) @unpack_byte(first, #L_AX)
@@ -541,7 +594,7 @@
     @at_row(11, @lane(#L_FLAGS, @clear))
     @copy_bit_rows(#L_TEST, 0, #L_FLAGS, 11)
     @at_row(0, @lane(#L_TEST, @clear))
-    @result_byte_flags
+    @result_byte_flags(#L_OPERAND)
     @write_ax_byte(first)
 }
 #define shift_right_once {
@@ -562,7 +615,7 @@
         // The 8088 uses the full CL count. Preserve AF and, for counts above
         // one, OF, whose values are undefined for these shift forms.
         @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT) @shift_right_once @next(#SHIFT_COUNT)])
-        @result_byte_flags
+        @result_byte_flags(#L_OPERAND)
         @write_ax_byte(8)
     )
 }
@@ -570,10 +623,10 @@
     @at_row(0, @lane(#L_FLAGS, @clear))
     @at_row(11, @lane(#L_FLAGS, @clear))
 }
-#define xor_ah_ah {
-    @clear_byte(#L_AX, 8)
+#define xor_register_byte(first) {
+    @clear_byte(#L_AX, first)
     @clear_logic_flags
-    @result_byte_flags
+    @result_byte_flags(#L_OPERAND)
 }
 #define logic_ax_di(bit_result) {
     @word_rows(@move(#L_AX, #L_TOTAL) @copy(#L_DI, #L_TOTAL, #L_COPY_TMP) bit_result)
@@ -678,19 +731,30 @@
         @clear_word(#L_IMMEDIATE) @retire
     )
 }
+#define add_byte_group {
+    @fetch @decode_byte(#DATA_BYTE, 0x07, @add_al_from_bx @retire)
+}
+#define or_byte_group {
+    @fetch @decode_byte(#DATA_BYTE, 0xC0,
+        // OR AL,AL preserves AL and reports its sign, zero and parity.
+        @clear_logic_flags @result_byte_flags(#L_AX) @retire
+    )
+}
 #define sub_byte_group {
     @fetch @decode_byte(#DATA_BYTE, 0xC0,
         // SUB AL,AL produces zero with ZF and PF set.
         @clear_byte(#L_AX, 0) @clear_logic_flags
         @at_row(4, @lane(#L_FLAGS, @clear))
-        @result_byte_flags @retire
+        @result_byte_flags(#L_OPERAND) @retire
     )
 }
 #define inc_byte_group {
-    @fetch @decode_byte(#DATA_BYTE, 0xC0, @increment_ax_width(7, 0, 1) @retire)
+    @fetch @decode_byte(#DATA_BYTE, 0xC0, @increment_register(#L_AX, 7, 0, 1) @retire)
 }
 #define xor_byte_group {
-    @fetch @decode_byte(#DATA_BYTE, 0xE4, @xor_ah_ah @retire)
+    @fetch
+    @decode_byte(#DATA_BYTE, 0xC0, @xor_register_byte(0) @retire)
+    @decode_byte(#DATA_BYTE, 0xE4, @xor_register_byte(8) @retire)
 }
 #define xor_word_group {
     @fetch @decode_byte(#DATA_BYTE, 0xC7,
@@ -712,7 +776,8 @@
 }
 #define mov_ax_moffs {
     @fetch_word(#L_OPERAND)
-    @read_word(#L_DS, #L_OPERAND, #L_AX)
+    @select_data_segment
+    @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_AX)
     @clear_word(#L_OPERAND)
 }
 
@@ -727,13 +792,31 @@
     @at_row(12, @set_reset_flags_high)
     @flush_queue
 }
+// CS override is part of the following instruction. Instruction fetches
+// continue through CS; only the selected data segment changes.
+#define fetch_opcode {
+    @lane(#CS_OVERRIDE, @clear)
+    @lane(#PREFIX_PENDING, +)
+    @lane(#PREFIX_PENDING, [
+        - @prev(#PREFIX_PENDING)
+        @fetch
+        @decode_byte(#DATA_BYTE, 0x2E,
+            @lane(#CS_OVERRIDE, @clear +) @lane(#PREFIX_PENDING, +)
+        )
+        @next(#PREFIX_PENDING)
+    ])
+    @move(#DATA_BYTE, #OPCODE)
+}
 #define step {
     @take_if_set(#RESET, @reset_cpu)
     // Status 1 is retired, 2 is unsupported, and 3 is a pending port write.
     @lane(#STATUS, @clear ++)
-    @fetch @move(#DATA_BYTE, #OPCODE)
-    @try_opcode(0x40, @increment_ax_width(15, 8, 9) @retire)
+    @fetch_opcode
+    @try_opcode(0x40, @increment_register(#L_AX, 15, 8, 9) @retire)
+    @try_opcode(0x43, @increment_register(#L_BX, 15, 8, 9) @retire)
     @try_opcode(0x80, @cmp_group)
+    @try_opcode(0x02, @add_byte_group)
+    @try_opcode(0x0A, @or_byte_group)
     @try_opcode(0x0B, @or_word_group)
     @try_opcode(0x2A, @sub_byte_group)
     @try_opcode(0x32, @xor_byte_group)
@@ -758,12 +841,15 @@
     @try_opcode(0xB1, @load_register_byte(0, #L_CX) @retire)
     @try_opcode(0xB4, @load_register_byte(8, #L_AX) @retire)
     @try_opcode(0xB8, @fetch_word(#L_AX) @retire)
+    @try_opcode(0xB9, @fetch_word(#L_CX) @retire)
     @try_opcode(0xBA, @fetch_word(#L_DX) @retire)
     @try_opcode(0xBB, @fetch_word(#L_BX) @retire)
     @try_opcode(0xBC, @fetch_word(#L_SP) @retire)
+    @try_opcode(0xC3, @return_near @retire)
     @try_opcode(0xCD, @interrupt_immediate @retire)
     @try_opcode(0xD0, @shift_once_group)
     @try_opcode(0xD2, @shift_cl_group)
+    @try_opcode(0xE2, @loop_on_cx @retire)
     @try_opcode(0xE6, @out_imm8)
     @try_opcode(0xE9, @fetch_word(#L_OPERAND) @apply_relative_word @retire)
     @try_opcode(0xEA, @jump_far @retire)
