@@ -1,12 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# -gt 1 ]]; then
-    echo "usage: $0 [PC DOS 1.00 disk image or boot sector]" >&2
+usage() {
+    echo "usage: $0 [PC DOS 1.00 disk image or boot sector] [--bios IBM 5150 U33 ROM]" >&2
     exit 2
-fi
-if [[ $# -eq 1 && $1 != /* ]]; then
-    set -- "$PWD/$1"
-fi
+}
+absolute_path() {
+    if [[ $1 == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "$PWD" "$1"; fi
+}
+boot_sector=''
+bios_rom=''
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --bios)
+            [[ $# -ge 2 && -z $bios_rom ]] || usage
+            bios_rom=$(absolute_path "$2")
+            shift 2
+            ;;
+        -*)
+            usage
+            ;;
+        *)
+            [[ -z $boot_sector ]] || usage
+            boot_sector=$(absolute_path "$1")
+            shift
+            ;;
+    esac
+done
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -20,4 +39,4 @@ echo 'PASS: standalone BF wrote to RAM, fetched INC AX, preserved its neighbor, 
 bfm expand step.bfm --strip-comments -o "$work/8088.bf"
 bfm expand run.bfm --strip-comments -o "$work/run.bf"
 gzip -dc references/SingleStepTests/v2/40.json.gz references/SingleStepTests/v2/80.7-bf.json.gz |
-    cargo run --quiet --release --locked --bin bf8088-check -- "$work/8088.bf" "$work/run.bf" "$@"
+    cargo run --quiet --release --locked --bin bf8088-check -- "$work/8088.bf" "$work/run.bf" "$boot_sector" "$bios_rom"

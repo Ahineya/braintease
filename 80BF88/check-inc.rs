@@ -11,8 +11,8 @@ const STATUS: usize = 1;
 const QUEUE_COUNT: usize = 3;
 const QUEUE_START: usize = 4;
 const STEP_COUNT: usize = 11;
-const CORE_HEADER: usize = 13;
-const STRIDE: usize = 21;
+const CORE_HEADER: usize = 18;
+const STRIDE: usize = 25;
 const AX: usize = 0;
 const CS: usize = 1;
 const IP: usize = 2;
@@ -23,12 +23,16 @@ const DX: usize = 16;
 const SP: usize = 17;
 const SS: usize = 18;
 const ES: usize = 19;
+const CX: usize = 21;
+const BP: usize = 22;
+const SI: usize = 23;
+const DI: usize = 24;
 const RAM_BASE: usize = CORE_HEADER + 20 * STRIDE;
 const RAM_STRIDE: usize = 6;
 const RAM_BYTE: usize = 5;
 // Use the character-by-character oracle on actual low-address captures.
 const LITERAL_MAX_ADDRESS: u32 = 0x03FF;
-const STEP_BUDGET: u64 = 1_000_000;
+const STEP_BUDGET: u64 = 8_000_000;
 const LITERAL_STEP_BUDGET: u64 = 100_000_000;
 
 type Core = [u16; RAM_BASE];
@@ -37,6 +41,10 @@ type Core = [u16; RAM_BASE];
 struct Registers {
     ax: u16,
     bx: u16,
+    cx: u16,
+    bp: u16,
+    si: u16,
+    di: u16,
     cs: u16,
     ds: u16,
     dx: u16,
@@ -229,6 +237,10 @@ fn initial_core(initial: &Snapshot, reset: bool) -> Core {
     for (lane, value) in [
         (AX, regs.ax),
         (BX, regs.bx),
+        (CX, regs.cx),
+        (BP, regs.bp),
+        (SI, regs.si),
+        (DI, regs.di),
         (CS, regs.cs),
         (DS, regs.ds),
         (DX, regs.dx),
@@ -253,6 +265,10 @@ fn outcome(tape: &[u16]) -> Result<Outcome> {
     let regs = Registers {
         ax: sample_bits(tape, AX, 16) as u16,
         bx: sample_bits(tape, BX, 16) as u16,
+        cx: sample_bits(tape, CX, 16) as u16,
+        bp: sample_bits(tape, BP, 16) as u16,
+        si: sample_bits(tape, SI, 16) as u16,
+        di: sample_bits(tape, DI, 16) as u16,
         cs: sample_bits(tape, CS, 16) as u16,
         ds: sample_bits(tape, DS, 16) as u16,
         dx: sample_bits(tape, DX, 16) as u16,
@@ -624,6 +640,7 @@ fn verify_bootstrap(
             sp: 0x100,
             ip: entry,
             flags: 0xF296,
+            ..Registers::default()
         },
         ram,
         queue: vec![],
@@ -800,11 +817,203 @@ fn check_word_wrap(step_program: &Program) -> Result<()> {
     Ok(())
 }
 
+fn check_reset_instructions(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    let far = Snapshot {
+        regs: Registers {
+            ip: 0x20,
+            flags: 0xF246,
+            ..Registers::default()
+        },
+        ram: vec![(0x24, 0x56)],
+        queue: vec![0xEA, 0x34, 0x12, 0x78],
+    };
+    assert_eq!(
+        run(&far, false)?,
+        Outcome {
+            regs: Registers {
+                cs: 0x5678,
+                ip: 0x1234,
+                ..far.regs
+            },
+            queue: vec![],
+            status: 1,
+        },
+        "the last far-pointer byte must be fetched using the old CS"
+    );
+
+    for (opcode, flags, ip, leftover) in [
+        (0x73, 0xF002, 0x1E, vec![]),
+        (0x73, 0xF003, 0x22, vec![0xFA]),
+        (0x75, 0xF002, 0x1E, vec![]),
+        (0x75, 0xF042, 0x22, vec![0xFA]),
+    ] {
+        let branch = Snapshot {
+            regs: Registers {
+                ip: 0x20,
+                flags,
+                ..Registers::default()
+            },
+            ram: vec![],
+            queue: vec![opcode, 0xFC, 0xFA],
+        };
+        assert_eq!(
+            run(&branch, false)?,
+            Outcome {
+                regs: Registers { ip, ..branch.regs },
+                queue: leftover,
+                status: 1
+            }
+        );
+    }
+
+    for (cx, ax, flags) in [
+        (0, 0x8105, 0xFAD7),
+        (1, 0x4005, 0xFA13),
+        (32, 0x0005, 0xFA56),
+    ] {
+        let shift = Snapshot {
+            regs: Registers {
+                ax: 0x8105,
+                cx,
+                flags: 0xFAD7,
+                ..Registers::default()
+            },
+            ram: vec![],
+            queue: vec![0xD2, 0xEC],
+        };
+        assert_eq!(
+            run(&shift, false)?,
+            Outcome {
+                regs: Registers {
+                    ax,
+                    flags,
+                    ip: 2,
+                    ..shift.regs
+                },
+                queue: vec![],
+                status: 1,
+            },
+            "SHR AH,CL with CL={cx}"
+        );
+    }
+    for (modrm, before, after, flags) in [
+        (0xE0, 0x05C0, 0x0580, 0xF293),
+        (0xE4, 0x8005, 0x0005, 0xFA57),
+    ] {
+        let shift = Snapshot {
+            regs: Registers {
+                ax: before,
+                flags: 0xFAD7,
+                ..Registers::default()
+            },
+            ram: vec![],
+            queue: vec![0xD0, modrm],
+        };
+        assert_eq!(
+            run(&shift, false)?,
+            Outcome {
+                regs: Registers {
+                    ax: after,
+                    flags,
+                    ip: 2,
+                    ..shift.regs
+                },
+                queue: vec![],
+                status: 1,
+            }
+        );
+    }
+    Ok(())
+}
+
+fn verify_cold_reset(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>, rom: &[u8]) -> Result<()> {
+    if rom.len() != 8192 || &rom[0x1FF5..0x1FFD] != b"04/24/81" {
+        return Err("expected the April 24, 1981 IBM 5150 U33 8 KiB ROM".into());
+    }
+    let ram = rom
+        .iter()
+        .enumerate()
+        .map(|(index, &byte)| (0xF_E000 + index as u32, byte))
+        .collect();
+    let initial = Snapshot {
+        // Stale state makes reset initialization and queue invalidation visible.
+        regs: Registers {
+            cs: 0x1234,
+            ip: 0x5678,
+            ds: 0xABCD,
+            es: 0xBEEF,
+            ss: 0x1234,
+            flags: 0xFFFF,
+            ..Registers::default()
+        },
+        ram,
+        queue: vec![0xFA, 0xFB, 0x40, 0x90],
+    };
+    let reset = Registers {
+        flags: 0xF002,
+        cs: 0xF000,
+        ip: 0xE05B,
+        ..Registers::default()
+    };
+    let flags_checked = Registers {
+        ax: 0x0080,
+        cx: 5,
+        flags: 0xF046,
+        ip: 0xE08A,
+        ..reset
+    };
+    let ones_checked = Registers {
+        ax: 0xFFFF,
+        bx: 0xFFFF,
+        cx: 0xFFFF,
+        dx: 0xFFFF,
+        bp: 0xFFFF,
+        si: 0xFFFF,
+        di: 0xFFFF,
+        sp: 0xFFFF,
+        ds: 0xFFFF,
+        es: 0xFFFF,
+        ss: 0xFFFF,
+        flags: 0xF047,
+        ip: 0xE0A4,
+        ..reset
+    };
+    let cpu_test_done = Registers {
+        flags: 0xF046,
+        ip: 0xE0B0,
+        ..reset
+    };
+    for (steps, regs) in [
+        (1, reset),
+        (27, flags_checked),
+        (40, ones_checked),
+        (57, cpu_test_done),
+    ] {
+        let mut core = initial_core(&initial, true);
+        core[STEP_COUNT] = steps;
+        let tape = run(core, &initial.ram)?;
+        assert_eq!(tape[STEP_COUNT], 0);
+        assert_eq!(
+            outcome(&tape)?,
+            Outcome {
+                regs,
+                queue: vec![],
+                status: 1
+            },
+            "after {steps} ROM instructions"
+        );
+        verify_ram(&tape, &initial.ram);
+        verify_unseeded_ram(&tape, &initial.ram);
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let step_path = args.next().ok_or("missing expanded single-step BF image")?;
     let run_path = args.next().ok_or("missing expanded multi-step BF image")?;
-    let boot_sector = args.next();
+    let boot_sector = args.next().filter(|path| !path.is_empty());
+    let bios_rom = args.next().filter(|path| !path.is_empty());
     let source = fs::read_to_string(step_path)?;
     let run_source = fs::read_to_string(run_path)?;
     let mut input = serde_json::Deserializer::from_reader(io::BufReader::new(io::stdin().lock()))
@@ -823,6 +1032,7 @@ fn main() -> Result<()> {
         |snapshot: &Snapshot, reset| step(snapshot, reset, |core, ram| literal.run(core, ram));
     check_prefetch(run_literal)?;
     check_backward_jump(run_literal)?;
+    check_reset_instructions(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
         .iter()
@@ -854,6 +1064,7 @@ fn main() -> Result<()> {
     check_high_addresses(run_inc)?;
     check_prefetch(run_inc)?;
     check_backward_jump(run_inc)?;
+    check_reset_instructions(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
@@ -871,6 +1082,7 @@ fn main() -> Result<()> {
         "PASS: optimized BF with hooks disabled, {} CMP hardware states and 8 directed cases",
         cmp_captures.len()
     );
+    println!("PASS: literal and optimized BF, far jump, Jcc and shift-count cases");
     check_word_wrap(&optimized)?;
     println!("PASS: signed jump, queue flush, word-offset wrap and wrapped INT stack");
     let literal_batch = Literal::parse(&run_source)?;
@@ -896,6 +1108,13 @@ fn main() -> Result<()> {
         verify_bootstrap(run_batch, &sector, 0, 0x7C00, 0x7C00)?;
         println!(
             "PASS: supplied boot sector, 0000:7C00 to INT 13h at F000:EC59 in 14 instructions"
+        );
+    }
+    if let Some(path) = bios_rom {
+        let rom = fs::read(path)?;
+        verify_cold_reset(run_batch, &rom)?;
+        println!(
+            "PASS: original 5150 ROM, FFFF:0000 through CPU POST to F000:E0B0 in 57 instructions"
         );
     }
     Ok(())
