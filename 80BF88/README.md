@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 16 KiB onboard RAM clear. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 16 KiB onboard RAM clear and into keyboard reset, with IRQ1 unmasked at the 8259A. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -200,6 +200,24 @@ physical addresses `00000h` through `03FFFh` while preserving a guard byte at
 `04000h` and the ROM. Each `STOSB` writes to tape RAM through the CPU's normal
 segmented store path. The PPI model currently supplies the switch inputs
 used by POST.
+
+## Replay 8259A setup and the start of keyboard reset
+
+Continuing from `F000:E199`, the ROM sends ICW1 `13h`, ICW2 `08h` and ICW4
+`09h` to the [8259A](pic.rs), selecting one edge-triggered controller with
+8086 vectors `08h`–`0Fh`. It restores the BDA reset word on tape. The seeded
+word `DEADh` takes the cold-start path, where the BIOS puts `F000:E2B6` in
+vector `09h` and calls its keyboard reset routine. The checker verifies
+both writes and the `CALL` return address on the tape stack.
+[IBM POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=198)
+
+The BIOS drives the keyboard reset lines through port `61h`, including the
+`2956h`-iteration reset delay, and writes mask `FDh` to port `21h` to leave
+only IRQ1 unmasked. The replay checks the port sequence, the delay in
+nominal clocks and the mask register before the next instruction, `STI`
+at `F000:E69D`. The controller model covers initialization and mask access.
+Keyboard replies, IRQ arbitration and CPU interrupt acknowledge remain open.
+[Intel 8259A initialization](https://www.bitsavers.org/components/intel/_dataBooks/1979_Intel_Peripheral_Design_Handbook.pdf#page=101)
 
 ## Who executes what
 

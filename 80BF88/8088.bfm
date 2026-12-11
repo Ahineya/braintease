@@ -476,6 +476,12 @@
     @address_to_ram(segment, offset)
     @write_ram @core_base
 }
+// Like read_word, the high byte uses the next offset in the same segment.
+#define write_word(segment, offset, src) {
+    @pack_byte(0, src) @write_segmented_byte(segment, offset)
+    @increment_word(offset)
+    @pack_byte(8, src) @write_segmented_byte(segment, offset)
+}
 // Add FFFE modulo 16 bits, leaving the low bit as it was.
 #define decrement_sp_word {
     @next(#CORE_HEADER) @nextword
@@ -486,9 +492,7 @@
 #define push_word(src) {
     @decrement_sp_word
     @copy_word(#L_SP, #L_IMMEDIATE)
-    @pack_byte(0, src) @write_segmented_byte(#L_SS, #L_IMMEDIATE)
-    @increment_word(#L_IMMEDIATE)
-    @pack_byte(8, src) @write_segmented_byte(#L_SS, #L_IMMEDIATE)
+    @write_word(#L_SS, #L_IMMEDIATE, src)
     @clear_word(#L_IMMEDIATE)
 }
 
@@ -515,6 +519,11 @@
         {repeat(8, @nextword @lane(#L_OPERAND, +))} @prevwords(8)
     )
     @prevwords(7) @prev(#CORE_HEADER)
+    @apply_relative_word
+}
+#define call_near {
+    @fetch_word(#L_OPERAND)
+    @push_word(#L_IP)
     @apply_relative_word
 }
 #define jump_far {
@@ -817,14 +826,52 @@
         @charge_clocks(2) @retire
     )
 }
+#define load_segment_operand {
+    @decode_byte(#REG_FIELD, 0, @copy_word(#L_ES, #L_IMMEDIATE))
+    @decode_byte(#REG_FIELD, 1, @copy_word(#L_CS, #L_IMMEDIATE))
+    @decode_byte(#REG_FIELD, 2, @copy_word(#L_SS, #L_IMMEDIATE))
+    @decode_byte(#REG_FIELD, 3, @copy_word(#L_DS, #L_IMMEDIATE))
+}
+#define store_word_operand {
+    @select_data_segment
+    @write_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
+    @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE)
+}
 #define mov_from_segment {
-    @register_modrm(1,
-        @decode_byte(#REG_FIELD, 0, @copy_word(#L_ES, #L_IMMEDIATE))
-        @decode_byte(#REG_FIELD, 1, @copy_word(#L_CS, #L_IMMEDIATE))
-        @decode_byte(#REG_FIELD, 2, @copy_word(#L_SS, #L_IMMEDIATE))
-        @decode_byte(#REG_FIELD, 3, @copy_word(#L_DS, #L_IMMEDIATE))
-        @transfer_general(#RM_FIELD, 1)
+    @read_modrm(1)
+    @decode_byte(#DATA_BYTE, 3,
+        @load_segment_operand @transfer_general(#RM_FIELD, 1)
         @clear_word(#L_IMMEDIATE) @retire
+    )
+    @decode_byte(#DATA_BYTE, 0,
+        @decode_byte(#RM_FIELD, 7,
+            @load_segment_operand @copy_word(#L_BX, #L_OPERAND)
+            @store_word_operand @charge_clocks(18) @retire
+        )
+    )
+}
+#define mov_direct_from_reg {
+    @read_modrm(2)
+    @decode_byte(#DATA_BYTE, 0,
+        @decode_byte(#RM_FIELD, 6,
+            @fetch_word(#L_OPERAND) @transfer_general(#REG_FIELD, 0)
+            @store_word_operand @charge_clocks(19) @retire
+        )
+    )
+}
+#define mov_word_immediate {
+    @fetch @decode_byte(#DATA_BYTE, 0x07,
+        @copy_word(#L_BX, #L_OPERAND) @fetch_word(#L_IMMEDIATE)
+        @store_word_operand @charge_clocks(19) @retire
+    )
+}
+#define cmp_direct_word_immediate {
+    @fetch @decode_byte(#DATA_BYTE, 0x3E,
+        @fetch_word(#L_AUX) @fetch_word(#L_IMMEDIATE)
+        @select_data_segment
+        @read_word(#L_DATA_SEGMENT, #L_AUX, #L_OPERAND)
+        @clear_word(#L_AUX)
+        @compare_operands(15, 8, 9) @charge_clocks(20) @retire
     )
 }
 #define mov_to_segment {
@@ -1006,6 +1053,7 @@
     @try_opcode(0x42, @increment_register(#L_DX, 15, 8, 9) @charge_clocks(2) @retire)
     @try_opcode(0x43, @increment_register(#L_BX, 15, 8, 9) @retire)
     @try_opcode(0x80, @cmp_group)
+    @try_opcode(0x81, @cmp_direct_word_immediate)
     @try_opcode(0x02, @add_byte_group)
     @try_opcode(0x04, @fetch @unpack_byte(0, #L_OPERAND) @add_al_operand @charge_clocks(4) @retire)
     @try_opcode(0x0A, @or_byte_group)
@@ -1027,6 +1075,7 @@
     @try_opcode(0x79, @branch_if_clear(7) @retire)
     @try_opcode(0x7A, @branch_if_set(2) @retire)
     @try_opcode(0x7B, @branch_if_clear(2) @retire)
+    @try_opcode(0x89, @mov_direct_from_reg)
     @try_opcode(0x8A, @mov_byte_from_reg_or_mem)
     @try_opcode(0x8B, @mov_from_reg_or_mem)
     @try_opcode(0x8C, @mov_from_segment)
@@ -1042,8 +1091,10 @@
     @try_opcode(0xB9, @fetch_word(#L_CX) @charge_clocks(4) @retire)
     @try_opcode(0xBA, @fetch_word(#L_DX) @charge_clocks(4) @retire)
     @try_opcode(0xBB, @fetch_word(#L_BX) @retire)
-    @try_opcode(0xBC, @fetch_word(#L_SP) @retire)
+    @try_opcode(0xBC, @fetch_word(#L_SP) @charge_clocks(4) @retire)
+    @try_opcode(0xBE, @fetch_word(#L_SI) @charge_clocks(4) @retire)
     @try_opcode(0xC3, @return_near @retire)
+    @try_opcode(0xC7, @mov_word_immediate)
     @try_opcode(0xCD, @interrupt_immediate @retire)
     @try_opcode(0xD0, @shift_once_group)
     @try_opcode(0xD2, @shift_cl_group)
@@ -1051,6 +1102,7 @@
     @try_opcode(0xE2, @loop_on_cx @charge_clocks(1) @retire)
     @try_opcode(0xE4, @prepare_imm8_port @charge_clocks(10) @prepare_port_input)
     @try_opcode(0xE6, @prepare_imm8_port @charge_clocks(10) @prepare_port_output)
+    @try_opcode(0xE8, @call_near @charge_clocks(23) @retire)
     @try_opcode(0xE9, @fetch_word(#L_OPERAND) @apply_relative_word @retire)
     @try_opcode(0xEA, @jump_far @retire)
     @try_opcode(0xEB, @fetch @apply_relative_byte @charge_clocks(15) @retire)

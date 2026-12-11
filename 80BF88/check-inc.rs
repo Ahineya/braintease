@@ -1,4 +1,5 @@
 mod dma;
+mod pic;
 mod pit;
 mod ppi;
 
@@ -1855,7 +1856,7 @@ fn check_bios_timer(
     program: &Program,
     mut core: Core,
     ram: &Ram,
-    switches: &ppi::SwitchPorts,
+    switches: &mut ppi::SwitchPorts,
 ) -> Result<()> {
     // Resume at the already-verified checksum exit. Timer 1 has not yet been
     // programmed, and the initial port writes did not touch it.
@@ -2021,7 +2022,7 @@ fn check_bios_ram_init(
     mut core: Core,
     ram: &Ram,
     timer: &mut TimerClock,
-    switches: &ppi::SwitchPorts,
+    switches: &mut ppi::SwitchPorts,
 ) -> Result<()> {
     // Fifteen instructions prepare CX and AL, two per RAM byte, then
     // the expansion switch read, mask and taken branch to PIC setup.
@@ -2072,13 +2073,122 @@ fn check_bios_ram_init(
             status: 1,
         }
     );
-    let expected: Vec<_> = ram
+    let mut expected: Vec<_> = ram
         .iter()
         .map(|&(address, byte)| (address, if address < ONBOARD_RAM { 0 } else { byte }))
         .collect();
     verify_ram(tape, &expected);
     verify_unseeded_ram(tape, &expected);
     println!("PASS: original BIOS read both switch banks, cleared all 16384 onboard RAM bytes, and reached F000:E199");
+    check_bios_pic(program, tape, &mut expected, timer, switches)
+}
+
+fn check_pic_registers() -> Result<()> {
+    let mut controller = pic::Controller::default();
+    assert!(controller.read(0x21).is_err());
+    for _ in 0..2 {
+        controller.write(0x20, 0x13)?;
+        controller.write(0x21, 0x0F)?;
+        assert_eq!(controller.vector_base(), None);
+        assert!(controller.write(0x21, 0x08).is_err());
+        controller.write(0x21, 0x09)?;
+        assert_eq!(controller.vector_base(), Some(8));
+        assert_eq!(controller.read(0x21)?, 0);
+        controller.write(0x21, 0xFF)?;
+        assert_eq!(controller.read(0x21)?, 0xFF);
+    }
+    Ok(())
+}
+
+fn check_bios_pic(
+    program: &Program,
+    checkpoint: &[u16],
+    expected_ram: &mut Ram,
+    timer: &mut TimerClock,
+    switches: &mut ppi::SwitchPorts,
+) -> Result<()> {
+    // Setup, then the ROM's keyboard reset delay and final port writes.
+    const RESET_DELAY: u16 = 0x2956;
+    const PIC_INSTRUCTIONS: u16 = 26 + RESET_DELAY + 6;
+    let mut machine = Machine::new(checkpoint.len())?;
+    machine.tape_mut().copy_from_slice(checkpoint);
+    machine.write_cell(STEP_COUNT, PIC_INSTRUCTIONS);
+    let mut controller = pic::Controller::default();
+    let mut writes = Vec::new();
+    resume_device_io(program, &mut machine, 600_000_000, |access, clock| {
+        timer.advance(clock);
+        match access {
+            PortAccess::Write(PortWrite { port, value }) => {
+                match port {
+                    0x20 | 0x21 => controller.write(port, value)?,
+                    0x61 => switches.write(port, value)?,
+                    _ => return Err(format!("unexpected PIC-setup port write {port:04X}").into()),
+                }
+                writes.push((port, value, clock));
+                Ok(PortReply::Complete)
+            }
+            PortAccess::Read(port) => {
+                Err(format!("unexpected PIC-setup port read {port:04X}").into())
+            }
+        }
+    })?;
+    let ports: Vec<_> = writes
+        .iter()
+        .map(|&(port, value, _)| (port, value))
+        .collect();
+    assert_eq!(
+        ports,
+        [
+            (0x20, 0x13),
+            (0x21, 0x08),
+            (0x21, 0x09),
+            (0x61, 0x0C),
+            (0x61, 0xCC),
+            (0x61, 0x4C),
+            (0x21, 0xFD)
+        ]
+    );
+    // MOV CX,imm and MOV AL,imm each cost four clocks, OUT costs ten.
+    // LOOP costs 17 clocks when taken and five clocks on the last iteration.
+    let keyboard_delay = 4 + 17 * (u32::from(RESET_DELAY) - 1) + 5 + 4 + 10;
+    assert_eq!(writes[4].2.wrapping_sub(writes[3].2), keyboard_delay);
+    assert_eq!(controller.vector_base(), Some(8));
+    assert_eq!(controller.read(0x21)?, 0xFD);
+
+    let tape = machine.tape();
+    assert_eq!(tape[STEP_COUNT], 0);
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                ax: 0x00FD,
+                bx: 0x0026,
+                dx: 8,
+                si: 0x0040,
+                cs: 0xF000,
+                sp: 0x3FEE,
+                ip: 0xE69D,
+                flags: 0xF002,
+                ..Registers::default()
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    // IRQ1 vector, preserved BDA reset word, and the near-CALL return address.
+    for (address, word) in [
+        (0x24, 0xE2B6u16),
+        (0x26, 0xF000),
+        (0x472, 0xDEAD),
+        (0x3FEE, 0xE1D1),
+    ] {
+        let [low, high] = word.to_le_bytes();
+        expected_ram[address].1 = low;
+        expected_ram[address + 1].1 = high;
+    }
+    verify_ram(tape, expected_ram);
+    verify_unseeded_ram(tape, expected_ram);
+    println!("PASS: original BIOS initialized the 8259A, installed vector 09h, drove the keyboard reset lines, and unmasked IRQ1 at F000:E69D");
     Ok(())
 }
 
@@ -2183,6 +2293,8 @@ fn main() -> Result<()> {
     check_switch_ports()?;
     check_clock_wrap(&io_program)?;
     check_dma_registers()?;
+    check_pic_registers()?;
+    println!("PASS: 8259A initialization phases, vector base and mask readback");
     println!("PASS: 8237A shared byte flip-flop, register data, masks and master clear");
     println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");
     println!("PASS: plain BF stops at OUT and the device adapter delivers each port write once");
@@ -2214,8 +2326,8 @@ fn main() -> Result<()> {
         println!(
             "PASS: original 5150 ROM, FFFF:0000 through CPU POST to F000:E0B0 in 57 instructions"
         );
-        let (checkpoint, switches) = check_bios_checksum(&io_program, &initial)?;
-        check_bios_timer(&io_program, checkpoint, &initial.ram, &switches)?;
+        let (checkpoint, mut switches) = check_bios_checksum(&io_program, &initial)?;
+        check_bios_timer(&io_program, checkpoint, &initial.ram, &mut switches)?;
     }
     Ok(())
 }
