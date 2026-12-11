@@ -1,5 +1,6 @@
 use bf_wasm::engine::{Machine, Program, Stop};
 use serde::Deserialize;
+use std::io::Read;
 use std::{env, error::Error, fs, io};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -9,21 +10,26 @@ const RESET: usize = 0;
 const STATUS: usize = 1;
 const QUEUE_COUNT: usize = 3;
 const QUEUE_START: usize = 4;
-const CORE_HEADER: usize = 10;
-const STRIDE: usize = 16;
+const STEP_COUNT: usize = 11;
+const CORE_HEADER: usize = 13;
+const STRIDE: usize = 21;
 const AX: usize = 0;
 const CS: usize = 1;
 const IP: usize = 2;
 const FLAGS: usize = 3;
 const BX: usize = 12;
 const DS: usize = 13;
+const DX: usize = 16;
+const SP: usize = 17;
+const SS: usize = 18;
+const ES: usize = 19;
 const RAM_BASE: usize = CORE_HEADER + 20 * STRIDE;
 const RAM_STRIDE: usize = 6;
 const RAM_BYTE: usize = 5;
 // Use the character-by-character oracle on actual low-address captures.
 const LITERAL_MAX_ADDRESS: u32 = 0x03FF;
 const STEP_BUDGET: u64 = 1_000_000;
-const LITERAL_STEP_BUDGET: u64 = 10_000_000;
+const LITERAL_STEP_BUDGET: u64 = 100_000_000;
 
 type Core = [u16; RAM_BASE];
 
@@ -33,6 +39,10 @@ struct Registers {
     bx: u16,
     cs: u16,
     ds: u16,
+    dx: u16,
+    es: u16,
+    ss: u16,
+    sp: u16,
     ip: u16,
     flags: u16,
 }
@@ -149,16 +159,13 @@ impl Literal {
         Ok(Self { code, jumps })
     }
 
-    fn run(&self, core: Core, ram: &[(u32, u8)]) -> Result<Core> {
+    fn execute(&self, core: Core, ram: &[(u32, u8)]) -> Result<Vec<u16>> {
         let mut tape = vec![0; tape_size(ram)];
         initialize(&mut tape, core, ram);
         let (mut pc, mut pointer) = (0, 0usize);
         for _ in 0..LITERAL_STEP_BUDGET {
             match self.code.get(pc) {
-                None if pointer == 0 => {
-                    verify_ram(&tape, ram);
-                    return Ok(tape[..RAM_BASE].try_into()?);
-                }
+                None if pointer == 0 => return Ok(tape),
                 None => return Err(format!("finished at tape cell {pointer}").into()),
                 Some(b'+') => tape[pointer] = tape[pointer].wrapping_add(1),
                 Some(b'-') => tape[pointer] = tape[pointer].wrapping_sub(1),
@@ -172,8 +179,33 @@ impl Literal {
             }
             pc += 1;
         }
-        Err("literal step exceeded budget".into())
+        Err(format!("literal run exceeded budget at PC {pc}, tape cell {pointer}").into())
     }
+
+    fn run(&self, core: Core, ram: &[(u32, u8)]) -> Result<Core> {
+        let tape = self.execute(core, ram)?;
+        verify_ram(&tape, ram);
+        Ok(tape[..RAM_BASE].try_into()?)
+    }
+}
+
+fn execute_optimized(program: &Program, core: Core, ram: &[(u32, u8)]) -> Result<Machine> {
+    let mut machine = Machine::new(tape_size(ram))?;
+    initialize(machine.tape_mut(), core, ram);
+    match machine.run(program, STEP_BUDGET)? {
+        Stop::Halted if machine.pointer() == 0 => Ok(machine),
+        stop => Err(format!("unexpected stop {stop:?} at cell {}", machine.pointer()).into()),
+    }
+}
+
+fn verify_unseeded_ram(tape: &[u16], ram: &[(u32, u8)]) {
+    let observed = tape[ram_cell(0)..]
+        .iter()
+        .step_by(RAM_STRIDE)
+        .filter(|&&byte| byte != 0)
+        .count();
+    let initialized = ram.iter().filter(|&&(_, byte)| byte != 0).count();
+    assert_eq!(observed, initialized, "an unseeded RAM byte changed");
 }
 
 fn run_optimized(
@@ -182,32 +214,16 @@ fn run_optimized(
     ram: &[(u32, u8)],
     check_unseeded_ram: bool,
 ) -> Result<Core> {
-    let mut machine = Machine::new(tape_size(ram))?;
-    initialize(machine.tape_mut(), core, ram);
-    match machine.run(program, STEP_BUDGET)? {
-        Stop::Halted if machine.pointer() == 0 => {
-            let tape = machine.tape();
-            verify_ram(tape, ram);
-            if check_unseeded_ram {
-                let observed = tape[ram_cell(0)..]
-                    .iter()
-                    .step_by(RAM_STRIDE)
-                    .filter(|&&byte| byte != 0)
-                    .count();
-                let initialized = ram.iter().filter(|&&(_, byte)| byte != 0).count();
-                assert_eq!(observed, initialized, "CMP changed an unseeded RAM byte");
-            }
-            Ok(tape[..RAM_BASE].try_into()?)
-        }
-        stop => Err(format!("unexpected stop {stop:?} at cell {}", machine.pointer()).into()),
+    let mut machine = execute_optimized(program, core, ram)?;
+    let tape = machine.tape();
+    verify_ram(tape, ram);
+    if check_unseeded_ram {
+        verify_unseeded_ram(tape, ram);
     }
+    Ok(tape[..RAM_BASE].try_into()?)
 }
 
-fn step(
-    initial: &Snapshot,
-    reset: bool,
-    run: impl FnOnce(Core, &[(u32, u8)]) -> Result<Core>,
-) -> Result<Outcome> {
+fn initial_core(initial: &Snapshot, reset: bool) -> Core {
     let mut tape = [0; RAM_BASE];
     let regs = initial.regs;
     for (lane, value) in [
@@ -215,6 +231,10 @@ fn step(
         (BX, regs.bx),
         (CS, regs.cs),
         (DS, regs.ds),
+        (DX, regs.dx),
+        (ES, regs.es),
+        (SS, regs.ss),
+        (SP, regs.sp),
         (IP, regs.ip),
         (FLAGS, regs.flags),
     ] {
@@ -226,14 +246,21 @@ fn step(
     for (index, &value) in initial.queue.iter().enumerate() {
         tape[QUEUE_START + index] = u16::from(value);
     }
-    let tape = run(tape, &initial.ram)?;
+    tape
+}
+
+fn outcome(tape: &[u16]) -> Result<Outcome> {
     let regs = Registers {
-        ax: sample_bits(&tape, AX, 16) as u16,
-        bx: sample_bits(&tape, BX, 16) as u16,
-        cs: sample_bits(&tape, CS, 16) as u16,
-        ds: sample_bits(&tape, DS, 16) as u16,
-        ip: sample_bits(&tape, IP, 16) as u16,
-        flags: sample_bits(&tape, FLAGS, 16) as u16,
+        ax: sample_bits(tape, AX, 16) as u16,
+        bx: sample_bits(tape, BX, 16) as u16,
+        cs: sample_bits(tape, CS, 16) as u16,
+        ds: sample_bits(tape, DS, 16) as u16,
+        dx: sample_bits(tape, DX, 16) as u16,
+        es: sample_bits(tape, ES, 16) as u16,
+        ss: sample_bits(tape, SS, 16) as u16,
+        sp: sample_bits(tape, SP, 16) as u16,
+        ip: sample_bits(tape, IP, 16) as u16,
+        flags: sample_bits(tape, FLAGS, 16) as u16,
     };
     assert!(tape[QUEUE_COUNT] <= 4);
     let queue = tape[QUEUE_START..QUEUE_START + usize::from(tape[QUEUE_COUNT])]
@@ -245,6 +272,14 @@ fn step(
         queue,
         status: tape[STATUS],
     })
+}
+
+fn step(
+    initial: &Snapshot,
+    reset: bool,
+    run: impl FnOnce(Core, &[(u32, u8)]) -> Result<Core>,
+) -> Result<Outcome> {
+    outcome(&run(initial_core(initial, reset), &initial.ram)?)
 }
 
 fn check_hardware<'a>(
@@ -482,6 +517,7 @@ fn check_cmp_directed(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Resul
         ds: 1,
         ip: 0x10,
         flags: 0xFAD7,
+        ..Registers::default()
     };
     // The named instruction addresses DS:0008 after the BX addition wraps.
     check_cmp_case(&run, regs, 0x8088, 0xBF, 0xBF, 0)?;
@@ -526,16 +562,251 @@ fn check_cmp_address_wrap(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> R
         ds: 0xFFFF,
         ip: 0xFFFD,
         flags: 0xFAD7,
+        ..Registers::default()
     };
     // IP crosses FFFF. BX+8088 wraps to 0020, and FFFF:0020 wraps to 00010.
     check_cmp_case(run, regs, 0x8088, 0x00, 0xBF, 0)
 }
 
+// The smoke program has the published boot path's instruction sequence
+// with its data offset and stack moved into a small literal-interpreter tape.
+fn smoke_bootstrap() -> [u8; 0x4D] {
+    let mut bytes = [0; 0x4D];
+    bytes[..2].copy_from_slice(&[0xEB, 0x2F]);
+    bytes[6..8].copy_from_slice(&0x6000u16.to_le_bytes());
+    bytes[0x31..].copy_from_slice(&[
+        0xFA, // CLI
+        0x8C, 0xC8, // MOV AX,CS
+        0x8E, 0xD8, // MOV DS,AX
+        0xBA, 0x00, 0x00, // MOV DX,0
+        0x8E, 0xD2, // MOV SS,DX
+        0xBC, 0x20, 0x01, // MOV SP,0120
+        0xFB, // STI
+        0xA1, 0x06, 0x00, // MOV AX,[0006]
+        0x8E, 0xD8, // MOV DS,AX
+        0x8E, 0xC0, // MOV ES,AX
+        0xBA, 0x00, 0x00, // MOV DX,0
+        0x8B, 0xC2, // MOV AX,DX
+        0xCD, 0x13, // INT 13
+    ]);
+    bytes
+}
+
+type Ram = [(u32, u8)];
+
+fn verify_bootstrap(
+    run: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    bytes: &[u8],
+    cs: u16,
+    entry: u16,
+    stack: u16,
+) -> Result<()> {
+    let mut ram: Vec<_> = bytes
+        .iter()
+        .enumerate()
+        .map(|(offset, &byte)| (physical(cs, entry.wrapping_add(offset as u16)), byte))
+        .collect();
+    // IBM 5150 diskette vector, normally installed by POST.
+    ram.extend([(0x4C, 0x59), (0x4D, 0xEC), (0x4E, 0), (0x4F, 0xF0)]);
+    // Seed the frame and guard bytes to detect wrong addresses or byte order.
+    for location in stack - 7..stack {
+        ram.push((u32::from(location), 0xCC));
+    }
+    let initial = Snapshot {
+        regs: Registers {
+            ax: 0x1234,
+            bx: 0x7C00,
+            cs,
+            ds: 0x40,
+            dx: 0x4567,
+            es: 0x20,
+            ss: 0x30,
+            sp: 0x100,
+            ip: entry,
+            flags: 0xF296,
+        },
+        ram,
+        queue: vec![],
+    };
+
+    let load_segment = u16::from_le_bytes([bytes[6], bytes[7]]);
+    let before_interrupt = Registers {
+        ax: 0,
+        dx: 0,
+        ds: load_segment,
+        es: load_segment,
+        ss: 0,
+        sp: stack,
+        ip: entry + 0x4B,
+        ..initial.regs
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 13;
+    let tape = run(core, &initial.ram)?;
+    assert_eq!(tape[STEP_COUNT], 0);
+    assert_eq!(
+        outcome(&tape)?,
+        Outcome {
+            regs: before_interrupt,
+            queue: vec![],
+            status: 1
+        }
+    );
+    verify_ram(&tape, &initial.ram);
+    verify_unseeded_ram(&tape, &initial.ram);
+
+    core[STEP_COUNT] = 14;
+    let tape = run(core, &initial.ram)?;
+    assert_eq!(tape[STEP_COUNT], 0);
+    assert_eq!(
+        outcome(&tape)?,
+        Outcome {
+            regs: Registers {
+                cs: 0xF000,
+                ip: 0xEC59,
+                sp: stack - 6,
+                flags: 0xF096,
+                ..before_interrupt
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+
+    let mut expected_ram = initial.ram;
+    let frame = [entry + 0x4D, cs, 0xF296];
+    for (index, byte) in frame.into_iter().flat_map(u16::to_le_bytes).enumerate() {
+        let address = u32::from(stack - 6) + index as u32;
+        expected_ram
+            .iter_mut()
+            .find(|(location, _)| *location == address)
+            .unwrap()
+            .1 = byte;
+    }
+    verify_ram(&tape, &expected_ram);
+    verify_unseeded_ram(&tape, &expected_ram);
+    Ok(())
+}
+
+fn check_backward_jump(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    let initial = Snapshot {
+        regs: Registers {
+            ip: 0x30,
+            flags: 0xF202,
+            ..Registers::default()
+        },
+        ram: vec![],
+        queue: vec![0xEB, 0xFC, 0xFA, 0xFB],
+    };
+    assert_eq!(
+        run(&initial, false)?,
+        Outcome {
+            regs: Registers {
+                ip: 0x2E,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    Ok(())
+}
+
+fn check_word_wrap(step_program: &Program) -> Result<()> {
+    let load = Snapshot {
+        regs: Registers {
+            ds: 0x10,
+            ip: 0x20,
+            ..Registers::default()
+        },
+        ram: vec![
+            (0x20, 0xA1),
+            (0x21, 0xFF),
+            (0x22, 0xFF),
+            (0x100FF, 0x34),
+            (0x100, 0x12),
+            (0x10100, 0xCC),
+        ],
+        queue: vec![],
+    };
+    let actual = step(&load, false, |core, ram| {
+        run_optimized(step_program, core, ram, true)
+    })?;
+    assert_eq!(
+        actual,
+        Outcome {
+            regs: Registers {
+                ax: 0x1234,
+                ip: 0x23,
+                ..load.regs
+            },
+            queue: vec![],
+            status: 1,
+        },
+        "the high byte of a word at DS:FFFF comes from DS:0000"
+    );
+
+    let initial = Snapshot {
+        regs: Registers {
+            cs: 0x1234,
+            ip: 0xFEEE,
+            sp: 1,
+            ss: 0x20,
+            flags: 0xF3D7,
+            ..Registers::default()
+        },
+        ram: vec![
+            (0x204, 0x56),
+            (0x205, 0x78),
+            (0x206, 0xAB),
+            (0x207, 0x34),
+            (0x200, 0xCC),
+            (0x101FB, 0xCC),
+            (0x101FC, 0xCC),
+            (0x101FD, 0xCC),
+            (0x101FE, 0xCC),
+            (0x101FF, 0xCC),
+            (0x10200, 0xCC),
+        ],
+        queue: vec![0xCD, 0x81, 0xFA, 0xFB],
+    };
+    let mut machine = execute_optimized(step_program, initial_core(&initial, false), &initial.ram)?;
+    let tape = machine.tape();
+    assert_eq!(
+        outcome(tape)?,
+        Outcome {
+            regs: Registers {
+                cs: 0x34AB,
+                ip: 0x7856,
+                sp: 0xFFFB,
+                flags: 0xF0D7,
+                ..initial.regs
+            },
+            queue: vec![],
+            status: 1,
+        }
+    );
+    let mut expected = initial.ram;
+    expected[4..10].copy_from_slice(&[
+        (0x200, 0xF3),
+        (0x101FB, 0xF0),
+        (0x101FC, 0xFE),
+        (0x101FD, 0x34),
+        (0x101FE, 0x12),
+        (0x101FF, 0xD7),
+    ]);
+    verify_ram(tape, &expected);
+    verify_unseeded_ram(tape, &expected);
+    Ok(())
+}
+
 fn main() -> Result<()> {
-    let path = env::args_os()
-        .nth(1)
-        .ok_or("usage: bf8088-check <expanded BF> < fixtures-stream")?;
-    let source = fs::read_to_string(path)?;
+    let mut args = env::args_os().skip(1);
+    let step_path = args.next().ok_or("missing expanded single-step BF image")?;
+    let run_path = args.next().ok_or("missing expanded multi-step BF image")?;
+    let boot_sector = args.next();
+    let source = fs::read_to_string(step_path)?;
+    let run_source = fs::read_to_string(run_path)?;
     let mut input = serde_json::Deserializer::from_reader(io::BufReader::new(io::stdin().lock()))
         .into_iter::<Vec<Capture>>();
     let captures = input.next().ok_or("missing INC AX captures")??;
@@ -551,6 +822,7 @@ fn main() -> Result<()> {
     let run_literal =
         |snapshot: &Snapshot, reset| step(snapshot, reset, |core, ram| literal.run(core, ram));
     check_prefetch(run_literal)?;
+    check_backward_jump(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
         .iter()
@@ -581,6 +853,7 @@ fn main() -> Result<()> {
     };
     check_high_addresses(run_inc)?;
     check_prefetch(run_inc)?;
+    check_backward_jump(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
@@ -598,5 +871,32 @@ fn main() -> Result<()> {
         "PASS: optimized BF with hooks disabled, {} CMP hardware states and 8 directed cases",
         cmp_captures.len()
     );
+    check_word_wrap(&optimized)?;
+    println!("PASS: signed jump, queue flush, word-offset wrap and wrapped INT stack");
+    let literal_batch = Literal::parse(&run_source)?;
+    verify_bootstrap(
+        |core, ram| literal_batch.execute(core, ram),
+        &smoke_bootstrap(),
+        9,
+        0,
+        0x120,
+    )?;
+    println!("PASS: literal multi-step BF, relocated bootstrap and INT 13h stack frame");
+    let optimized_batch = Program::parse(&run_source, true, false)?;
+    let run_batch = |core, ram: &Ram| {
+        Ok(execute_optimized(&optimized_batch, core, ram)?
+            .tape()
+            .to_vec())
+    };
+    verify_bootstrap(run_batch, &smoke_bootstrap(), 9, 0, 0x120)?;
+    println!("PASS: optimized multi-step BF, relocated bootstrap and INT 13h stack frame");
+    if let Some(path) = boot_sector {
+        let mut sector = [0; 512];
+        fs::File::open(path)?.read_exact(&mut sector)?;
+        verify_bootstrap(run_batch, &sector, 0, 0x7C00, 0x7C00)?;
+        println!(
+            "PASS: supplied boot sector, 0000:7C00 to INT 13h at F000:EC59 in 14 instructions"
+        );
+    }
     Ok(())
 }

@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core single-steps `INC AX` and `CMP BYTE PTR [BX+disp16], imm8` in Brainfuck.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the original PC DOS 1.00 bootstrap from `0000:7C00` through the first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -44,9 +44,39 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,291,786 16-bit tape cells with the
+A full physical address space takes 6,291,889 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 Hardware queue refill and per-cycle bus comparisons remain open.
+
+## Replay the PC DOS bootstrap through INT 13h
+
+The same check runs a small relocated bootstrap on a literal interpreter and
+the optimizing engine. For the original sector, supply a PC DOS 1.00 disk
+image or its first 512 bytes:
+
+```sh
+bash 80BF88/check-inc.sh /path/to/PCDOS100.img
+```
+
+The historical replay loads the first sector verbatim at `0000:7C00`.
+It seeds vector `13h` with the IBM 5150 diskette entry `F000:EC59`.
+[run.bfm](run.bfm) executes consecutive instructions in Brainfuck with an
+instruction budget. The check observes the state just before `INT 13h`
+and after fourteen instructions. At handler entry, `SS:SP` is `0000:7BFA`.
+The three stack words from there are `7C4D`, `0000`, and `F296`.
+The CPU obtains the handler address from the tape's vector table and clears
+IF and TF. The replay ends before the first handler instruction.
+
+This slice implements `JMP rel8`, `CLI`, `STI`, `INT imm8`, and the
+register and memory `MOV` forms used by the bootstrap. Taken control transfers
+clear queued bytes. Hardware interrupt delivery and BIOS disk services remain
+open. The original image is supplied at replay time.
+
+The first sector reconstructed from the [published original hex
+dump](https://www.pagetable.com/58) has SHA-256
+`3f242c92617e63617c5e3fb6705b91b269dad13b6e8734c0ea4027bef2ecf09c`.
+The diskette vector is documented in the
+[August 1981 IBM Technical Reference](https://ozgurkazancci.com/ibm/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=170).
 
 ## Who executes what
 

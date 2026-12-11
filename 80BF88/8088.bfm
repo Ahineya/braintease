@@ -1,6 +1,6 @@
 // MARK: ------------- TAPE -------------
 //
-// Ten CPU mailbox cells precede twenty rows of least-significant-first bits.
+// Thirteen CPU mailbox cells precede twenty rows of least-significant-first bits.
 // The RAM map starts after those rows. Each physical byte has a data cell
 // beside the navigation scratch. All scratch starts at zero.
 
@@ -15,9 +15,12 @@
 
 #define CONTROL_TMP 8
 #define DECODE_TMP 9
+#define OPCODE 10
+#define STEP_COUNT 11
+#define FETCH_FROM_RAM 12
 
-#define CORE_HEADER 10
-#define LANES_COUNT 16
+#define CORE_HEADER 13
+#define LANES_COUNT 21
 #define L_AX 0
 #define L_CS 1
 #define L_IP 2
@@ -34,6 +37,11 @@
 #define L_DS 13
 #define L_OPERAND 14
 #define L_IMMEDIATE 15
+#define L_DX 16
+#define L_SP 17
+#define L_SS 18
+#define L_ES 19
+#define L_ZERO 20
 
 // 4096 pages of 256 bytes. RAM_PAGE_STRIDE is 256 * RAM_STRIDE.
 #define RAM_STRIDE 6
@@ -76,6 +84,32 @@
 }
 #define carry_to_next_row @move_to_next_row(#L_QUOTIENT, #L_TOTAL)
 #define increment_bit(reg) @move(reg, #L_TOTAL) @sum_bit(reg)
+
+// Word helpers start and finish at the core origin.
+#define word_rows(body) {
+    @next(#CORE_HEADER)
+    {repeat(16, body @nextword)}
+    @prevwords(16) @prev(#CORE_HEADER)
+}
+#define clear_word(reg) @word_rows(@lane(reg, @clear))
+#define copy_word(src, dst) @word_rows(@lane(dst, @clear) @copy(src, dst, #L_COPY_TMP))
+#define increment_word(reg) {
+    @next(#CORE_HEADER) @lane(#L_TOTAL, +)
+    {repeat(15, @increment_bit(reg) @carry_to_next_row)}
+    @increment_bit(reg) @lane(#L_QUOTIENT, @clear)
+    @prevwords(15) @prev(#CORE_HEADER)
+}
+#define add_bit(src, dst) {
+    @move(dst, #L_TOTAL)
+    @copy(src, #L_TOTAL, #L_COPY_TMP)
+    @sum_bit(dst)
+}
+#define add_word(src, dst) {
+    @next(#CORE_HEADER)
+    {repeat(15, @add_bit(src, dst) @carry_to_next_row)}
+    @add_bit(src, dst) @lane(#L_QUOTIENT, @clear)
+    @prevwords(15) @prev(#CORE_HEADER)
+}
 
 // MARK: ------------- TAPE RAM -------------
 
@@ -161,7 +195,7 @@
         @next(#L_TOTAL)
     ])
 }
-#define read_segmented_byte(segment, offset) {
+#define address_to_ram(segment, offset) {
     @next(#CORE_HEADER)
     {repeat(4, @address_bit(offset))}
     {repeat(15, @segment_bit(segment) @address_bit(offset))}
@@ -170,6 +204,10 @@
     @prevword
     @address_part(7, 20, #M_BYTE_COUNT)
     @nextwords(20)
+}
+#define read_segmented_byte(segment, offset) {
+    @lane(#DATA_BYTE, @clear)
+    @address_to_ram(segment, offset)
     @read_ram
     @lane(#M_TRANSFER, [
         - @prev(#M_TRANSFER) @core_base @lane(#DATA_BYTE, +) @ram_base @next(#M_TRANSFER)
@@ -187,15 +225,16 @@
 }
 #define fetch {
     @lane(#DATA_BYTE, @clear)
-    @lane(#STATUS, +)
+    @lane(#FETCH_FROM_RAM, +)
     @copy(#QUEUE_COUNT, #CONTROL_TMP, #DATA_BYTE)
-    @take_if_set(#CONTROL_TMP, @lane(#STATUS, @clear) @take_queued_byte)
-    @take_if_set(#STATUS, @read_segmented_byte(#L_CS, #L_IP))
-    @next(#CORE_HEADER)
-    @lane(#L_TOTAL, +)
-    {repeat(15, @increment_bit(#L_IP) @carry_to_next_row)}
-    @increment_bit(#L_IP) @lane(#L_QUOTIENT, @clear)
-    @prevwords(15) @prev(#CORE_HEADER)
+    @take_if_set(#CONTROL_TMP, @lane(#FETCH_FROM_RAM, @clear) @take_queued_byte)
+    @take_if_set(#FETCH_FROM_RAM, @read_segmented_byte(#L_CS, #L_IP))
+    @increment_word(#L_IP)
+}
+#define flush_queue {
+    @lane(#QUEUE_COUNT, @clear)
+    @lane(#QUEUE_0, @clear) @lane(#QUEUE_1, @clear)
+    @lane(#QUEUE_2, @clear) @lane(#QUEUE_3, @clear)
 }
 
 // MARK: ------------- EXECUTION -------------
@@ -256,25 +295,17 @@
     @prevwords(7) @prevwords(first_row) @prev(#CORE_HEADER)
 }
 
-// Add BX to the little-endian displacement, discarding the 16-bit carry.
-#define effective_address_bit {
-    @move(#L_OPERAND, #L_TOTAL)
-    @copy(#L_BX, #L_TOTAL, #L_COPY_TMP)
-    @sum_bit(#L_OPERAND)
+#define fetch_word(dst) {
+    @clear_word(dst)
+    @fetch @unpack_byte(0, dst)
+    @fetch @unpack_byte(8, dst)
 }
 #define read_cmp_operands {
-    @fetch @unpack_byte(0, #L_OPERAND)
-    @fetch @unpack_byte(8, #L_OPERAND)
+    @fetch_word(#L_OPERAND)
     @fetch @unpack_byte(0, #L_IMMEDIATE)
-
-    @next(#CORE_HEADER)
-    {repeat(15, @effective_address_bit @carry_to_next_row)}
-    @effective_address_bit @lane(#L_QUOTIENT, @clear)
-    @prevwords(15) @prev(#CORE_HEADER)
+    @add_word(#L_BX, #L_OPERAND)
     @read_segmented_byte(#L_DS, #L_OPERAND)
-    @next(#CORE_HEADER)
-    {repeat(16, @lane(#L_OPERAND, @clear) @nextword)}
-    @prevwords(16) @prev(#CORE_HEADER)
+    @clear_word(#L_OPERAND)
     @unpack_byte(0, #L_OPERAND)
 }
 
@@ -317,30 +348,130 @@
     @prevwords(8) @prev(#CORE_HEADER)
 }
 
-// MARK: ------------- DECODE -------------
+// MARK: ------------- WORD MEMORY AND STACK -------------
 
-// The scratch is released before the matched body runs, so decoding the
-// ModR/M byte can reuse the same helper as decoding the opcode.
-#define decode_byte(value, body) {
-    @copy(#DATA_BYTE, #DECODE_TMP, #CONTROL_TMP)
+// A word is two byte transfers. The second uses the next offset in the same
+// segment, including when FFFF wraps to 0000. This advances offset once.
+#define read_word(segment, offset, dst) {
+    @clear_word(dst)
+    @read_segmented_byte(segment, offset) @unpack_byte(0, dst)
+    @increment_word(offset)
+    @read_segmented_byte(segment, offset) @unpack_byte(8, dst)
+}
+#define fold_byte_bit(src) {
+    @copy(src, #L_TOTAL, #L_COPY_TMP)
+    @lane(#L_TOTAL, [- @prevword ++ @nextword])
+    @prevword
+}
+#define pack_byte(first_row, src) {
+    @lane(#DATA_BYTE, @clear)
+    @next(#CORE_HEADER) @nextwords(first_row) @nextwords(7)
+    {repeat(7, @fold_byte_bit(src))}
+    @copy(src, #L_TOTAL, #L_COPY_TMP)
+    @lane(#L_TOTAL, [
+        - @prev(#L_TOTAL)
+        @prevwords(first_row) @prev(#CORE_HEADER) @lane(#DATA_BYTE, +)
+        @next(#CORE_HEADER) @nextwords(first_row) @next(#L_TOTAL)
+    ])
+    @prevwords(first_row) @prev(#CORE_HEADER)
+}
+#define write_segmented_byte(segment, offset) {
+    @lane(#DATA_BYTE, [
+        - @prev(#DATA_BYTE) @ram_base @lane(#M_TRANSFER, +) @core_base @next(#DATA_BYTE)
+    ])
+    @address_to_ram(segment, offset)
+    @write_ram @core_base
+}
+// Add FFFE modulo 16 bits, leaving the low bit as it was.
+#define decrement_sp_word {
+    @next(#CORE_HEADER) @nextword
+    {repeat(14, @lane(#L_TOTAL, +) @increment_bit(#L_SP) @carry_to_next_row)}
+    @lane(#L_TOTAL, +) @increment_bit(#L_SP) @lane(#L_QUOTIENT, @clear)
+    @prevwords(15) @prev(#CORE_HEADER)
+}
+#define push_word(src) {
+    @decrement_sp_word
+    @copy_word(#L_SP, #L_IMMEDIATE)
+    @pack_byte(0, src) @write_segmented_byte(#L_SS, #L_IMMEDIATE)
+    @increment_word(#L_IMMEDIATE)
+    @pack_byte(8, src) @write_segmented_byte(#L_SS, #L_IMMEDIATE)
+    @clear_word(#L_IMMEDIATE)
+}
+
+// MARK: ------------- BOOT CONTROL FLOW -------------
+
+#define jump_relative_byte {
+    @fetch @unpack_byte(0, #L_OPERAND)
+    @next(#CORE_HEADER) @nextwords(7)
+    @copy(#L_OPERAND, #L_TEST, #L_COPY_TMP)
+    @take_if_set(#L_TEST,
+        {repeat(8, @nextword @lane(#L_OPERAND, +))} @prevwords(8)
+    )
+    @prevwords(7) @prev(#CORE_HEADER)
+    @add_word(#L_OPERAND, #L_IP)
+    @clear_word(#L_OPERAND)
+    @flush_queue
+}
+#define interrupt_enable(value) {
+    @next(#CORE_HEADER) @nextwords(9) @lane(#L_FLAGS, @clear value)
+    @prevwords(9) @prev(#CORE_HEADER)
+}
+#define interrupt_immediate {
+    // The vector table entry is at physical vector * 4.
+    @fetch @unpack_byte(2, #L_OPERAND)
+    @push_word(#L_FLAGS)
+    @interrupt_enable(@next(0))
+    @next(#CORE_HEADER) @nextwords(8) @lane(#L_FLAGS, @clear)
+    @prevwords(8) @prev(#CORE_HEADER)
+    @push_word(#L_CS)
+    @push_word(#L_IP)
+    @read_word(#L_ZERO, #L_OPERAND, #L_IP)
+    @increment_word(#L_OPERAND)
+    @read_word(#L_ZERO, #L_OPERAND, #L_CS)
+    @clear_word(#L_OPERAND)
+    @flush_queue
+}
+
+// MARK: ------------- DECODE AND RUN -------------
+
+#define decode_byte(src, value, body) {
+    @copy(src, #DECODE_TMP, #CONTROL_TMP)
     @lane(#DECODE_TMP, {repeat(value, -)})
     @lane(#CONTROL_TMP, +)
     @take_if_set(#DECODE_TMP, @lane(#CONTROL_TMP, @clear))
     @take_if_set(#CONTROL_TMP, body)
 }
-#define cmp_group {
-    @lane(#STATUS, @clear)
-    @fetch
-    @lane(#STATUS, ++)
-    // mod=10, /7 (CMP), r/m=111 ([BX + disp16]).
-    @decode_byte(0xBF,
-        @lane(#STATUS, @clear)
-        @cmp_bx_disp16
-        @lane(#STATUS, +)
+#define try_opcode(value, body) {
+    @copy(#OPCODE, #DECODE_TMP, #CONTROL_TMP)
+    @take_if_set(#DECODE_TMP,
+        @decode_byte(#OPCODE, value, @lane(#OPCODE, @clear) body)
     )
 }
-
-// MARK: ------------- FIRST STEP -------------
+#define retire @lane(#STATUS, @clear +)
+#define cmp_group {
+    @fetch
+    // mod=10, /7 (CMP), r/m=111 ([BX + disp16]).
+    @decode_byte(#DATA_BYTE, 0xBF, @cmp_bx_disp16 @retire)
+}
+#define mov_from_segment {
+    @fetch
+    @decode_byte(#DATA_BYTE, 0xC8, @copy_word(#L_CS, #L_AX) @retire)
+}
+#define mov_to_segment {
+    @fetch
+    @decode_byte(#DATA_BYTE, 0xC0, @copy_word(#L_AX, #L_ES) @retire)
+    @decode_byte(#DATA_BYTE, 0xD2, @copy_word(#L_DX, #L_SS) @retire)
+    @decode_byte(#DATA_BYTE, 0xD8, @copy_word(#L_AX, #L_DS) @retire)
+}
+#define mov_from_reg_or_mem {
+    @fetch
+    @decode_byte(#DATA_BYTE, 0xC2, @copy_word(#L_DX, #L_AX) @retire)
+}
+#define mov_ax_moffs {
+    @fetch_word(#L_OPERAND)
+    @read_word(#L_DS, #L_OPERAND, #L_AX)
+    @clear_word(#L_OPERAND)
+}
 
 #define step {
     // On a fresh tape, the reset entry point sets CS:IP to FFFF:0000.
@@ -349,12 +480,30 @@
         {repeat(16, @lane(#L_CS, +) @nextword)}
         @prevwords(16) @prev(#CORE_HEADER)
     )
-    @fetch
-
     // Status 1 means retired. Status 2 stops at an unsupported opcode/form.
-    @lane(#STATUS, ++)
-    @decode_byte(0x40, @inc_ax @lane(#STATUS, -))
-    @copy(#STATUS, #CONTROL_TMP, #DECODE_TMP)
-    @lane(#CONTROL_TMP, -)
-    @take_if_set(#CONTROL_TMP, @decode_byte(0x80, @cmp_group))
+    @lane(#STATUS, @clear ++)
+    @fetch @move(#DATA_BYTE, #OPCODE)
+    @try_opcode(0x40, @inc_ax @retire)
+    @try_opcode(0x80, @cmp_group)
+    @try_opcode(0x8B, @mov_from_reg_or_mem)
+    @try_opcode(0x8C, @mov_from_segment)
+    @try_opcode(0x8E, @mov_to_segment)
+    @try_opcode(0xA1, @mov_ax_moffs @retire)
+    @try_opcode(0xBA, @fetch_word(#L_DX) @retire)
+    @try_opcode(0xBC, @fetch_word(#L_SP) @retire)
+    @try_opcode(0xCD, @interrupt_immediate @retire)
+    @try_opcode(0xEB, @jump_relative_byte @retire)
+    @try_opcode(0xFA, @interrupt_enable(@next(0)) @retire)
+    @try_opcode(0xFB, @interrupt_enable(+) @retire)
+    @lane(#OPCODE, @clear)
+}
+#define run_steps {
+    @lane(#STEP_COUNT, [
+        - @prev(#STEP_COUNT)
+        @step
+        @copy(#STATUS, #DECODE_TMP, #CONTROL_TMP)
+        @lane(#DECODE_TMP, -)
+        @take_if_set(#DECODE_TMP, @lane(#STEP_COUNT, @clear))
+        @next(#STEP_COUNT)
+    ])
 }
