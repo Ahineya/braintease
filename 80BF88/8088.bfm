@@ -780,12 +780,21 @@
     @clear_byte(#L_AX, 0) @unpack_byte(0, #L_AX)
     @advance_string_index(#L_SI)
 }
-#define repeat_store_al(poll) {
+#define move_string_word {
+    @select_data_segment @copy_word(#L_SI, #L_OPERAND)
+    @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
+    @copy_word(#L_DI, #L_OPERAND)
+    @write_word(#L_ES, #L_OPERAND, #L_IMMEDIATE)
+    @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE)
+    @advance_string_index(#L_SI) @advance_string_index(#L_SI)
+    @advance_string_index(#L_DI) @advance_string_index(#L_DI)
+}
+#define repeat_string(poll, transfer, clocks) {
     @charge_clocks(9)
     @if_cx_nonzero(@lane(#REP_ACTIVE, +))
     @lane(#REP_ACTIVE, [
         - @prev(#REP_ACTIVE)
-        @store_al @decrement_word(#L_CX) @charge_clocks(10)
+        transfer @decrement_word(#L_CX) @charge_clocks(clocks)
         @if_cx_nonzero(@lane(#REP_ACTIVE, +) poll)
         @next(#REP_ACTIVE)
     ])
@@ -1190,6 +1199,7 @@
     @try_opcode(0x0A, @or_byte_group)
     @try_opcode(0x0B, @or_word_group)
     @try_opcode(0x0E, @push_word(#L_CS) @charge_clocks(14) @retire)
+    @try_opcode(0x1F, @pop_word(#L_DS) @lane(#IRQ_SHADOW, +) @charge_clocks(12) @retire)
     @try_opcode(0x17,
         @pop_word(#L_OPERAND) @copy_word(#L_OPERAND, #L_SS) @clear_word(#L_OPERAND)
         @lane(#IRQ_SHADOW, +) @charge_clocks(12) @retire
@@ -1220,6 +1230,7 @@
     @try_opcode(0x9E, @sahf @retire)
     @try_opcode(0x9F, @lahf @retire)
     @try_opcode(0xA1, @mov_ax_moffs @retire)
+    @try_opcode(0xA5, @move_string_word @charge_clocks(26) @retire)
     @try_opcode(0xAA, @store_al @charge_clocks(11) @retire)
     @try_opcode(0xAB, @store_ax @charge_clocks(15) @retire)
     @try_opcode(0xAC, @load_al @charge_clocks(12) @retire)
@@ -1249,7 +1260,11 @@
     @try_opcode(0xEB, @fetch @apply_relative_byte @charge_clocks(15) @retire)
     @try_opcode(0xEC, @prepare_dx_port @charge_clocks(8) @prepare_port_input)
     @try_opcode(0xEE, @prepare_dx_port @charge_clocks(8) @prepare_port_output)
-    @try_opcode(0xF3, @fetch @decode_byte(#DATA_BYTE, 0xAA, @repeat_store_al(poll) @retire))
+    @try_opcode(0xF3, @fetch @lane(#REG_FIELD, @clear) @move(#DATA_BYTE, #REG_FIELD)
+        @decode_byte(#REG_FIELD, 0xA5, @repeat_string(poll, @move_string_word, 25) @retire)
+        @decode_byte(#REG_FIELD, 0xAA, @repeat_string(poll, @store_al, 10) @retire)
+        @decode_byte(#REG_FIELD, 0xAB, @repeat_string(poll, @store_ax, 14) @retire)
+    )
     @try_opcode(0xF6, @unary_byte_group)
     @try_opcode(0xF8, @at_row(0, @lane(#L_FLAGS, @clear)) @retire)
     @try_opcode(0xF9, @at_row(0, @lane(#L_FLAGS, @clear +)) @retire)

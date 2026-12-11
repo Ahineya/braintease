@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the 16 KiB onboard RAM pattern test and the system timer test on IRQ0. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the onboard RAM and timer tests, the initial runtime vector copy, and the keyboard reset check. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -275,6 +275,16 @@ The ROM's temporary handler masks interrupts, sends EOI, and returns.
 The longer count `FFh` stays quiet throughout the second wait. The checker
 verifies both cases, the interrupt frame on tape, and the final jump to
 `F000:E2EC`. [IBM 8253 POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=200) · [Intel 8253 mode 0](https://bitsavers.trailing-edge.com/components/intel/_dataBooks/1979_Intel_Peripheral_Design_Handbook.pdf#page=49)
+
+## Install BIOS vectors and start the periodic timer
+
+From `F000:E2EC`, the ROM copies the INT `10h`–`1Fh` vector table from its
+own data through `REP MOVSW`. The test observes the pending mode 0 IRQ0
+interrupting the copy and verifies that `IRET` resumes it. The BIOS then
+programs PIT channel 0 for mode 3 with a divisor of 65,536 and resets the
+keyboard again. Its `AAh` reply through IRQ1 takes the success branch to
+`F000:E33B`. The checker compares the full vector table against ROM bytes.
+[IBM POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=201)
 
 ## Who executes what
 

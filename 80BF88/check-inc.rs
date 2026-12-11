@@ -1,4 +1,5 @@
 mod dma;
+mod late_post;
 mod pic;
 mod pit;
 mod ppi;
@@ -1677,6 +1678,14 @@ impl TimerClock {
         self.system.advance(ticks);
         self.phase = (elapsed % 4) as u32;
     }
+
+    fn drive_irq0(&mut self, controller: &mut pic::Controller) {
+        if self.system.take_rising() {
+            controller.set_irq(0, false);
+            controller.set_irq(0, true);
+        }
+        controller.set_irq(0, self.system.output());
+    }
 }
 
 fn check_dma_registers() -> Result<()> {
@@ -2636,7 +2645,7 @@ fn check_bios_ram_patterns(
     checkpoint: &[u16],
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
-    switches: &ppi::SystemPorts,
+    switches: &mut ppi::SystemPorts,
     controller: &mut pic::Controller,
 ) -> Result<()> {
     let mut machine = Machine::new(checkpoint.len())?;
@@ -2745,7 +2754,7 @@ fn check_bios_ram_patterns(
     verify_ram(tape, expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: original BIOS completed the 16 KiB RAM pattern test and reached F000:E1F2");
-    check_bios_pic_mask(program, tape, expected_ram, timer, controller)
+    check_bios_pic_mask(program, tape, expected_ram, timer, controller, switches)
 }
 
 fn check_signed_word_add(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
@@ -2821,16 +2830,16 @@ fn check_es_word_stores(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<
 
 fn check_pit_terminal_count() -> Result<()> {
     let mut system = pit::Channel0::default();
-    assert!(system.write_low(3).is_err());
+    assert!(system.write_count(3).is_err());
     system.control(0x10)?;
-    system.write_low(3)?;
+    system.write_count(3)?;
     system.advance(3);
     assert!(!system.output());
     system.advance(1);
     assert!(system.output());
     system.advance(u32::MAX);
     assert!(system.output(), "mode 0 holds OUT high at terminal count");
-    system.write_low(0)?;
+    system.write_count(0)?;
     assert!(!system.output());
     system.advance(65_536);
     assert!(
@@ -2842,6 +2851,32 @@ fn check_pit_terminal_count() -> Result<()> {
     system.control(0x10)?;
     system.advance(100);
     assert!(!system.output(), "a mode write cancels the previous count");
+    Ok(())
+}
+
+fn check_pit_square_wave() -> Result<()> {
+    let mut channel = pit::Channel0::default();
+    channel.control(0x36)?;
+    assert!(channel.output());
+    assert!(channel.take_rising());
+    channel.write_count(5)?;
+    channel.advance(100);
+    assert!(channel.output());
+    assert!(!channel.take_rising());
+    channel.write_count(0)?;
+    channel.advance(3);
+    assert!(channel.output());
+    channel.advance(1);
+    assert!(!channel.output());
+    channel.advance(2);
+    assert!(channel.output());
+    assert!(channel.take_rising());
+    channel.advance(8);
+    assert!(!channel.output());
+    assert!(
+        channel.take_rising(),
+        "a complete period during a batched advance raises IRQ0"
+    );
     Ok(())
 }
 
@@ -2859,6 +2894,7 @@ fn check_bios_pic_mask(
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     controller: &mut pic::Controller,
+    switches: &mut ppi::SystemPorts,
 ) -> Result<()> {
     const LOOP_LENGTH: u32 = 65_536;
     const WAIT_INSTRUCTIONS: u32 = 2 * LOOP_LENGTH;
@@ -2943,7 +2979,7 @@ fn check_bios_pic_mask(
     verify_ram(tape, expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: BIOS read back PIC masks 00h and FFh and saw no IRQs during {WAIT_INSTRUCTIONS} LOOP instructions");
-    check_bios_system_timer(program, tape, expected_ram, timer, controller)
+    check_bios_system_timer(program, tape, expected_ram, timer, controller, switches)
 }
 
 fn check_bios_system_timer(
@@ -2952,6 +2988,7 @@ fn check_bios_system_timer(
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     controller: &mut pic::Controller,
+    switches: &mut ppi::SystemPorts,
 ) -> Result<()> {
     let mut machine = Machine::new(checkpoint.len())?;
     machine.tape_mut().copy_from_slice(checkpoint);
@@ -2963,7 +3000,7 @@ fn check_bios_system_timer(
     while let Some(access) = next_device_access(program, &mut machine, STEP_BUDGET)? {
         let clock = cpu_clock(|index| machine.read_cell(index));
         timer.advance(clock);
-        controller.set_irq(0, timer.system.output());
+        timer.drive_irq0(controller);
         match access {
             DeviceAccess::SampleIntr => {
                 machine.write_cell(PORT_VALUE, u16::from(controller.intr()))
@@ -2984,12 +3021,12 @@ fn check_bios_system_timer(
                     0x20 | 0x21 => controller.write(port, value)?,
                     0x43 => timer.system.control(value)?,
                     0x40 => {
-                        timer.system.write_low(value)?;
+                        timer.system.write_count(value)?;
                         count_clocks.push(clock);
                     }
                     _ => return Err(format!("unexpected timer 0 port write {port:04X}").into()),
                 }
-                controller.set_irq(0, timer.system.output());
+                timer.drive_irq0(controller);
                 if port == 0x21 && value == 0xFE && count_clocks.len() == 2 {
                     // After retiring this OUT, the slow check polls exactly
                     // 12h times with TEST/JNZ/LOOP before JMP TST8.
@@ -3058,7 +3095,7 @@ fn check_bios_system_timer(
     verify_ram(tape, expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: BIOS timer 0 raised IRQ0 through vector 08h after {irq_delay} clocks and reached F000:E2EC");
-    Ok(())
+    late_post::run(program, tape, timer, controller, switches)
 }
 
 fn main() -> Result<()> {
@@ -3164,6 +3201,7 @@ fn main() -> Result<()> {
     check_port_input(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_pit_latch()?;
     check_pit_terminal_count()?;
+    check_pit_square_wave()?;
     check_switch_ports()?;
     check_clock_wrap(&io_program)?;
     check_dma_registers()?;

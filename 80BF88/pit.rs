@@ -1,49 +1,96 @@
-// The 5150 system timer drives IRQ0. Its POST configures binary mode 0,
-// with GATE held high and only the low byte of the count written.
+// The 5150 system timer drives IRQ0 with its gate tied high.
+#[derive(Clone, Copy)]
+enum SystemMode {
+    TerminalCount,
+    SquareWave,
+}
+
 #[derive(Default)]
 pub struct Channel0 {
-    configured: bool,
+    mode: Option<SystemMode>,
+    pending_low: Option<u8>,
+    pending_count: Option<u32>,
     until_terminal: Option<u32>,
+    period: u32,
+    phase: u32,
     out: bool,
+    rising: bool,
 }
 
 impl Channel0 {
     pub fn control(&mut self, value: u8) -> Result<(), &'static str> {
-        if value != 0x10 {
-            return Err("unsupported channel 0 control word");
-        }
+        let mode = match value {
+            0x10 => SystemMode::TerminalCount,
+            0x36 => SystemMode::SquareWave,
+            _ => return Err("unsupported channel 0 control word"),
+        };
+        let out = matches!(mode, SystemMode::SquareWave);
         *self = Self {
-            configured: true,
+            mode: Some(mode),
+            out,
+            rising: self.rising || (out && !self.out),
             ..Self::default()
         };
         Ok(())
     }
 
-    pub fn write_low(&mut self, value: u8) -> Result<(), &'static str> {
-        if !self.configured {
-            return Err("channel 0 is not configured for low-byte writes");
+    pub fn write_count(&mut self, value: u8) -> Result<(), &'static str> {
+        match self.mode {
+            Some(SystemMode::TerminalCount) => {
+                let count = if value == 0 { 65_536 } else { u32::from(value) };
+                self.until_terminal = Some(count + 1);
+                self.out = false;
+            }
+            Some(SystemMode::SquareWave) => {
+                if let Some(low) = self.pending_low.take() {
+                    let count = u16::from_le_bytes([low, value]);
+                    self.pending_count = Some(if count == 0 { 65_536 } else { u32::from(count) });
+                } else {
+                    self.pending_low = Some(value);
+                }
+            }
+            None => return Err("channel 0 is not configured"),
         }
-        let count = if value == 0 { 65_536 } else { u32::from(value) };
-        // The first PIT tick loads the counter. It then takes count ticks
-        // to reach zero and raise OUT until the next write.
-        self.until_terminal = Some(count + 1);
-        self.out = false;
         Ok(())
     }
 
-    pub fn advance(&mut self, ticks: u32) {
+    pub fn advance(&mut self, mut ticks: u32) {
         if let Some(remaining) = self.until_terminal {
             if ticks >= remaining {
                 self.out = true;
+                self.rising = true;
                 self.until_terminal = None;
             } else {
                 self.until_terminal = Some(remaining - ticks);
             }
+        } else if matches!(self.mode, Some(SystemMode::SquareWave)) && ticks != 0 {
+            if self.period == 0 {
+                let Some(count) = self.pending_count.take() else {
+                    return;
+                };
+                self.period = count;
+                ticks -= 1;
+            }
+            let until_wrap = self.period - self.phase;
+            if ticks < until_wrap {
+                self.phase += ticks;
+            } else {
+                self.rising = true;
+                if let Some(count) = self.pending_count.take() {
+                    self.period = count;
+                }
+                self.phase = (ticks - until_wrap) % self.period;
+            }
+            self.out = self.phase < self.period.div_ceil(2);
         }
     }
 
     pub fn output(&self) -> bool {
         self.out
+    }
+
+    pub fn take_rising(&mut self) -> bool {
+        std::mem::take(&mut self.rising)
     }
 }
 
