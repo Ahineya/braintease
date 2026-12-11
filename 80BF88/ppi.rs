@@ -83,7 +83,7 @@ impl SystemPorts {
         match port {
             // PB7 clears the latch and selects the SW1 sense lines.
             0x60 if self.mode & 0x10 != 0 && self.port_b & KEYBOARD_CLEAR != 0 => Ok(self.sw1),
-            0x60 if self.mode & 0x10 != 0 => self.keyboard_byte.ok_or("keyboard latch is empty"),
+            0x60 if self.mode & 0x10 != 0 => Ok(self.keyboard_byte.unwrap_or(0)),
             0x61 if self.mode & 0x02 == 0 => Ok(self.port_b),
             // PB2 selects SW2's expansion-memory nibble or its spare switch.
             // The upper input pins are idle in this model.

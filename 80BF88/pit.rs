@@ -15,10 +15,18 @@ pub struct Channel0 {
     phase: u32,
     out: bool,
     rising: bool,
+    latch: Option<u16>,
+    read_high: bool,
 }
 
 impl Channel0 {
     pub fn control(&mut self, value: u8) -> Result<(), &'static str> {
+        if value == 0 && matches!(self.mode, Some(SystemMode::SquareWave)) {
+            if self.latch.is_none() {
+                self.latch = Some(self.running_count());
+            }
+            return Ok(());
+        }
         let mode = match value {
             0x10 => SystemMode::TerminalCount,
             0x36 => SystemMode::SquareWave,
@@ -82,6 +90,32 @@ impl Channel0 {
                 self.phase = (ticks - until_wrap) % self.period;
             }
             self.out = self.phase < self.period.div_ceil(2);
+        }
+    }
+
+    fn running_count(&self) -> u16 {
+        let high_ticks = self.period.div_ceil(2);
+        let count = if self.phase < high_ticks {
+            self.period - 2 * self.phase
+        } else {
+            (self.period & !1) - 2 * (self.phase - high_ticks)
+        };
+        count as u16
+    }
+
+    pub fn read_count(&mut self) -> Result<u8, &'static str> {
+        if !matches!(self.mode, Some(SystemMode::SquareWave)) {
+            return Err("unsupported timer count read");
+        }
+        let count = self.latch.unwrap_or_else(|| self.running_count());
+        let [low, high] = count.to_le_bytes();
+        if self.read_high {
+            self.read_high = false;
+            self.latch = None;
+            Ok(high)
+        } else {
+            self.read_high = true;
+            Ok(low)
         }
     }
 

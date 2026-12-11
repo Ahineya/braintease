@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the onboard tests, Cassette BASIC checksums and the monochrome display POST. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through POST to the bootstrap entry at `F000:E6F2` for a 16 KiB monochrome machine with one diskette drive. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -302,6 +302,23 @@ checks the horizontal and video status signals. The MDA model derives the
 status from the programmed timing and reverse-video spaces read from the
 same tape that the CPU writes. POST then records 16 KiB of conventional RAM
 and reaches `F000:E4C7`. [Cassette BASIC C1.00](https://www.pcjs.org/machines/pcx86/ibm/5150/rom/basic/) · [IBM MDA registers](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=58)
+
+## Finish POST and reach the bootstrap
+
+The `--bios` and `--basic` replay continues with the final keyboard reset
+and the cassette wrap test. The motherboard connects PIT channel 2's square
+wave to the PPI cassette input with the motor off. The BIOS measures the
+transitions by latching and reading PIT channel 0. It then installs the
+runtime IRQ vectors and uses its normal timer and diskette handlers.
+[IBM cassette interface](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=35)
+
+The diskette controller model accepts reset, Specify, Sense Interrupt,
+Recalibrate, and Seek. The BIOS starts the motor, recalibrates drive zero,
+seeks to cylinders 1 and 34 through IRQ6, and shuts the motor off. It finds
+the MDA parallel port, enables NMI, and generates the short success beep
+through PIT channel 2. The checker stops at the bootstrap entry `F000:E6F2`.
+Disk sector transfers and DMA channel 2 are required for the following boot
+stage. [IBM BIOS listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=204) · [NEC µPD765 command behavior](https://www.bitsavers.org/components/nec/_dataSheets/uPD765_Data_Sheet_Dec78.pdf#page=16)
 
 ## Who executes what
 

@@ -9,6 +9,11 @@ struct Board<'a> {
     checksums: Vec<u16>,
     display: mda::Display,
     display_status: [bool; 16],
+    speaker: pit::Channel0,
+    disk: fdc::Drive,
+    cassette_reads: Vec<u8>,
+    speaker_data: Vec<bool>,
+    nmi_enabled: bool,
 }
 
 impl Board<'_> {
@@ -18,8 +23,14 @@ impl Board<'_> {
         clock: u32,
         machine: &Machine,
     ) -> Result<Option<u8>> {
-        self.timer.advance(clock);
+        let ticks = self.timer.advance(clock);
         self.ppi.advance(clock);
+        let port_b = self.ppi.read(0x61)?;
+        if port_b & 1 != 0 {
+            self.speaker.advance(ticks);
+        }
+        self.disk.advance(clock);
+        self.pic.set_irq(6, self.disk.irq());
         self.timer.drive_irq0(self.pic);
         self.pic.set_irq(1, self.ppi.keyboard_irq());
         match access {
@@ -36,7 +47,19 @@ impl Board<'_> {
             DeviceAccess::Read(port) => {
                 let value = match port {
                     0x21 => self.pic.read(port)?,
-                    0x60..=0x62 => self.ppi.read(port)?,
+                    0x40 => {
+                        let byte = self.timer.system.read_count()?;
+                        self.cassette_reads.push(byte);
+                        byte
+                    }
+                    0x60 | 0x61 => self.ppi.read(port)?,
+                    0x62 => {
+                        let out = port_b & 1 == 0 || self.speaker.output();
+                        let wrap = port_b & 8 != 0 && out;
+                        self.ppi.read(port)? | (u8::from(wrap) << 4) | (u8::from(out) << 5)
+                    }
+                    0x3F4..=0x3F5 => self.disk.read(port)?,
+                    0x201 | 0x278 | 0x378 | 0x2FA | 0x3FA => 0xFF,
                     0x3BA => {
                         let status = self
                             .display
@@ -47,6 +70,7 @@ impl Board<'_> {
                     0x3BC => self.display.parallel_data,
                     _ => return Err(format!("unexpected POST read from {port:04X}").into()),
                 };
+                self.pic.set_irq(6, self.disk.irq());
                 if port == 0x60 {
                     self.keyboard_reads.push(value);
                 }
@@ -56,8 +80,18 @@ impl Board<'_> {
                 match port {
                     0x20 | 0x21 => self.pic.write(port, value)?,
                     0x40 => self.timer.system.write_count(value)?,
+                    0x42 => self.speaker.write_count(value)?,
+                    0x43 if value == 0xB6 => self.speaker.control(0x36)?,
                     0x43 => self.timer.system.control(value)?,
-                    0x61 | 0x63 => self.ppi.write(port, value, clock)?,
+                    0x61 | 0x63 => {
+                        self.ppi.write(port, value, clock)?;
+                        if port == 0x61 && (port_b ^ value) & 2 != 0 {
+                            self.speaker_data.push(value & 2 != 0);
+                        }
+                    }
+                    0x3F2 | 0x3F5 => self.disk.write(port, value, clock)?,
+                    0x278 | 0x378 => {}
+                    0xA0 => self.nmi_enabled = value & 0x80 != 0,
                     0x3B4 | 0x3B5 | 0x3B8 | 0x3B9 | 0x3BC => self.display.write(port, value)?,
                     _ => {
                         return Err(
@@ -67,6 +101,7 @@ impl Board<'_> {
                 }
                 self.timer.drive_irq0(self.pic);
                 self.pic.set_irq(1, self.ppi.keyboard_irq());
+                self.pic.set_irq(6, self.disk.irq());
                 Ok(None)
             }
         }
@@ -80,22 +115,34 @@ fn register(machine: &Machine, lane: usize) -> u16 {
 }
 
 fn reach(program: &Program, machine: &mut Machine, board: &mut Board, target: u16) -> Result<()> {
-    let start = machine.dispatches();
+    let mut dispatches = 0;
     loop {
-        let Some(access) = next_device_access(program, machine, STEP_BUDGET)? else {
-            return Err(format!(
-                "POST stopped before F000:{target:04X}: {:?}",
-                outcome(machine.tape())?
-            )
-            .into());
-        };
-        if machine.dispatches() - start > 4_000_000_000 {
+        let before = machine.dispatches();
+        let access = next_device_access(program, machine, 1_500_000_000)?;
+        dispatches += machine.dispatches() - before;
+        if dispatches > 10_000_000_000 {
             return Err(format!(
                 "POST dispatch limit before F000:{target:04X}: {:?}",
                 outcome(machine.tape())?
             )
             .into());
         }
+        let Some(access) = access else {
+            if machine.read_cell(STATUS) != 1 || machine.read_cell(STEP_COUNT) != 0 {
+                return Err(format!(
+                    "POST stopped before F000:{target:04X}: {:?}",
+                    outcome(machine.tape())?
+                )
+                .into());
+            }
+            // During CLI-controlled delay loops the guest can use the full
+            // instruction allowance without a port or interrupt hook.
+            let mut next = Machine::new(machine.tape_len())?;
+            next.tape_mut().copy_from_slice(machine.tape());
+            next.write_cell(STEP_COUNT, u16::MAX);
+            *machine = next;
+            continue;
+        };
         let mut reached = false;
         if access == DeviceAccess::SampleIntr && register(machine, CS) == 0xF000 {
             let ip = register(machine, IP);
@@ -142,6 +189,11 @@ pub(super) fn run(
         checksums: Vec::new(),
         display: mda::Display::default(),
         display_status: [false; 16],
+        speaker: pit::Channel0::default(),
+        disk: fdc::Drive::default(),
+        cassette_reads: Vec::new(),
+        speaker_data: Vec::new(),
+        nmi_enabled: false,
     };
     reach(program, &mut machine, &mut board, 0xE33B)?;
     let tape = machine.tape();
@@ -163,7 +215,9 @@ pub(super) fn run(
     reach(program, &mut machine, &mut board, 0xE352)?;
     assert_eq!(board.checksums, [0x8000, 0xA000, 0xC000, 0xE000]);
     println!("PASS: original BIOS checksummed the four Cassette BASIC ROMs");
-    check_video(program, &mut machine, &mut board)
+    check_video(program, &mut machine, &mut board)?;
+    check_cassette(program, &mut machine, &mut board)?;
+    check_diskette(program, &mut machine, &mut board)
 }
 
 fn check_video(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
@@ -194,5 +248,67 @@ fn check_video(program: &Program, machine: &mut Machine, board: &mut Board) -> R
         verify_ram(tape, &[(address, 0x20), (address + 1, 0x07)]);
     }
     println!("PASS: original BIOS tested monochrome VRAM and status signals, initialized 80x25 text, and found 16 KiB of RAM");
+    Ok(())
+}
+
+fn check_cassette(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
+    reach(program, machine, board, 0xE56A)?;
+    assert_eq!(board.keyboard_reads, [0xAA, 0x31, 0xAA, 0]);
+    let ticks = &board.cassette_reads;
+    assert_eq!(ticks.len(), 4);
+    let elapsed = u16::from_le_bytes([ticks[0], ticks[1]])
+        .wrapping_sub(u16::from_le_bytes([ticks[2], ticks[3]]));
+    assert!((0x410..0x540).contains(&elapsed));
+    let tape = machine.tape();
+    for i in 0..96 {
+        assert_eq!(
+            tape[ram_cell(0x20 + i)],
+            tape[ram_cell(0xFFEF3 + i)],
+            "runtime vector byte {i}"
+        );
+    }
+    println!("PASS: BIOS passed its final keyboard check and cassette wrap timing and installed the runtime IRQ vectors");
+    Ok(())
+}
+
+fn check_diskette(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
+    reach(program, machine, board, 0xE6F2)?;
+    use fdc::Command::*;
+    assert_eq!(
+        board.disk.commands,
+        [
+            SenseInterrupt,
+            Specify(0xCF, 0x02),
+            Recalibrate,
+            SenseInterrupt,
+            Seek(1),
+            SenseInterrupt,
+            Seek(0x22),
+            SenseInterrupt
+        ]
+    );
+    assert_eq!(
+        board
+            .irq_vectors
+            .iter()
+            .filter(|&&vector| vector == 0x0E)
+            .count(),
+        4
+    );
+    assert!(!board.disk.motor());
+    assert!(board.nmi_enabled);
+    assert_eq!(board.speaker_data, [true, false]);
+    verify_ram(
+        machine.tape(),
+        &[
+            (0x408, 0xBC),
+            (0x409, 0x03),
+            (0x411, 0x40),
+            (0x41A, 0x1E),
+            (0x41C, 0x1E),
+            (0x441, 0),
+        ],
+    );
+    println!("PASS: original BIOS reset, recalibrated and sought the diskette drive, beeped once, and completed POST at F000:E6F2");
     Ok(())
 }

@@ -1,4 +1,5 @@
 mod dma;
+mod fdc;
 mod late_post;
 mod mda;
 mod pic;
@@ -52,6 +53,7 @@ const RAM_CLEAR_DISPATCH_BUDGET: u64 = 1_500_000_000;
 const ONBOARD_RAM: u32 = 16 * 1024;
 const RAM_GUARD: u8 = 0xC3;
 const LITERAL_STEP_BUDGET: u64 = 100_000_000;
+const LITERAL_BATCH_STEP_BUDGET: u64 = 400_000_000;
 
 type Core = [u16; RAM_BASE];
 
@@ -166,10 +168,11 @@ fn verify_ram(tape: &[u16], ram: &[(u32, u8)]) {
 struct Literal {
     code: Vec<u8>,
     jumps: Vec<usize>,
+    step_budget: u64,
 }
 
 impl Literal {
-    fn parse(source: &str) -> Result<Self> {
+    fn parse(source: &str, step_budget: u64) -> Result<Self> {
         let code: Vec<_> = source
             .bytes()
             .filter(|c| !c.is_ascii_whitespace())
@@ -191,14 +194,18 @@ impl Literal {
         if !opens.is_empty() {
             return Err("unmatched opening bracket".into());
         }
-        Ok(Self { code, jumps })
+        Ok(Self {
+            code,
+            jumps,
+            step_budget,
+        })
     }
 
     fn execute(&self, core: Core, ram: &[(u32, u8)]) -> Result<Vec<u16>> {
         let mut tape = vec![0; tape_size(ram)];
         initialize(&mut tape, core, ram);
         let (mut pc, mut pointer) = (0, 0usize);
-        for _ in 0..LITERAL_STEP_BUDGET {
+        for _ in 0..self.step_budget {
             match self.code.get(pc) {
                 None if pointer == 0 => return Ok(tape),
                 None => return Err(format!("finished at tape cell {pointer}").into()),
@@ -1669,7 +1676,7 @@ impl TimerClock {
         }
     }
 
-    fn advance(&mut self, clock: u32) {
+    fn advance(&mut self, clock: u32) -> u32 {
         // The PIT input is one quarter of the CPU clock, including the
         // fractional tick between requests and the 32-bit clock wrap.
         let elapsed = u64::from(clock.wrapping_sub(self.previous_clock)) + u64::from(self.phase);
@@ -1678,6 +1685,7 @@ impl TimerClock {
         self.refresh.advance(ticks);
         self.system.advance(ticks);
         self.phase = (elapsed % 4) as u32;
+        ticks
     }
 
     fn drive_irq0(&mut self, controller: &mut pic::Controller) {
@@ -2008,9 +2016,10 @@ fn check_switch_ports() -> Result<()> {
     switches.write(0x61, 0xF8, 0)?;
     assert_eq!(switches.read(0x62)?, 1);
     switches.write(0x61, 0x78, 0)?;
-    assert!(
-        switches.read(0x60).is_err(),
-        "port A switched to the keyboard latch"
+    assert_eq!(
+        switches.read(0x60)?,
+        0,
+        "port A switched to the cleared keyboard latch"
     );
     Ok(())
 }
@@ -2758,6 +2767,39 @@ fn check_bios_ram_patterns(
     check_bios_pic_mask(program, tape, expected_ram, timer, controller, switches)
 }
 
+fn check_byte_rotates(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    for (encoding, before, count, after, flags) in [
+        (0xC0, 0x80, 0, 0x80, 0xF246),
+        (0xC0, 0x80, 1, 1, 0xFA47),
+        (0xC8, 1, 1, 0x80, 0xFA47),
+    ] {
+        let initial = Snapshot {
+            regs: Registers {
+                ax: 0xA500 | before,
+                cx: count,
+                flags: 0xF246,
+                ..Registers::default()
+            },
+            queue: vec![0xD2, encoding],
+            ram: vec![],
+        };
+        assert_eq!(
+            run(&initial, false)?,
+            Outcome {
+                regs: Registers {
+                    ax: 0xA500 | after,
+                    ip: 2,
+                    flags,
+                    ..initial.regs
+                },
+                queue: vec![],
+                status: 1,
+            }
+        );
+    }
+    Ok(())
+}
+
 fn check_signed_word_add(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
     for (bx, byte, result, flags) in [(0x7FFF, 1, 0x8000, 0xF896), (1, 0xFF, 0, 0xF057)] {
         let initial = Snapshot {
@@ -3121,7 +3163,7 @@ fn main() -> Result<()> {
         .all(|c| c.bytes.len() == 5 && c.bytes[..2] == [0x80, 0xBF]));
     assert!(input.next().is_none(), "unexpected extra fixture data");
 
-    let literal = Literal::parse(&source)?;
+    let literal = Literal::parse(&source, LITERAL_STEP_BUDGET)?;
     let run_literal =
         |snapshot: &Snapshot, reset| step(snapshot, reset, |core, ram| literal.run(core, ram));
     check_prefetch(run_literal)?;
@@ -3129,6 +3171,7 @@ fn main() -> Result<()> {
     check_reset_instructions(run_literal)?;
     check_setup_arithmetic(run_literal)?;
     check_signed_word_add(run_literal)?;
+    check_byte_rotates(run_literal)?;
     check_dma_instructions(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
@@ -3164,6 +3207,7 @@ fn main() -> Result<()> {
     check_reset_instructions(run_inc)?;
     check_setup_arithmetic(run_inc)?;
     check_signed_word_add(run_inc)?;
+    check_byte_rotates(run_inc)?;
     check_dma_instructions(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
@@ -3185,7 +3229,7 @@ fn main() -> Result<()> {
     println!("PASS: literal and optimized BF, far jump, Jcc and shift-count cases");
     check_word_wrap(&optimized)?;
     println!("PASS: signed jump, queue flush, word-offset wrap and wrapped INT stack");
-    let literal_batch = Literal::parse(&run_source)?;
+    let literal_batch = Literal::parse(&run_source, LITERAL_BATCH_STEP_BUDGET)?;
     check_checksum_instructions(|core, ram| literal_batch.execute(core, ram))?;
     check_small_checksum(|core, ram| literal_batch.execute(core, ram))?;
     check_repeat_store(|core, ram| literal_batch.execute(core, ram))?;
