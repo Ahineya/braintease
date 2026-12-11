@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 8237A DMA register test and refresh setup. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through its 16 KiB onboard RAM clear. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -44,7 +44,7 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,292,000 16-bit tape cells with the
+A full physical address space takes 6,292,004 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 Hardware queue refill and per-cycle bus comparisons remain open.
 
@@ -161,7 +161,8 @@ immediate and DX byte port addressing are exercised by the checker.
 
 The [channel 1 model](pit.rs) implements the mode 2 countdown, low-byte
 latching, and deferred reload. At port hooks the motherboard advances the
-counter using the elapsed nominal 8088 instruction clocks on tape. Four
+counter using the elapsed nominal 8088 instruction clocks on tape. The
+32-bit clock continues through the onboard RAM clear. Four
 CPU clocks make one timer tick. This replay uses the timing of the supported
 timer-test instruction forms. Prefetch and per-bus-cycle timing remain open.
 [Intel 8253 data sheet](https://datasheet.lcsc.com/datasheet/pdf/8183a3872317c3c0684882d5099c342c.pdf#page=7)
@@ -182,6 +183,23 @@ The BIOS programs channel 0 for auto-initialized refresh, unmasks it, and
 reaches `F000:E158`. The check verifies the port trace and the controller's
 resulting register state. DMA bus transfers and memory refresh are still open.
 [IBM DMA test listing](https://www.minuszerodegrees.net/manuals/IBM/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=200) · [Intel 8086/8088 instruction reference](https://www.inf.pucrs.br/~calazans/undergrad/orgcomp_EC/mat_microproc/intel-8086_family_Users_Manual.pdf#page=53)
+
+## Replay the onboard RAM clear
+
+The same `--bios` replay continues from `F000:E158`. The BIOS reads both
+motherboard switch banks through the [8255A switch ports](ppi.rs), using
+its earlier PPI configuration writes. The check uses SW1 `31h` for a 16 KiB
+system board with an MDA and one diskette drive, and an SW2 expansion-memory
+nibble of zero. The BIOS calculates the onboard size, clears it with a
+`STOSB`/`LOOP` loop, and skips the expansion clear to reach `F000:E199`
+before initializing the 8259A. [IBM 8255A switch map](https://mail.minuszerodegrees.net/manuals/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=43) · [IBM POST listing](https://ps2.infania.net/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=200)
+
+The check seeds every onboard RAM byte with a nonzero value. It verifies
+that the BIOS reads the seeded word at `0040:0072` and that Brainfuck clears
+physical addresses `00000h` through `03FFFh` while preserving a guard byte at
+`04000h` and the ROM. Each `STOSB` writes to tape RAM through the CPU's normal
+segmented store path. The PPI model currently supplies the switch inputs
+used by POST.
 
 ## Who executes what
 
