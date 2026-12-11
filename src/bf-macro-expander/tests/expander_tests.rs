@@ -522,3 +522,26 @@ fn test_collapse_empty_lines() {
     let lines: Vec<&str> = result.expanded.split('\n').filter(|l| !l.trim().is_empty()).collect();
     assert_eq!(lines, vec!["+", "-"]);
 }
+#[test]
+fn nested_argument_expansion_preserves_source_map_call_stack() {
+    let input = "#define leaf(arg) arg\n#define pass(value) @leaf(value)\n\
+                 #define many(n) {repeat(n, +)}\n@pass(@many(32))";
+    let mut expander = create_macro_expander();
+    let plain = expander.expand(input, MacroExpanderOptions::default());
+    let mapped = expander.expand(input, MacroExpanderOptions {
+        generate_source_map: true,
+        ..Default::default()
+    });
+    let argument = "+".repeat(32);
+    assert!(plain.errors.is_empty() && mapped.errors.is_empty());
+    assert_eq!(plain.expanded.trim(), argument);
+    assert_eq!(plain.expanded, mapped.expanded);
+    let map = mapped.source_map.unwrap();
+    let leaf = map.entries.iter().find(|entry| entry.macro_name.as_deref() == Some("leaf")).unwrap();
+    let stack = leaf.macro_call_stack.as_ref().unwrap();
+    assert_eq!(stack.len(), 2);
+    assert_eq!(stack[0].macro_name, "pass");
+    assert_eq!(stack[0].parameters.as_ref().unwrap()["value"], argument);
+    assert_eq!(stack[1].macro_name, "leaf");
+    assert_eq!(stack[1].parameters.as_ref().unwrap()["arg"], argument);
+}

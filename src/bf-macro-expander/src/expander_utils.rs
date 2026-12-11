@@ -80,7 +80,7 @@ impl MacroExpander {
                                 source_map_builder: SourceMapBuilder::new(),
                                 current_source_position: context.current_source_position.clone(),
                                 expansion_depth: context.expansion_depth,
-                                macro_call_stack: context.macro_call_stack.clone(),
+                                macro_call_stack: Vec::new(),
                                 expanded_lines: vec![String::new()],
                                 current_expanded_line: 1,
                                 current_expanded_column: 1,
@@ -100,11 +100,19 @@ impl MacroExpander {
     }
     
     pub fn expand_expression_to_string(&mut self, expr: &ExpressionNode, context: &ExpansionContext) -> String {
+        // The common literal argument needs no recursive expansion.
+        match expr {
+            ExpressionNode::Number(n) => return n.value.to_string(),
+            ExpressionNode::Identifier(i) => return i.name.trim().to_owned(),
+            ExpressionNode::Text(t) => return t.value.trim().to_owned(),
+            ExpressionNode::BrainfuckCommand(c) => return c.commands.trim().to_owned(),
+            _ => {}
+        }
         let mut temp_context = ExpansionContext {
             source_map_builder: SourceMapBuilder::new(),
             current_source_position: context.current_source_position.clone(),
             expansion_depth: context.expansion_depth,
-            macro_call_stack: context.macro_call_stack.clone(),
+            macro_call_stack: Vec::new(),
             expanded_lines: vec![String::new()],
             current_expanded_line: 1,
             current_expanded_column: 1,
@@ -122,9 +130,7 @@ impl MacroExpander {
         let start_line = context.current_expanded_line;
         let start_column = context.current_expanded_column;
         
-        let lines: Vec<&str> = text.split('\n').collect();
-        
-        for (i, line) in lines.iter().enumerate() {
+        for (i, line) in text.split('\n').enumerate() {
             if i > 0 {
                 // Not the first line, so we had a newline
                 context.expanded_lines.push(String::new());

@@ -6,6 +6,7 @@ use crate::source_map::SourceMapBuilder;
 use crate::types::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 // Helper function to safely calculate position length
 fn safe_position_length(start: usize, end: usize) -> usize {
@@ -18,7 +19,12 @@ fn safe_position_length(start: usize, end: usize) -> usize {
 }
 
 // Helper function to replace whole words without lookahead/lookbehind
-pub(crate) fn replace_whole_word(text: &str, word: &str, replacement: &str) -> String {
+pub(crate) fn replace_whole_word(text: String, word: &str, replacement: &str) -> String {
+    // Most forwarded arguments are already BF code. Reuse their allocation
+    // when this parameter is absent instead of decoding and copying all of it.
+    if word.is_empty() || !text.contains(word) {
+        return text;
+    }
     let mut result = String::new();
     let chars: Vec<char> = text.chars().collect();
     let word_chars: Vec<char> = word.chars().collect();
@@ -73,8 +79,12 @@ pub struct LocalInfo {
     pub size: usize,
 }
 
+type ProgressCallback = Box<dyn FnMut(u64, &str) + Send + Sync>;
+
 pub struct MacroExpander {
-    pub(crate) macros: HashMap<String, MacroDefinitionNode>,
+    progress: Option<ProgressCallback>,
+    invocation_count: u64,
+    pub(crate) macros: HashMap<String, Arc<MacroDefinitionNode>>,
     pub(crate) errors: Vec<MacroExpansionError>,
     pub(crate) tokens: Vec<MacroToken>,
     pub(crate) expansion_chain: HashSet<String>,
@@ -92,6 +102,8 @@ pub struct MacroExpander {
 impl MacroExpander {
     pub fn new() -> Self {
         Self {
+            progress: None,
+            invocation_count: 0,
             macros: HashMap::new(),
             errors: Vec::new(),
             tokens: Vec::new(),
@@ -108,6 +120,12 @@ impl MacroExpander {
         }
     }
     
+    /// Sample the number of macro calls entered and the current macro name.
+    /// The count starts over with each input.
+    pub fn set_progress_callback(&mut self, report: impl FnMut(u64, &str) + Send + Sync + 'static) {
+        self.progress = Some(Box::new(report));
+    }
+
     pub fn expand_with_includes(&mut self, input: &str, options: MacroExpanderOptions, 
                                 source_file: Option<&Path>, include_paths: Vec<PathBuf>) -> MacroExpanderResult {
         // Preprocess includes first
@@ -155,6 +173,7 @@ impl MacroExpander {
     
     pub fn expand(&mut self, input: &str, options: MacroExpanderOptions) -> MacroExpanderResult {
         // Reset state
+        self.invocation_count = 0;
         self.macros.clear();
         self.errors.clear();
         self.tokens.clear();
@@ -204,7 +223,7 @@ impl MacroExpander {
         // Join expanded lines
         let mut expanded = context.expanded_lines.join("\n");
         // Trim trailing whitespace
-        expanded = expanded.trim_end().to_string();
+        expanded.truncate(expanded.trim_end().len());
         
         // Build source map before post-processing
         let mut source_map = None;
@@ -260,7 +279,7 @@ impl MacroExpander {
                         }),
                     });
                 } else {
-                    self.macros.insert(def.name.clone(), def.clone());
+                    self.macros.insert(def.name.clone(), Arc::new(def.clone()));
                 }
             }
         }
@@ -542,6 +561,12 @@ impl MacroExpander {
     }
     
     pub(crate) fn expand_macro_invocation(&mut self, node: &MacroInvocationNode, context: &mut ExpansionContext, generate_source_map: bool, source_range: PositionRange) {
+        if let Some(report) = &mut self.progress {
+            self.invocation_count += 1;
+            if self.invocation_count == 1 || self.invocation_count % 4096 == 0 {
+                report(self.invocation_count, &node.name);
+            }
+        }
         let macro_def = self.macros.get(&node.name).cloned();
         
         if macro_def.is_none() {
@@ -559,7 +584,11 @@ impl MacroExpander {
         }
         
         let macro_def = macro_def.unwrap();
-        let invocation_signature = self.create_invocation_signature(node);
+        let invocation_signature = if self.enable_circular_dependency_detection {
+            self.create_invocation_signature(node)
+        } else {
+            String::new()
+        };
         
         if self.enable_circular_dependency_detection && self.expansion_chain.contains(&invocation_signature) {
             let chain = self.expansion_chain.iter().cloned().collect::<Vec<_>>().join(" → ");
@@ -635,20 +664,21 @@ impl MacroExpander {
         }
         
         // Save current label_map and local_map and create fresh ones for this macro invocation
-        let saved_label_map = self.label_map.clone();
-        let saved_local_map = self.local_map.clone();
+        let saved_label_map = std::mem::take(&mut self.label_map);
+        let saved_local_map = std::mem::take(&mut self.local_map);
         let saved_local_counter = self.local_counter;
-        self.label_map.clear();
-        self.local_map.clear();
         self.local_counter = 0;
         
-        // Push macro context
-        context.macro_call_stack.push(MacroCallStackEntry {
-            macro_name: node.name.clone(),
-            call_site: source_range.clone(),
-            parameters: parameter_values.clone(),
-        });
-        
+        // Parameter text can itself be a complete expanded program. Only the
+        // source map needs an owned copy at every level of the call stack.
+        if generate_source_map {
+            context.macro_call_stack.push(MacroCallStackEntry {
+                macro_name: node.name.clone(),
+                call_site: source_range,
+                parameters: parameter_values.clone(),
+            });
+        }
+
         // Expand macro body
         if let Some(params) = parameter_values {
             self.expand_body_nodes_with_substitutions(&macro_def.body, &params, context, generate_source_map);
@@ -657,7 +687,9 @@ impl MacroExpander {
         }
         
         // Pop macro context and restore label_map and local_map
-        context.macro_call_stack.pop();
+        if generate_source_map {
+            context.macro_call_stack.pop();
+        }
         self.label_map = saved_label_map;
         self.local_map = saved_local_map;
         self.local_counter = saved_local_counter;
@@ -702,7 +734,7 @@ impl MacroExpander {
                     
                     for (param, value) in sorted_subs {
                         // Use a simpler approach without lookahead
-                        text = replace_whole_word(&text, param, value);
+                        text = replace_whole_word(text, param, value);
                     }
                     
                     // Also expand local references if we're in a proc
@@ -811,7 +843,7 @@ impl MacroExpander {
         
         for (var_name, info) in sorted_locals {
             // Use word boundary matching to avoid partial replacements
-            result = replace_whole_word(&result, var_name, &info.offset.to_string());
+            result = replace_whole_word(result, var_name, &info.offset.to_string());
         }
         
         result

@@ -30,6 +30,9 @@ A Rust implementation of the Brainfuck macro expansion system, compatible with t
 # Expand a file
 bfm expand input.bfm
 
+# Show macro calls on stderr during a large expansion
+bfm expand input.bfm --progress -o output.bf
+
 # List all macros in a file
 bfm list input.bfm
 

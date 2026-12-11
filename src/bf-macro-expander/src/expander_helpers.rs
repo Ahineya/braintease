@@ -53,7 +53,7 @@ impl MacroExpander {
                 sorted_subs.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
                 
                 for (param, value) in sorted_subs {
-                    result_text = replace_whole_word(&result_text, param, value);
+                    result_text = replace_whole_word(result_text, param, value);
                 }
                 
                 if result_text != text_node.value {
@@ -638,7 +638,7 @@ impl MacroExpander {
             source_map_builder: SourceMapBuilder::new(),
             current_source_position: context.current_source_position.clone(),
             expansion_depth: context.expansion_depth,
-            macro_call_stack: context.macro_call_stack.clone(),
+            macro_call_stack: Vec::new(),
             expanded_lines: vec![String::new()],
             current_expanded_line: 1,
             current_expanded_column: 1,
@@ -972,7 +972,7 @@ impl MacroExpander {
             source_map_builder: SourceMapBuilder::new(),
             current_source_position: context.current_source_position.clone(),
             expansion_depth: context.expansion_depth,
-            macro_call_stack: context.macro_call_stack.clone(),
+            macro_call_stack: Vec::new(),
             expanded_lines: vec![String::new()],
             current_expanded_line: 1,
             current_expanded_column: 1,

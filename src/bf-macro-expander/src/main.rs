@@ -37,6 +37,10 @@ enum Commands {
         #[arg(long)]
         collapse_empty_lines: bool,
         
+        /// Report expansion activity and timing on stderr
+        #[arg(long)]
+        progress: bool,
+
         /// Generate source map
         #[arg(long)]
         source_map: bool,
@@ -103,8 +107,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             collapse_empty_lines,
             source_map,
             circular_check,
+            progress,
             format,
         } => {
+            let started = std::time::Instant::now();
+            if progress {
+                eprintln!("bfm: reading {input} and parsing macro definitions");
+            }
             let content = read_input(&input)?;
             
             let options = MacroExpanderOptions {
@@ -115,6 +124,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             
             let mut expander = create_macro_expander();
+            if progress {
+                let mut last = started;
+                expander.set_progress_callback(move |calls, name| {
+                    if calls == 1 || last.elapsed() >= std::time::Duration::from_secs(1) {
+                        eprintln!("bfm: expanding @{name} (macro call {calls})");
+                        last = std::time::Instant::now();
+                    }
+                });
+            }
             
             // If input is from file, use expand_with_includes to support #include
             let result = if input != "-" {
@@ -171,6 +189,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             
             write_output(&output, &output_content)?;
+            if progress {
+                eprintln!("bfm: wrote {} bytes in {:.2}s", output_content.len(), started.elapsed().as_secs_f64());
+            }
             
             if source_map && result.source_map.is_some() {
                 let map_path = if output == "-" {
