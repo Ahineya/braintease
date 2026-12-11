@@ -139,7 +139,7 @@ def allocated_bytes(entries):
 
 
 def candidates(root, deep=False, dev_cache=False):
-    protected = {'fuzix', 'rust-rcc', 'ros', 'doom', 'netsurf', 'tls', 'telegram-private'}
+    protected = {'80bf88', 'fuzix', 'rust-rcc', 'ros', 'doom', 'netsurf', 'tls', 'telegram-private'}
     for directory in (root / 'build', root / 'rcc-portable/build', root / 'ports/doom/build', root / 'c-test/build'):
         if not directory.is_dir():
             continue

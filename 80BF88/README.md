@@ -318,10 +318,40 @@ the MDA parallel port, enables NMI, and generates the short success beep
 through PIT channel 2. The checker stops at the bootstrap entry `F000:E6F2`.
 [IBM BIOS listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=204) · [NEC µPD765 command behavior](https://www.bitsavers.org/components/nec/_dataSheets/uPD765_Data_Sheet_Dec78.pdf#page=16)
 
+## Run PC DOS interactively
+
+From the repository root, run the launcher in a terminal with Cargo and Python 3
+installed. Supply the April 1981 BIOS, combined Cassette BASIC C1.00 ROM and
+raw 160 KiB PC DOS 1.00 floppy in this order.
+
+```sh
+scripts/run-80bf88.sh /path/to/5700051.bin /path/to/BASIC100.rom /path/to/PCDOS100.img
+```
+
+For a shorter command, place the three files under `build/80bf88/media/` with
+the names shown above, then run `scripts/run-80bf88.sh`. Set `BF88_BUILD` to
+use a different build directory. Cargo checks both release binaries on launch.
+During expansion, the launcher shows the active macro, call count, final byte
+count and elapsed time. It saves the log under `build/80bf88/expand.log`.
+Later runs reuse the expanded CPU when the BFM sources and the macro
+expander match. `--build-only` warms the cache without
+requiring any boot media.
+
+Every session starts at cold reset. POST can spend several minutes with a
+blank MDA screen. The live runner uses the same optimizing Brainfuck
+interpreter as the boot check. The status line shows elapsed time, sampled CS:IP, guest
+steps per second and millions of optimized Brainfuck dispatches per second.
+The full display fits in 80 columns by 26 rows. At the DOS date prompt enter
+`8-12-81` and press Enter. At `A>` type `dir` and press Enter. Your keys go
+through the XT latch and IRQ1, and DOS echoes them into the on-tape video
+buffer. Press **Ctrl+]** to leave the emulator. The floppy is read-only.
+
 ## Cold-boot PC DOS 1.00
 
 Supply the April 24, 1981 U33 BIOS, the combined 32 KiB Cassette BASIC ROMs,
-and an original raw 160 KiB PC DOS 1.00 disk image.
+and an original raw 160 KiB PC DOS 1.00 disk image. Use `scripts/run-80bf88.sh --check`
+with the default media to replay the boot, date entry and directory listing,
+or pass the three paths explicitly to the original check entry point.
 
 ```sh
 bash 80BF88/check-boot.sh /path/to/5700051.bin /path/to/BASIC100.rom /path/to/PCDOS100.img

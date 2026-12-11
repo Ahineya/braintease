@@ -57,6 +57,14 @@ impl Display {
             .collect()
     }
 
+    pub fn cursor(&self) -> Option<(u16, u16)> {
+        let start = u16::from_be_bytes([self.regs[12], self.regs[13]]);
+        let cursor = u16::from_be_bytes([self.regs[14], self.regs[15]]);
+        let cell = cursor.wrapping_sub(start) % 2048;
+        (self.mode & 8 != 0 && self.regs[10] & 0x60 != 0x20 && cell < 80 * 25)
+            .then_some((cell % 80, cell / 80))
+    }
+
     pub fn mode(&self) -> u8 {
         self.mode
     }

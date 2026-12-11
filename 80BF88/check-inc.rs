@@ -1149,6 +1149,10 @@ fn next_device_access(
     budget: u64,
 ) -> Result<Option<DeviceAccess>> {
     let stop = machine.run(program, budget)?;
+    decode_device_stop(machine, stop)
+}
+
+fn decode_device_stop(machine: &Machine, stop: Stop) -> Result<Option<DeviceAccess>> {
     if machine.pointer() == 0 {
         let status = machine.read_cell(STATUS);
         let access = match (stop, status) {
@@ -3363,8 +3367,11 @@ fn load_bios(rom: &[u8], basic: Option<&[u8]>) -> Result<Snapshot> {
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
-    if args.peek().is_some_and(|arg| arg == "--boot") {
-        args.next();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--boot" || arg == "--interactive")
+    {
+        let interactive = args.next().unwrap() == "--interactive";
         let program = args.next().ok_or("missing expanded device runner")?;
         let bios = fs::read(args.next().ok_or("missing IBM 5150 BIOS ROM")?)?;
         let basic = fs::read(args.next().ok_or("missing Cassette BASIC ROM")?)?;
@@ -3373,7 +3380,12 @@ fn main() -> Result<()> {
             return Err("unexpected boot argument".into());
         }
         let program = Program::parse(&fs::read_to_string(program)?, true, true)?;
-        return late_post::boot(&program, &load_bios(&bios, Some(&basic))?, disk);
+        return late_post::boot(
+            &program,
+            &load_bios(&bios, Some(&basic))?,
+            disk,
+            interactive,
+        );
     }
     let step_path = args.next().ok_or("missing expanded single-step BF image")?;
     let run_path = args.next().ok_or("missing expanded multi-step BF image")?;

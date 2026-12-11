@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "console.rs"]
+mod console;
+
 struct Board<'a> {
     timer: &'a mut TimerClock,
     pic: &'a mut pic::Controller,
@@ -42,6 +45,25 @@ impl Board<'_> {
             speaker_data: Vec::new(),
             nmi_enabled: false,
         }
+    }
+
+    fn answer(&mut self, access: DeviceAccess, machine: &mut Machine) -> Result<()> {
+        if let Some(value) = self
+            .service(access, cpu_clock(|index| machine.read_cell(index)), machine)
+            .map_err(|error| {
+                format!(
+                    "at {:04X}:{:04X} {access:?}: {error}",
+                    register(machine, CS),
+                    register(machine, IP)
+                )
+            })?
+        {
+            machine.write_cell(PORT_VALUE, u16::from(value));
+        }
+        if machine.read_cell(STEP_COUNT) < 32 {
+            machine.write_cell(STEP_COUNT, u16::MAX);
+        }
+        Ok(())
     }
 
     fn service(
@@ -153,6 +175,18 @@ fn register(machine: &Machine, lane: usize) -> u16 {
     })
 }
 
+// The BF program returns after a full instruction batch with interrupts disabled.
+fn restart_batch(machine: &mut Machine) -> Result<()> {
+    if machine.read_cell(STATUS) != 1 || machine.read_cell(STEP_COUNT) != 0 {
+        return Err(format!("CPU stopped: {:?}", outcome(machine.tape())?).into());
+    }
+    let mut next = Machine::new(machine.tape_len())?;
+    next.tape_mut().copy_from_slice(machine.tape());
+    next.write_cell(STEP_COUNT, u16::MAX);
+    *machine = next;
+    Ok(())
+}
+
 fn reach(
     program: &Program,
     machine: &mut Machine,
@@ -173,19 +207,8 @@ fn reach(
             .into());
         }
         let Some(access) = access else {
-            if machine.read_cell(STATUS) != 1 || machine.read_cell(STEP_COUNT) != 0 {
-                return Err(format!(
-                    "CPU stopped before {target_cs:04X}:{target_ip:04X}: {:?}",
-                    outcome(machine.tape())?
-                )
-                .into());
-            }
-            // During CLI-controlled delay loops the guest can use the full
-            // instruction allowance without a port or interrupt hook.
-            let mut next = Machine::new(machine.tape_len())?;
-            next.tape_mut().copy_from_slice(machine.tape());
-            next.write_cell(STEP_COUNT, u16::MAX);
-            *machine = next;
+            restart_batch(machine)
+                .map_err(|error| format!("before {target_cs:04X}:{target_ip:04X}: {error}"))?;
             continue;
         };
         let mut reached = false;
@@ -202,21 +225,7 @@ fn reach(
             }
             reached = (cs, ip) == target;
         }
-        if let Some(value) = board
-            .service(access, cpu_clock(|index| machine.read_cell(index)), machine)
-            .map_err(|error| {
-                format!(
-                    "at {:04X}:{:04X} {access:?}: {error}",
-                    register(machine, CS),
-                    register(machine, IP)
-                )
-            })?
-        {
-            machine.write_cell(PORT_VALUE, u16::from(value));
-        }
-        if machine.read_cell(STEP_COUNT) < 32 {
-            machine.write_cell(STEP_COUNT, u16::MAX);
-        }
+        board.answer(access, machine)?;
         if reached {
             return Ok(());
         }
@@ -352,7 +361,12 @@ fn check_diskette(program: &Program, machine: &mut Machine, board: &mut Board) -
     Ok(())
 }
 
-pub(super) fn boot(program: &Program, initial: &Snapshot, disk: Vec<u8>) -> Result<()> {
+pub(super) fn boot(
+    program: &Program,
+    initial: &Snapshot,
+    disk: Vec<u8>,
+    interactive: bool,
+) -> Result<()> {
     const BOOT_RAM: u32 = 32 * 1024;
     let mut machine = Machine::new(tape_size(&initial.ram))?;
     initialize(
@@ -367,7 +381,12 @@ pub(super) fn boot(program: &Program, initial: &Snapshot, disk: Vec<u8>) -> Resu
     // Two populated banks, monochrome display, one drive, no expansion RAM.
     let mut ppi = ppi::SystemPorts::new(0x35, 0);
     let mut board = Board::new(&mut timer, &mut pic, &mut ppi, BOOT_RAM);
+    if interactive {
+        board.disk.mount(disk)?;
+        return console::run(program, &mut machine, &mut board);
+    }
     board.disk.mount(disk.clone())?;
+    eprintln!("Cold reset. Running the BIOS power-on self-test (several minutes)...");
 
     reach(program, &mut machine, &mut board, (0xF000, 0xE33B))?;
     reach(program, &mut machine, &mut board, (0xF000, 0xE6F2))?;

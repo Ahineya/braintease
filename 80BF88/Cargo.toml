@@ -7,6 +7,8 @@ publish = false
 [workspace]
 
 [dependencies]
+crossterm = "0.27"
+signal-hook = "0.3"
 bf = { path = "../src/rust-bf", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

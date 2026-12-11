@@ -73,7 +73,14 @@ impl SystemPorts {
     }
 
     pub fn queue_key(&mut self, scan_code: u8) {
+        self.queue_chord(scan_code, &[]);
+    }
+
+    pub fn queue_chord(&mut self, scan_code: u8, modifiers: &[u8]) {
+        self.pending_keys.extend(modifiers);
         self.pending_keys.extend([scan_code, scan_code | 0x80]);
+        self.pending_keys
+            .extend(modifiers.iter().rev().map(|code| code | 0x80));
     }
 
     pub fn keyboard_pending(&self) -> bool {

@@ -6,9 +6,5 @@ if [[ $# -ne 3 ]]; then
     exit 2
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-project=$(cd "$(dirname "$0")" && pwd)
-bfm expand "$project/run-io.bfm" --strip-comments -o "$work/run-io.bf"
-cargo run --quiet --release --locked --manifest-path "$project/Cargo.toml" \
-    --bin bf8088-check -- --boot "$work/run-io.bf" "$1" "$2" "$3"
+root=$(cd "$(dirname "$0")/.." && pwd)
+exec "$root/scripts/run-80bf88.sh" --check "$@"
