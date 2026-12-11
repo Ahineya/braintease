@@ -1061,7 +1061,7 @@ fn verify_cold_reset(
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PortWrite {
     port: u16,
     value: u8,
@@ -1076,7 +1076,7 @@ fn port_write(read_cell: impl Fn(usize) -> u16) -> Result<PortWrite> {
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DeviceAccess {
     Read(u16),
     Write(PortWrite),
@@ -3141,8 +3141,117 @@ fn check_bios_system_timer(
     late_post::run(program, tape, timer, controller, switches)
 }
 
+fn check_boot_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
+    for (bytes, initial, expected) in [
+        (
+            [0xD3, 0xC0],
+            Registers {
+                ax: 0x8123,
+                cx: 4,
+                flags: 0xF246,
+                ..Registers::default()
+            },
+            Registers {
+                ax: 0x1238,
+                cx: 4,
+                flags: 0xF246,
+                ..Registers::default()
+            },
+        ),
+        (
+            [0xD1, 0xE8],
+            Registers {
+                ax: 0x8001,
+                flags: 0xF202,
+                ..Registers::default()
+            },
+            Registers {
+                ax: 0x4000,
+                flags: 0xFA07,
+                ..Registers::default()
+            },
+        ),
+        (
+            [0xF7, 0xE6],
+            Registers {
+                ax: 512,
+                si: 8,
+                flags: 0xF203,
+                ..Registers::default()
+            },
+            Registers {
+                ax: 4096,
+                si: 8,
+                flags: 0xF202,
+                ..Registers::default()
+            },
+        ),
+        (
+            [0xF7, 0xE6],
+            Registers {
+                ax: 0xFFFF,
+                si: 0xFFFF,
+                flags: 0xF202,
+                ..Registers::default()
+            },
+            Registers {
+                ax: 1,
+                dx: 0xFFFE,
+                si: 0xFFFF,
+                flags: 0xFA03,
+                ..Registers::default()
+            },
+        ),
+    ] {
+        let snapshot = Snapshot {
+            regs: initial,
+            ram: Vec::new(),
+            queue: bytes.to_vec(),
+        };
+        assert_eq!(
+            run(&snapshot, false)?,
+            Outcome {
+                regs: Registers { ip: 2, ..expected },
+                queue: vec![],
+                status: 1,
+            },
+            "disk arithmetic opcode {bytes:02X?}",
+        );
+    }
+    Ok(())
+}
+
+fn load_bios(rom: &[u8], basic: Option<&[u8]>) -> Result<Snapshot> {
+    let mut initial = cold_reset_snapshot(rom)?;
+    if let Some(basic) = basic {
+        if basic.len() != 0x8000 || basic.iter().all(|&byte| byte == 0) {
+            return Err("expected the four IBM Cassette BASIC ROMs as a 32 KiB image".into());
+        }
+        initial.ram.extend(
+            basic
+                .iter()
+                .enumerate()
+                .map(|(index, &byte)| (0xF6000 + index as u32, byte)),
+        );
+        initial.ram.push((mda::Display::BASE + 4096, RAM_GUARD));
+    }
+    Ok(initial)
+}
+
 fn main() -> Result<()> {
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--boot") {
+        args.next();
+        let program = args.next().ok_or("missing expanded device runner")?;
+        let bios = fs::read(args.next().ok_or("missing IBM 5150 BIOS ROM")?)?;
+        let basic = fs::read(args.next().ok_or("missing Cassette BASIC ROM")?)?;
+        let disk = fs::read(args.next().ok_or("missing raw 160 KiB disk image")?)?;
+        if args.next().is_some() {
+            return Err("unexpected boot argument".into());
+        }
+        let program = Program::parse(&fs::read_to_string(program)?, true, true)?;
+        return late_post::boot(&program, &load_bios(&bios, Some(&basic))?, disk);
+    }
     let step_path = args.next().ok_or("missing expanded single-step BF image")?;
     let run_path = args.next().ok_or("missing expanded multi-step BF image")?;
     let io_path = args.next().ok_or("missing expanded port-output BF image")?;
@@ -3173,6 +3282,7 @@ fn main() -> Result<()> {
     check_signed_word_add(run_literal)?;
     check_byte_rotates(run_literal)?;
     check_dma_instructions(run_literal)?;
+    check_boot_arithmetic(run_literal)?;
     check_cmp_directed(run_literal)?;
     let (queued, low_fetch): (Vec<_>, Vec<_>) = captures
         .iter()
@@ -3209,6 +3319,7 @@ fn main() -> Result<()> {
     check_signed_word_add(run_inc)?;
     check_byte_rotates(run_inc)?;
     check_dma_instructions(run_inc)?;
+    check_boot_arithmetic(run_inc)?;
     check_hardware(&captures, run_inc)?;
     let run_cmp = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
@@ -3287,20 +3398,8 @@ fn main() -> Result<()> {
     }
     if let Some(path) = bios_rom {
         let rom = fs::read(path)?;
-        let mut initial = cold_reset_snapshot(&rom)?;
-        if let Some(path) = basic_rom {
-            let basic = fs::read(path)?;
-            if basic.len() != 0x8000 || basic.iter().all(|&byte| byte == 0) {
-                return Err("expected the four IBM Cassette BASIC ROMs as a 32 KiB image".into());
-            }
-            initial.ram.extend(
-                basic
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &byte)| (0xF6000 + index as u32, byte)),
-            );
-            initial.ram.push((mda::Display::BASE + 4096, RAM_GUARD));
-        }
+        let basic = basic_rom.map(fs::read).transpose()?;
+        let initial = load_bios(&rom, basic.as_deref())?;
         verify_cold_reset(run_batch, &initial)?;
         println!(
             "PASS: original 5150 ROM, FFFF:0000 through CPU POST to F000:E0B0 in 57 instructions"

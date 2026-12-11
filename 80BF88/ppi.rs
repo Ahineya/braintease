@@ -75,6 +75,10 @@ impl SystemPorts {
         }
     }
 
+    pub fn port_b(&self) -> u8 {
+        self.port_b
+    }
+
     pub fn keyboard_irq(&self) -> bool {
         self.keyboard_byte.is_some()
     }

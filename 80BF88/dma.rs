@@ -1,4 +1,4 @@
-// The 8237A programming interface used during IBM 5150 POST.
+// 8237A registers and the 5150 diskette DMA channel.
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Register {
@@ -28,6 +28,8 @@ pub struct Controller {
     high_byte: bool,
     command: u8,
     mask: u8,
+    terminal_count: u8,
+    pages: [u8; 4],
 }
 
 impl Default for Controller {
@@ -37,6 +39,8 @@ impl Default for Controller {
             high_byte: false,
             command: 0,
             mask: 0x0F,
+            terminal_count: 0,
+            pages: [0; 4],
         }
     }
 }
@@ -69,11 +73,33 @@ impl Controller {
     }
 
     pub fn read(&mut self, port: u16) -> Result<u8, &'static str> {
+        if port == 0x08 {
+            return Ok(std::mem::take(&mut self.terminal_count));
+        }
         if port > 7 {
             return Err("unsupported 8237A read port");
         }
         let (register, byte) = self.next_register_byte(port);
         Ok(register.current.to_le_bytes()[byte])
+    }
+
+    // One diskette DACK in single, device-to-memory mode.
+    // Only the address word wraps. The external page register does not carry.
+    pub fn diskette_write(&mut self) -> Option<(u32, bool)> {
+        const CHANNEL: usize = 2;
+        let channel = &mut self.channels[CHANNEL];
+        if self.mask & (1 << CHANNEL) != 0 || self.command & 4 != 0 || channel.mode != 0x44 {
+            return None;
+        }
+        let address = (u32::from(self.pages[CHANNEL]) << 16) | u32::from(channel.address.current);
+        let terminal = channel.count.current == 0;
+        channel.address.current = channel.address.current.wrapping_add(1);
+        channel.count.current = channel.count.current.wrapping_sub(1);
+        if terminal {
+            self.terminal_count |= 1 << CHANNEL;
+            self.mask |= 1 << CHANNEL;
+        }
+        Some((address, terminal))
     }
 
     pub fn write(&mut self, port: u16, value: u8) -> Result<(), &'static str> {
@@ -97,7 +123,11 @@ impl Controller {
                 self.high_byte = false;
                 self.command = 0;
                 self.mask = 0x0F;
+                self.terminal_count = 0;
             }
+            0x81 => self.pages[2] = value & 0x0F,
+            0x82 => self.pages[3] = value & 0x0F,
+            0x83 => self.pages[0] = value & 0x0F,
             _ => return Err("unsupported 8237A write port"),
         }
         Ok(())

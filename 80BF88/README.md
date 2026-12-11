@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through POST to the bootstrap entry at `F000:E6F2` for a 16 KiB monochrome machine with one diskette drive. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core boots the original IBM 5150 BIOS on a 32 KiB monochrome machine, reads the PC DOS 1.00 boot sector from the mounted diskette, and runs that loader through its handoff to `IBMBIO.COM`. The earlier 16 KiB POST and preloaded boot-sector replays remain available.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -72,8 +72,7 @@ IF and TF. The replay ends before the first handler instruction.
 
 This slice implements `JMP rel8`, `CLI`, `STI`, `INT imm8`, and the
 register and memory `MOV` forms used by the bootstrap. Taken control transfers
-clear queued bytes. Hardware interrupt delivery and BIOS disk services remain
-open. The original image is supplied at replay time.
+clear queued bytes. The original image is supplied at replay time.
 
 The first sector reconstructed from the [published original hex
 dump](https://www.pagetable.com/58) has SHA-256
@@ -317,8 +316,33 @@ Recalibrate, and Seek. The BIOS starts the motor, recalibrates drive zero,
 seeks to cylinders 1 and 34 through IRQ6, and shuts the motor off. It finds
 the MDA parallel port, enables NMI, and generates the short success beep
 through PIT channel 2. The checker stops at the bootstrap entry `F000:E6F2`.
-Disk sector transfers and DMA channel 2 are required for the following boot
-stage. [IBM BIOS listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=204) · [NEC µPD765 command behavior](https://www.bitsavers.org/components/nec/_dataSheets/uPD765_Data_Sheet_Dec78.pdf#page=16)
+[IBM BIOS listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=204) · [NEC µPD765 command behavior](https://www.bitsavers.org/components/nec/_dataSheets/uPD765_Data_Sheet_Dec78.pdf#page=16)
+
+## Cold-boot the PC DOS 1.00 loader
+
+Supply the April 24, 1981 U33 BIOS, the combined 32 KiB Cassette BASIC ROMs,
+and an original raw 160 KiB PC DOS 1.00 disk image:
+
+```sh
+bash 80BF88/check-boot.sh /path/to/5700051.bin /path/to/BASIC100.rom /path/to/PCDOS100.img
+```
+
+The boot replay starts at reset with 32 KiB onboard, a monochrome adapter,
+and one single-sided diskette drive. The BIOS performs POST and runs its
+original bootstrap and diskette handlers. The controller paces READ DATA from
+the mounted image, and 8237A channel 2 writes the bytes to the tape before
+the completion IRQ. The checker compares all 512 bytes at `0000:7C00`,
+observes the first instruction branch to `0000:7C31`, then follows the DOS
+loader through the directory reads and the 20-sector load to `0060:0000`
+(`IBMBIO.COM`). It checks the loaded bytes against the disk image.
+
+The PCjs archive's disk image has SHA-256
+`29a4c5eb355b2bfb1dbbece96d91eabc5c1331c6299437d00dd8d862ac126eb2`.
+The disk model covers read-only, single-sided 40-cylinder, 8-sector tracks
+with 512-byte sectors. Disk writes and DOS initialization follow this
+milestone.
+[IBM PC DOS 1.00 disk archive](https://www.pcjs.org/software/pcx86/sys/dos/ibm/1.00/) ·
+[Boot loader disassembly](https://www.pcjs.org/software/pcx86/sys/dos/ibm/1.00/debugger/)
 
 ## Who executes what
 
@@ -350,7 +374,7 @@ remain in the Brainfuck program.
 
 The motherboard adapter will handle memory-mapped devices and port I/O.
 For a device access, BF will supply the address and any outgoing data. The
-host can return device data and pin levels. Disk DMA will write directly to
+host can return device data and pin levels. Disk DMA writes directly to
 the same tape RAM under the DMA controller’s rules. There is one copy of each
 ordinary memory byte.
 
@@ -393,6 +417,7 @@ Give each meaningful step a focused commit with a way to reproduce its observabl
 | The machine earns its name | Execute `80 BF 88 80 BF` from guest memory. Observe the correct operand read, flags, next IP and absence of a write. Vary BX and DS to exercise offset wrapping and physical address wrap. |
 | First historical code | Run the opening of the unmodified PC DOS 1.00 boot sector from `0000:7C00`. Reach its first `INT 13h` handler with the expected vector and stack frame. This is a controlled entry point before full POST. |
 | First cold sector | Start the April 24, 1981 IBM BIOS at `FFFF:0000`, pass the required POST steps, observe floppy DMA delivering sector one to physical `07C00h`, then observe the BF CPU fetch its first opcode there. |
+| DOS system loader | From cold boot, read the directory and the system sectors from the diskette and execute the handoff to `IBMBIO.COM`. |
 | First usable PC | Boot PC DOS 1.00 and type `DIR`. Read back a file written to a disposable disk. Swap media, cold-boot the IBM PC edition of CP/M-86 1.00, and obtain its directory on the same CPU and board implementation. |
 
 Instruction coverage grows throughout these stages. Keep a wider opcode/flag/queue/bus conformance report alongside the boot results. A successful DOS boot exercises only the paths DOS and its firmware take.
