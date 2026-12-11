@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-    echo "usage: $0 [PC DOS 1.00 disk image or boot sector] [--bios IBM 5150 U33 ROM]" >&2
+    echo "usage: $0 [PC DOS 1.00 disk image or boot sector] [--bios IBM 5150 U33 ROM] [--basic IBM Cassette BASIC ROM]" >&2
     exit 2
 }
 absolute_path() {
@@ -9,11 +9,17 @@ absolute_path() {
 }
 boot_sector=''
 bios_rom=''
+basic_rom=''
 while [[ $# -gt 0 ]]; do
     case $1 in
         --bios)
             [[ $# -ge 2 && -z $bios_rom ]] || usage
             bios_rom=$(absolute_path "$2")
+            shift 2
+            ;;
+        --basic)
+            [[ $# -ge 2 && -z $basic_rom ]] || usage
+            basic_rom=$(absolute_path "$2")
             shift 2
             ;;
         -*)
@@ -26,6 +32,7 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+[[ -z $basic_rom || -n $bios_rom ]] || usage
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -40,4 +47,4 @@ bfm expand step.bfm --strip-comments -o "$work/8088.bf"
 bfm expand run.bfm --strip-comments -o "$work/run.bf"
 bfm expand run-io.bfm --strip-comments -o "$work/run-io.bf"
 gzip -dc references/SingleStepTests/v2/40.json.gz references/SingleStepTests/v2/80.7-bf.json.gz |
-    cargo run --quiet --release --locked --bin bf8088-check -- "$work/8088.bf" "$work/run.bf" "$work/run-io.bf" "$boot_sector" "$bios_rom"
+    cargo run --quiet --release --locked --bin bf8088-check -- "$work/8088.bf" "$work/run.bf" "$work/run-io.bf" "$boot_sector" "$bios_rom" "$basic_rom"

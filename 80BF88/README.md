@@ -1,6 +1,6 @@
 # 80BF88
 
-80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the onboard RAM and timer tests, the initial runtime vector copy, and the keyboard reset check. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
+80BF88 is a research project to build an Intel 8088 in Brainfuck and use it to boot an IBM Personal Computer (model 5150). The first system target is an unmodified IBM PC DOS 1.00 diskette answering `DIR` after a cold boot through IBM’s original BIOS. The second is the IBM PC edition of CP/M-86 1.00, booted by changing the disk in the same machine. The current core runs the IBM 5150 ROM from cold reset through the onboard tests, Cassette BASIC checksums and the monochrome display POST. It also runs the original PC DOS 1.00 bootstrap through its first software interrupt entry.
 
 The name puts BF inside 8088. Its color is `#80BF88`, RGB(128, 191, 136). Written one and two-thirds times, it is also an instruction for the machine itself:
 
@@ -44,7 +44,7 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,292,007 16-bit tape cells with the
+A full physical address space takes 6,292,009 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 On the tape, the physical block at `FC000h`–`FFFFFh` follows the first
 16 KiB of RAM. The intervening blocks come after it in address order. This
@@ -285,6 +285,23 @@ programs PIT channel 0 for mode 3 with a divisor of 65,536 and resets the
 keyboard again. Its `AAh` reply through IRQ1 takes the success branch to
 `F000:E33B`. The checker compares the full vector table against ROM bytes.
 [IBM POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=201)
+
+## Replay the Cassette BASIC and monochrome display tests
+
+Supply the original four 8 KiB BASIC chips as one 32 KiB image in U29–U32
+order to continue beyond the keyboard reset checkpoint:
+
+```sh
+bash 80BF88/check-inc.sh --bios /path/to/5700051.bin --basic /path/to/BASIC100.rom
+```
+
+The combined C1.00 image has SHA-1 `815b13c6da5cdc215200e504b80013666cbdef16`.
+The BIOS computes and verifies all four module checksums on tape. It then
+initializes the 6845 in monochrome mode, verifies the 4 KiB text buffer and
+checks the horizontal and video status signals. The MDA model derives the
+status from the programmed timing and reverse-video spaces read from the
+same tape that the CPU writes. POST then records 16 KiB of conventional RAM
+and reaches `F000:E4C7`. [Cassette BASIC C1.00](https://www.pcjs.org/machines/pcx86/ibm/5150/rom/basic/) · [IBM MDA registers](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=58)
 
 ## Who executes what
 

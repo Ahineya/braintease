@@ -1,5 +1,6 @@
 mod dma;
 mod late_post;
+mod mda;
 mod pic;
 mod pit;
 mod ppi;
@@ -24,7 +25,7 @@ const PORT_VALUE: usize = 20;
 const CPU_CLOCK: usize = 23;
 const CPU_CLOCK_HIGH: usize = 24;
 const IRQ_POLL: usize = 28;
-const CORE_HEADER: usize = 31;
+const CORE_HEADER: usize = 33;
 const STRIDE: usize = 26;
 const AX: usize = 0;
 const CS: usize = 1;
@@ -419,7 +420,7 @@ fn check_high_addresses(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Res
         }
     );
 
-    initial.ram[0].1 = 0x90;
+    initial.ram[0].1 = 0xF4;
     let actual = run(&initial, true)?;
     assert_eq!(
         actual,
@@ -3105,6 +3106,7 @@ fn main() -> Result<()> {
     let io_path = args.next().ok_or("missing expanded port-output BF image")?;
     let boot_sector = args.next().filter(|path| !path.is_empty());
     let bios_rom = args.next().filter(|path| !path.is_empty());
+    let basic_rom = args.next().filter(|path| !path.is_empty());
     let source = fs::read_to_string(step_path)?;
     let run_source = fs::read_to_string(run_path)?;
     let io_source = fs::read_to_string(io_path)?;
@@ -3241,7 +3243,20 @@ fn main() -> Result<()> {
     }
     if let Some(path) = bios_rom {
         let rom = fs::read(path)?;
-        let initial = cold_reset_snapshot(&rom)?;
+        let mut initial = cold_reset_snapshot(&rom)?;
+        if let Some(path) = basic_rom {
+            let basic = fs::read(path)?;
+            if basic.len() != 0x8000 || basic.iter().all(|&byte| byte == 0) {
+                return Err("expected the four IBM Cassette BASIC ROMs as a 32 KiB image".into());
+            }
+            initial.ram.extend(
+                basic
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &byte)| (0xF6000 + index as u32, byte)),
+            );
+            initial.ram.push((mda::Display::BASE + 4096, RAM_GUARD));
+        }
         verify_cold_reset(run_batch, &initial)?;
         println!(
             "PASS: original 5150 ROM, FFFF:0000 through CPU POST to F000:E0B0 in 57 instructions"

@@ -6,10 +6,18 @@ struct Board<'a> {
     ppi: &'a mut ppi::SystemPorts,
     irq_vectors: Vec<u8>,
     keyboard_reads: Vec<u8>,
+    checksums: Vec<u16>,
+    display: mda::Display,
+    display_status: [bool; 16],
 }
 
 impl Board<'_> {
-    fn service(&mut self, access: DeviceAccess, clock: u32) -> Result<Option<u8>> {
+    fn service(
+        &mut self,
+        access: DeviceAccess,
+        clock: u32,
+        machine: &Machine,
+    ) -> Result<Option<u8>> {
         self.timer.advance(clock);
         self.ppi.advance(clock);
         self.timer.drive_irq0(self.pic);
@@ -29,6 +37,14 @@ impl Board<'_> {
                 let value = match port {
                     0x21 => self.pic.read(port)?,
                     0x60..=0x62 => self.ppi.read(port)?,
+                    0x3BA => {
+                        let status = self
+                            .display
+                            .status(clock, |address| machine.read_cell(ram_cell(address)) as u8);
+                        self.display_status[usize::from(status)] = true;
+                        status
+                    }
+                    0x3BC => self.display.parallel_data,
                     _ => return Err(format!("unexpected POST read from {port:04X}").into()),
                 };
                 if port == 0x60 {
@@ -42,6 +58,7 @@ impl Board<'_> {
                     0x40 => self.timer.system.write_count(value)?,
                     0x43 => self.timer.system.control(value)?,
                     0x61 | 0x63 => self.ppi.write(port, value, clock)?,
+                    0x3B4 | 0x3B5 | 0x3B8 | 0x3B9 | 0x3BC => self.display.write(port, value)?,
                     _ => {
                         return Err(
                             format!("unexpected POST write {value:02X} to {port:04X}").into()
@@ -79,10 +96,22 @@ fn reach(program: &Program, machine: &mut Machine, board: &mut Board, target: u1
             )
             .into());
         }
-        let reached = access == DeviceAccess::SampleIntr
-            && register(machine, IP) == target
-            && register(machine, CS) == 0xF000;
-        if let Some(value) = board.service(access, cpu_clock(|index| machine.read_cell(index)))? {
+        let mut reached = false;
+        if access == DeviceAccess::SampleIntr && register(machine, CS) == 0xF000 {
+            let ip = register(machine, IP);
+            if ip == 0xE343 {
+                assert_ne!(
+                    register(machine, FLAGS) & 0x40,
+                    0,
+                    "BASIC ROM checksum failed"
+                );
+                board.checksums.push(register(machine, BX));
+            }
+            reached = ip == target;
+        }
+        if let Some(value) =
+            board.service(access, cpu_clock(|index| machine.read_cell(index)), machine)?
+        {
             machine.write_cell(PORT_VALUE, u16::from(value));
         }
         if machine.read_cell(STEP_COUNT) < 32 {
@@ -110,6 +139,9 @@ pub(super) fn run(
         ppi,
         irq_vectors: Vec::new(),
         keyboard_reads: Vec::new(),
+        checksums: Vec::new(),
+        display: mda::Display::default(),
+        display_status: [false; 16],
     };
     reach(program, &mut machine, &mut board, 0xE33B)?;
     let tape = machine.tape();
@@ -125,5 +157,42 @@ pub(super) fn run(
     }
     assert_eq!(board.pic.read(0x21)?, 0xFF);
     println!("PASS: BIOS copied the INT 10h–1Fh vectors, programmed the periodic system timer, and passed the keyboard check to F000:E33B");
+    if machine.tape_len() <= ram_cell(0xF6000) {
+        return Ok(());
+    }
+    reach(program, &mut machine, &mut board, 0xE352)?;
+    assert_eq!(board.checksums, [0x8000, 0xA000, 0xC000, 0xE000]);
+    println!("PASS: original BIOS checksummed the four Cassette BASIC ROMs");
+    check_video(program, &mut machine, &mut board)
+}
+
+fn check_video(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
+    reach(program, machine, board, 0xE4C7)?;
+    assert_eq!(board.display.mode(), 0x29);
+    for bit in [1, 8] {
+        assert!(board
+            .display_status
+            .iter()
+            .enumerate()
+            .any(|(value, &seen)| seen && value & bit == 0));
+        assert!(board
+            .display_status
+            .iter()
+            .enumerate()
+            .any(|(value, &seen)| seen && value & bit != 0));
+    }
+    let tape = machine.tape();
+    verify_ram(
+        tape,
+        &[
+            (mda::Display::BASE + 4096, RAM_GUARD),
+            (0x413, 16),
+            (0x414, 0),
+        ],
+    );
+    for address in (mda::Display::BASE..mda::Display::BASE + 4096).step_by(2) {
+        verify_ram(tape, &[(address, 0x20), (address + 1, 0x07)]);
+    }
+    println!("PASS: original BIOS tested monochrome VRAM and status signals, initialized 80x25 text, and found 16 KiB of RAM");
     Ok(())
 }
