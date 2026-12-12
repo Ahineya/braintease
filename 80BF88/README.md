@@ -449,8 +449,9 @@ keyboard, waits for COMMAND.COM to display `A>`, types `DIR`, and waits for
 the directory listing and the next prompt. Each prompt milestone requires
 the text on the emulated screen and the BIOS back at its keyboard wait
 with the queued input consumed. Supply the same optional three media paths
-as for interactive boot. The profile reports BF load and parse
-time separately. Its phase timers include JIT warm-up and device service.
+as for interactive boot. The profile reports image loading and parsing, then
+initial JIT setup. Its phase timers include hot-region compilation and device
+service.
 The first two phases cover early POST and the rest of POST through the BIOS
 bootstrap entry. The next two cover the bootstrap through the first prompt
 and the complete command.
@@ -461,7 +462,7 @@ mixes each outgoing byte with the guest clock at its output instruction. With
 the same media and input, compare the counts and digests across runs to detect
 changes in the bus requests, write data or their timing.
 
-On an ARM64 Mac, these were the elapsed seconds with the same release
+At `791bc00f` on an ARM64 Mac, these were the elapsed seconds with the same release
 runner configuration, 32 KiB and PC DOS 1.00. Ranges show two cold runs
 of each endpoint. The intermediate CPU-only column is one run on the
 original runner. Tool builds, macro expansion and BF parsing precede the timers.
@@ -485,10 +486,13 @@ In the baseline POST and DIR stack samples, `Jit::run` and `Machine::run`
 accounted for 50% and 48% of the sampled leaf frames respectively.
 In the updated POST and DIR samples, `Jit::run` accounted for 4–5%.
 Executing optimized BF operations and their arithmetic updates accounted for
-55% in both.
-Combining common arithmetic and cell-transfer sequences in the BF runner
-is a candidate for further measurement. The CPU image uses the standard
-eight BF commands throughout.
+55% in both. The JIT now fuses adjacent arithmetic and cell transfers in
+its fallback batches. The CPU image uses the standard eight BF commands.
+
+The [layout experiment report](experiments/README.md) gives full-machine
+timings and literal pointer counts for the BIOS and a held-out RAM and port
+workload. It includes commands to export the access graph, fit a placement
+and apply it to the live CPU and hardware timing probe.
 
 ### Earlier configurations
 
