@@ -461,7 +461,11 @@ pub(super) fn boot(
     jit: bool,
     post: Post,
 ) -> Result<()> {
+    let setup = (jit && mode == BootMode::Profile).then(std::time::Instant::now);
     let engine = Engine::new(program, jit)?;
+    if let Some(start) = setup {
+        eprintln!("PROFILE prepare JIT  wall={:.3}s", start.elapsed().as_secs_f64());
+    }
     let (mut machine, mut board) = if let Post::Resume(path) = &post {
         let mut input = io::BufReader::new(fs::File::open(path)?);
         let cells = CORE_CELLS;
