@@ -15,6 +15,7 @@
 // The architectural projection omits the bus phase and uses nominal clocks.
 #define fetch_gap(n) @next(0)
 #define timed_relative(body) body
+#define bus_quiet(n) @next(0)
 #define issue_operand(n) @next(0)
 #define issue_ea(extra) @next(0)
 #define ea_gap(extra) @next(0)
@@ -148,6 +149,8 @@
     @pf_if_eq(#PF_LEFT, 0, @advance_clock(2))
     @set_field(#RETIRE_TIMING, 2)
 }
+// While instruction fetch is suspended, an issued transfer still completes.
+#define bus_quiet(n) @finish_inflight {if(n, @advance_clock(n), @next(0))} @set_field(#RETIRE_TIMING, 2)
 // The EU suspends sequential reads after decoding the displacement. An
 // accepted transfer finishes, then IP correction precedes the target fetch.
 #define timed_relative(body) {

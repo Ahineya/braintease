@@ -172,22 +172,25 @@
     @decode_byte(#REG_FIELD, 0, @inc_dec_rm(1, 15, 8, 9))
     @decode_byte(#REG_FIELD, 1, @inc_dec_rm(1, 15, 8, 9))
     @decode_byte(#REG_FIELD, 2,
-        @get_rm(1) @copy_word(#L_IMMEDIATE, #L_TEMP_WORD) @push_word(#L_IP)
-        @copy_word(#L_TEMP_WORD, #L_IP) @flush_queue @rm_cases(@charge_clocks(21), @charge_clocks(29)) @retire)
+        @decode_byte(#RM_MEMORY, 1, @issue_ea(0)) @get_rm(1) @eu_tail(2) @bus_quiet(0)
+        @call_transfer(@copy_word(#L_IMMEDIATE, #L_IP), 6)
+        @rm_cases(@charge_clocks(21), @charge_clocks(29)) @retire)
     @decode_byte(#REG_FIELD, 3, @decode_byte(#RM_MEMORY, 1,
-        @read_word(#L_DATA_SEGMENT, #L_EA, #L_TEMP_WORD) @increment_word(#L_EA)
-        @read_word(#L_DATA_SEGMENT, #L_EA, #L_SAVE_AX)
-        @push_word(#L_CS) @push_word(#L_IP) @copy_word(#L_TEMP_WORD, #L_IP) @copy_word(#L_SAVE_AX, #L_CS)
-        @flush_queue @charge_clocks(53) @retire))
-    @decode_byte(#REG_FIELD, 4, @get_rm(1) @copy_word(#L_IMMEDIATE, #L_IP)
-        @flush_queue @rm_cases(@charge_clocks(11), @charge_clocks(28)) @retire)
+        @issue_ea(0) @read_word(#L_DATA_SEGMENT, #L_EA, #L_TEMP_WORD) @increment_word(#L_EA)
+        @issue_operand(3) @read_word(#L_DATA_SEGMENT, #L_EA, #L_SAVE_AX)
+        @eu_tail(1) @far_call(#L_TEMP_WORD, #L_SAVE_AX) @charge_clocks(53) @retire))
+    @decode_byte(#REG_FIELD, 4,
+        @decode_byte(#RM_MEMORY, 1, @issue_ea(0)) @get_rm(1) @eu_tail(2) @bus_quiet(0)
+        @copy_word(#L_IMMEDIATE, #L_IP) @flush_queue @bus_quiet(3)
+        @rm_cases(@charge_clocks(11), @charge_clocks(28)) @retire)
     @decode_byte(#REG_FIELD, 5, @decode_byte(#RM_MEMORY, 1,
-        @read_word(#L_DATA_SEGMENT, #L_EA, #L_IP) @increment_word(#L_EA)
-        @read_word(#L_DATA_SEGMENT, #L_EA, #L_CS) @flush_queue @charge_clocks(31) @retire))
+        @issue_ea(0) @read_word(#L_DATA_SEGMENT, #L_EA, #L_TEMP_WORD) @increment_word(#L_EA)
+        @eu_tail(3) @bus_quiet(3) @read_word(#L_DATA_SEGMENT, #L_EA, #L_CS)
+        @copy_word(#L_TEMP_WORD, #L_IP) @flush_queue @bus_quiet(2) @charge_clocks(31) @retire))
     @decode_byte(#REG_FIELD, 6,
-        @get_rm(1) @copy_word(#L_IMMEDIATE, #L_TEMP_WORD)
+        @decode_byte(#RM_MEMORY, 1, @issue_ea(0)) @get_rm(1) @copy_word(#L_IMMEDIATE, #L_TEMP_WORD)
         @decode_byte(#RM_MEMORY, 0, @decode_byte(#RM_FIELD, 4, @decrement_word(#L_TEMP_WORD) @decrement_word(#L_TEMP_WORD)))
-        @push_word(#L_TEMP_WORD) @rm_cases(@charge_clocks(15), @charge_clocks(24)) @retire)
+        @issue_operand(5) @push_word(#L_TEMP_WORD) @rm_cases(@charge_clocks(15), @charge_clocks(24)) @retire)
     @clear_word(#L_TEMP_WORD) @clear_word(#L_IMMEDIATE) @clear_word(#L_SAVE_AX)
 }
 #define compare_string_word {

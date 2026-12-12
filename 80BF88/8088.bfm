@@ -490,7 +490,7 @@
     @increment_word(#L_SP) @increment_word(#L_SP)
     @clear_word(#L_IMMEDIATE)
 }
-#define return_near @pop_word(#L_IP) @flush_queue
+#define return_near @issue_operand(2) @pop_word(#L_IP) @flush_queue @bus_quiet(3)
 
 // MARK: ------------- BOOT CONTROL FLOW -------------
 
@@ -509,20 +509,25 @@
     @prevwords(7) @prev(#CORE_HEADER)
 }
 #define apply_relative_byte @unpack_signed_byte(#L_OPERAND) @apply_relative_word
+// The target fetch starts before the last stack write of CALL or INT.
+#define call_transfer(update, delay) {
+    @copy_word(#L_IP, #L_SAVE_DX) update
+    @flush_queue @bus_quiet(delay) @issue_operand(1)
+    @push_word(#L_SAVE_DX) @clear_word(#L_SAVE_DX)
+}
+#define far_target(ip, cs) @copy_word(ip, #L_IP) @copy_word(cs, #L_CS)
+#define far_call(ip, cs) {
+    @bus_quiet(5) @push_word(#L_CS) @call_transfer(@far_target(ip, cs), 5)
+}
 #define call_near {
-    @fetch_word(#L_OPERAND)
-    @push_word(#L_IP)
-    @apply_relative_word
+    @fetch_word(#L_OPERAND) @bus_quiet(0)
+    @call_transfer(@add_word(#L_OPERAND, #L_IP), 6) @clear_word(#L_OPERAND)
 }
 #define jump_far(call) {
-    // Both destination words come from the old CS and sequential IP.
-    @fetch_word(#L_OPERAND)
-    @fetch_word(#L_DATA_SEGMENT)
-    {if(call, @push_word(#L_CS) @push_word(#L_IP), @next(0))}
-    @copy_word(#L_OPERAND, #L_IP)
-    @copy_word(#L_DATA_SEGMENT, #L_CS)
+    @fetch_word(#L_OPERAND) @fetch_word(#L_DATA_SEGMENT)
+    {if(call, @far_call(#L_OPERAND, #L_DATA_SEGMENT),
+        @bus_quiet(0) @far_target(#L_OPERAND, #L_DATA_SEGMENT) @flush_queue @bus_quiet(4))}
     @clear_word(#L_OPERAND) @clear_word(#L_DATA_SEGMENT)
-    @flush_queue
 }
 #define branch_on_flag(row, default, on_set) {
     @lane(#BRANCH_REQUEST, +)
@@ -569,20 +574,18 @@
     @lane(#HALTED, @clear)
     // Latch both vector words before the first stack write. SS:SP may alias the IVT.
     @read_word(#L_ZERO, #L_OPERAND, #L_TEMP_WORD)
-    @increment_word(#L_OPERAND)
+    @increment_word(#L_OPERAND) @issue_operand(1)
     @read_word(#L_ZERO, #L_OPERAND, #L_EA)
     @clear_word(#L_OPERAND)
-    @push_word(#L_FLAGS)
+    @bus_quiet(4) @push_word(#L_FLAGS)
     @interrupt_enable(@next(0))
     @next(#CORE_HEADER) @nextwords(8) @lane(#L_FLAGS, @clear)
     @prevwords(8) @prev(#CORE_HEADER)
-    @push_word(#L_CS)
-    @push_word(#L_IP)
-    @copy_word(#L_TEMP_WORD, #L_IP) @clear_word(#L_TEMP_WORD)
-    @copy_word(#L_EA, #L_CS) @clear_word(#L_EA)
-    @flush_queue
+    @bus_quiet(6) @push_word(#L_CS)
+    @call_transfer(@far_target(#L_TEMP_WORD, #L_EA), 5)
+    @clear_word(#L_TEMP_WORD) @clear_word(#L_EA)
 }
-#define interrupt_immediate @fetch @unpack_byte(2, #L_OPERAND) @enter_interrupt
+#define interrupt_immediate @fetch @unpack_byte(2, #L_OPERAND) @issue_operand(4) @enter_interrupt
 #define pop_flags {
     @pop_word(#L_FLAGS)
     @at_row(1, @lane(#L_FLAGS, @clear +))
@@ -591,12 +594,12 @@
     @at_row(12, @set_reserved_flags_high)
 }
 #define interrupt_return {
-    @pop_word(#L_IP) @pop_word(#L_CS) @pop_flags
-    @lane(#IRQ_SHADOW, +) @flush_queue
+    @issue_operand(4) @pop_word(#L_IP) @bus_quiet(5) @pop_word(#L_CS) @bus_quiet(4) @pop_flags
+    @lane(#IRQ_SHADOW, +) @flush_queue @bus_quiet(0)
 }
 #define return_far_adjust {
-    @fetch_word(#L_OPERAND) @pop_word(#L_IP) @pop_word(#L_CS)
-    @add_word(#L_OPERAND, #L_SP) @clear_word(#L_OPERAND) @flush_queue
+    @fetch_word(#L_OPERAND) @issue_operand(2) @pop_word(#L_IP) @bus_quiet(5) @pop_word(#L_CS)
+    @add_word(#L_OPERAND, #L_SP) @clear_word(#L_OPERAND) @flush_queue @bus_quiet(2)
 }
 
 // MARK: ------------- POST FLAGS AND SHIFTS -------------
@@ -916,9 +919,9 @@
 #define load_far_segment(reg) {
     @read_modrm(2)
     @reg_or_memory(@next(0),
-        @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
+        @issue_ea(0) @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
         @transfer_general(#REG_FIELD, 1) @clear_word(#L_IMMEDIATE)
-        @increment_word(#L_OPERAND) @read_word(#L_DATA_SEGMENT, #L_OPERAND, reg)
+        @increment_word(#L_OPERAND) @issue_operand(4) @read_word(#L_DATA_SEGMENT, #L_OPERAND, reg)
         @charge_clocks(30) @retire
     )
 }
@@ -951,9 +954,9 @@
     @reg_or_memory(
         @transfer_general(#RM_FIELD, 0) @copy_word(#L_IMMEDIATE, #L_AUX)
         @transfer_general(#REG_FIELD, 0) @transfer_general(#RM_FIELD, 1) @charge_clocks(4),
-        @finish_inflight @yield_bus @lane(#BUS_LOCK, +)
+        @issue_ea(0) @finish_inflight @yield_bus @lane(#BUS_LOCK, +)
         @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_AUX) @decrement_word(#L_OPERAND)
-        @transfer_general(#REG_FIELD, 0) @store_word_operand @lane(#BUS_LOCK, -) @charge_clocks(24)
+        @issue_operand(6) @transfer_general(#REG_FIELD, 0) @store_word_operand @lane(#BUS_LOCK, -) @charge_clocks(24)
     )
     @copy_word(#L_AUX, #L_IMMEDIATE) @transfer_general(#REG_FIELD, 1)
     @clear_word(#L_AUX) @clear_word(#L_IMMEDIATE) @retire
@@ -964,9 +967,9 @@
         @transfer_general_byte(#RM_FIELD, 0) @unpack_byte(0, #L_AUX)
         @transfer_general_byte(#REG_FIELD, 0) @transfer_general_byte(#RM_FIELD, 1)
         @charge_clocks(4),
-        @finish_inflight @yield_bus @lane(#BUS_LOCK, +)
+        @issue_ea(0) @finish_inflight @yield_bus @lane(#BUS_LOCK, +)
         @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND) @unpack_byte(0, #L_AUX)
-        @transfer_general_byte(#REG_FIELD, 0) @write_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
+        @issue_operand(6) @transfer_general_byte(#REG_FIELD, 0) @write_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
         @lane(#BUS_LOCK, -) @charge_clocks(20)
     )
     @pack_byte(0, #L_AUX) @transfer_general_byte(#REG_FIELD, 1)
@@ -1384,11 +1387,11 @@
 #define opcode_8F {
     @read_modrm(2) @decode_byte(#REG_FIELD, 0,
         @reg_or_memory(
-            @pop_word(#L_OPERAND) @copy_word(#L_OPERAND, #L_IMMEDIATE)
+            @issue_operand(3) @pop_word(#L_OPERAND) @copy_word(#L_OPERAND, #L_IMMEDIATE)
             @transfer_general(#RM_FIELD, 1) @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE)
             @charge_clocks(12) @retire,
-            @pop_word(#L_AUX) @copy_word(#L_AUX, #L_IMMEDIATE) @clear_word(#L_AUX)
-            @store_word_operand @charge_clocks(24) @retire
+            @issue_ea(3) @pop_word(#L_AUX) @copy_word(#L_AUX, #L_IMMEDIATE) @clear_word(#L_AUX)
+            @issue_operand(3) @store_word_operand @charge_clocks(24) @retire
         )
     )
 }
@@ -1452,7 +1455,7 @@
 
 #define opcode_C0 @opcode_C2
 #define opcode_C1 @opcode_C3
-#define opcode_C2 @fetch_word(#L_OPERAND) @pop_word(#L_IP) @add_word(#L_OPERAND, #L_SP) @clear_word(#L_OPERAND) @flush_queue @charge_clocks(16) @retire
+#define opcode_C2 @fetch_word(#L_OPERAND) @issue_operand(2) @pop_word(#L_IP) @add_word(#L_OPERAND, #L_SP) @clear_word(#L_OPERAND) @flush_queue @bus_quiet(4) @charge_clocks(16) @retire
 #define opcode_C3 @return_near @charge_clocks(12) @retire
 #define opcode_C4 @load_far_segment(#L_ES)
 #define opcode_C5 @load_far_segment(#L_DS)
@@ -1461,12 +1464,12 @@
 #define opcode_C8 @opcode_CA
 #define opcode_C9 @opcode_CB
 #define opcode_CA @return_far_adjust @charge_clocks(26) @retire
-#define opcode_CB @pop_word(#L_IP) @pop_word(#L_CS) @flush_queue @charge_clocks(26) @retire
-#define opcode_CC @at_row(2, @lane(#L_OPERAND, +)) @at_row(3, @lane(#L_OPERAND, +)) @enter_interrupt @charge_clocks(72) @retire
+#define opcode_CB @issue_operand(4) @pop_word(#L_IP) @bus_quiet(5) @pop_word(#L_CS) @flush_queue @bus_quiet(2) @charge_clocks(26) @retire
+#define opcode_CC @at_row(2, @lane(#L_OPERAND, +)) @at_row(3, @lane(#L_OPERAND, +)) @issue_operand(8) @enter_interrupt @charge_clocks(72) @retire
 #define opcode_CD @interrupt_immediate @charge_clocks(71) @retire
 #define opcode_CE {
     @charge_clocks(4)
-    @when_bit(#L_FLAGS, 11, @at_row(4, @lane(#L_OPERAND, +)) @enter_interrupt @charge_clocks(69))
+    @when_bit(#L_FLAGS, 11, @at_row(4, @lane(#L_OPERAND, +)) @issue_operand(9) @enter_interrupt @charge_clocks(69))
     @retire
 }
 #define opcode_CF @interrupt_return @charge_clocks(36) @retire
