@@ -15,7 +15,7 @@ function commit(hash: string, repo?: string): Commit | null {
   const key = `${repo ?? ""}:${hash}`;
   if (!known.has(key)) {
     let found: Commit | null = null;
-    for (const r of (repo ? [repo] : ["braintease", "riplix", "rfl", "themike", "ahibasic", "syma-fe", "syma-website", "garrbagio", "differentially", "shady", "synth-tutorial", "faust-ide-next", "mephisto", "mephisto2", "vcv-myth-plugin"]) as Repo[]) {
+    for (const r of (repo ? [repo] : ["braintease", "riplix", "rfl", "themike", "ahibasic", "syma-fe", "syma-website", "garrbagio", "differentially", "shady", "synth-tutorial", "faust-ide-next", "mephisto", "mephisto2", "vcv-myth-plugin", "dgaa"]) as Repo[]) {
       const line = git(r, "log", "-1", "--format=%h%x09%ad%x09%s", "--date=format:%Y-%m-%d %H:%M", hash, "--");
       if (line) { const [h, date, subject] = line.split("\t"); found = { repo: r, hash: h!, date: date!, subject: subject! }; break; }
     }
@@ -122,7 +122,7 @@ for (const r of roots) {
   below += bottom - top + 2;
 }
 
-const data = { eras: eras.map((e, i) => ({ name: e.name, when: e.when, start: start[i], width: width[i] })), rows: below, nodes, links, threads, published: { braintease: "https://github.com/Ahineya/braintease", riplix: "https://github.com/Ahineya/riplix", rfl: "https://github.com/Ahineya/rfl", themike: "https://github.com/Ahineya/themike", "syma-fe": "https://github.com/SymaLang/syma", "syma-website": "https://github.com/SymaLang/syma-website", garrbagio: "https://github.com/Ahineya/garbaggio", shady: "https://github.com/Ahineya/shady" } };
+const data = { eras: eras.map((e, i) => ({ name: e.name, when: e.when, start: start[i], width: width[i] })), rows: below, nodes, links, threads, published: { braintease: "https://github.com/Ahineya/braintease", riplix: "https://github.com/Ahineya/riplix", rfl: "https://github.com/Ahineya/rfl", themike: "https://github.com/Ahineya/themike", "syma-fe": "https://github.com/SymaLang/syma", "syma-website": "https://github.com/SymaLang/syma-website", garrbagio: "https://github.com/Ahineya/garbaggio", shady: "https://github.com/Ahineya/shady", dgaa: "https://github.com/Ahineya/dgaa" } };
 const page = (await Bun.file(join(here, "page.html")).text()).replace("/*DATA*/null", () => JSON.stringify(data).replace(/</g, "\\u003c"));
 await Bun.write(join(here, "index.html"), page);
 // The same map for readers without eyes: the graph in Mermaid, and then the story behind every name in it.

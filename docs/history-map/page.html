@@ -5,7 +5,7 @@
 <title>Brainteaseverse</title>
 <style>
 :root{--paper:#efe8d3;--sheet:#f8f3e4;--ink:#1d2f2e;--soft:#5d6a62;--line:#cdc4a8;--ember:#b9502f;--teal:#315856;--ochre:#c98a2e;
- --braintease:#315856;--riplix:#5a5b8c;--rfl:#b9502f;--themike:#8a4a6c;--ahibasic:#6a7b2c;--syma-fe:#2d7a8c;--syma-website:#2d7a8c;--garrbagio:#b8862d;--differentially:#7d6a55;--shady:#4f7fa8;--synth-tutorial:#6b8f5e;--faust-ide-next:#6b8f5e;--mephisto:#9c6644;--mephisto2:#9c6644;--vcv-myth-plugin:#6e6a78;--bar:56px;--side:390px}
+ --braintease:#315856;--riplix:#5a5b8c;--rfl:#b9502f;--themike:#8a4a6c;--ahibasic:#6a7b2c;--syma-fe:#2d7a8c;--syma-website:#2d7a8c;--garrbagio:#b8862d;--differentially:#7d6a55;--shady:#4f7fa8;--synth-tutorial:#6b8f5e;--faust-ide-next:#6b8f5e;--mephisto:#9c6644;--mephisto2:#9c6644;--vcv-myth-plugin:#6e6a78;--dgaa:#8a7a3c;--lost:#9a948a;--bar:56px;--side:390px}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
 body{font:16px/1.5 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--paper);overflow:hidden}
 button,input{font:inherit;color:inherit}button{cursor:pointer}
@@ -74,7 +74,7 @@ const $ = s => document.querySelector(s), NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.append(...kids); return e; };
 const html = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const k in props) k in e ? e[k] = props[k] : e.setAttribute(k, props[k]); e.append(...kids.filter(k => k != null)); return e; };
 const CW = 232, RH = 42, BW = 196, BH = 29, TOP = 70;
-const repos = { braintease: "Braintease", riplix: "Riplix", rfl: "RFL", themike: "Mikuseum", ahibasic: "AhiBasic", "syma-fe": "Syma", "syma-website": "Syma", garrbagio: "Garbaggio", differentially: "Differentially", shady: "Shady", "synth-tutorial": "Faust", "faust-ide-next": "Faust", mephisto: "Mephisto", mephisto2: "Mephisto", "vcv-myth-plugin": "Myth" };
+const repos = { braintease: "Braintease", riplix: "Riplix", rfl: "RFL", themike: "Mikuseum", ahibasic: "AhiBasic", "syma-fe": "Syma", "syma-website": "Syma", garrbagio: "Garbaggio", differentially: "Differentially", shady: "Shady", "synth-tutorial": "Faust", "faust-ide-next": "Faust", mephisto: "Mephisto", mephisto2: "Mephisto", "vcv-myth-plugin": "Myth", dgaa: "Dgaa", lost: "Not saved" };
 const N = new Map(D.nodes.map(n => [n.id, Object.assign(n, { px: n.x * CW + 18, py: n.y * RH + TOP, kids: [], ties: [] })]));
 for (const n of N.values()) if (n.from) N.get(n.from).kids.push(n);
 const color = n => `var(--${n.repo})`;
@@ -153,7 +153,7 @@ for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => {
 svg.addEventListener("click", () => { if (!moved) clear(); });
 
 // ---- telling the story
-function day(d) { return new Date(d.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }); }
+function day(d) { if (d.length === 4) return d; return new Date(d.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }); }
 const hour = d => d.length > 10 ? `${day(d)}, ${d.slice(11)}` : day(d);
 const go = (n, name = n.name) => html("button", { className: "go", textContent: name, style: `--c:${color(n)}`, onclick: () => select(n.id, true) });
 const roots = n => n.from ? [...roots(N.get(n.from)), n] : [n];
@@ -215,7 +215,7 @@ function stop() { if (!playing) return; clearInterval(playing); playing = 0; $("
 function play() {
   if (playing) return stop(); clear(); whole(0); const seen = new Set(); let i = 0;
   for (const n of N.values()) for (const g of [n.g, n.line, n.lead]) g?.classList.add("hidden"); for (const l of links) l.path.classList.add("hidden");
-  playing = setInterval(() => { const n = byDate[i++]; if (!n) return stop(); seen.add(n.id); for (const g of [n.g, n.line, n.lead]) g?.classList.remove("hidden"); for (const l of n.ties) if (seen.has(l.A.id) && seen.has(l.B.id)) l.path.classList.remove("hidden"); $("#play").textContent = `Stop, ${new Date(n.date.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`; }, 110);
+  playing = setInterval(() => { const n = byDate[i++]; if (!n) return stop(); seen.add(n.id); for (const g of [n.g, n.line, n.lead]) g?.classList.remove("hidden"); for (const l of n.ties) if (seen.has(l.A.id) && seen.has(l.B.id)) l.path.classList.remove("hidden"); $("#play").textContent = `Stop, ${(n.date.length === 4 ? n.date : new Date(n.date.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }))}`; }, 110);
 }
 const mode = all => { svg.classList.toggle("all", all); $("#all").setAttribute("aria-pressed", all); $("#line").setAttribute("aria-pressed", !all); };
 $("#line").onclick = () => mode(false); $("#all").onclick = () => mode(true); $("#fit").onclick = () => { stop(); whole(); }; $("#about").onclick = () => { clear(); about(); }; $("#play").onclick = play;
