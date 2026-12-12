@@ -16,7 +16,7 @@ struct Capture {
     ports: Vec<(bool, u16, u8)>,
 }
 
-fn replay(program: &Program, case: &Capture) -> Result<(Outcome, u32, Vec<Start>)> {
+fn replay(engine: &mut Engine, case: &Capture) -> Result<(Outcome, u32, Vec<Start>)> {
     let core = initial_core(&case.initial, false);
     let mut machine = Machine::new(CORE_CELLS)?;
     machine.tape_mut().copy_from_slice(&core);
@@ -32,7 +32,7 @@ fn replay(program: &Program, case: &Capture) -> Result<(Outcome, u32, Vec<Start>
     let mut budget = 400_000_000;
     loop {
         let before = machine.dispatches();
-        let stop = machine.run(program, budget)?;
+        let stop = engine.run(&mut machine, budget)?;
         budget -= machine.dispatches() - before;
         match stop {
             Stop::Output(b)
@@ -128,8 +128,8 @@ fn describe_start(start: Option<&Start>) -> String {
     }
 }
 
-fn compare(program: &Program, case: &Capture, diagnose: bool) -> Result<[bool; 4]> {
-    let (out, clocks, events) = replay(program, case)?;
+fn compare(engine: &mut Engine, case: &Capture, diagnose: bool) -> Result<[bool; 4]> {
+    let (out, clocks, events) = replay(engine, case)?;
     let mut actual = out.regs;
     let mut expected = case.regs;
     actual.flags &= case.mask;
@@ -169,14 +169,14 @@ fn compare(program: &Program, case: &Capture, diagnose: bool) -> Result<[bool; 4
     Ok([queue_ok, length_ok, bus_ok, exact])
 }
 
-pub(super) fn check(program: &Program) -> Result<()> {
+pub(super) fn check(engine: &mut Engine) -> Result<()> {
     let cases: Vec<Capture> = serde_json::from_reader(io::BufReader::new(io::stdin().lock()))?;
     let mut counts = [0usize; 5];
     let mut replay_errors = 0;
     for case in &cases {
         let diagnose = counts[0] - counts[4] < 2;
         counts[0] += 1;
-        match compare(program, case, diagnose) {
+        match compare(engine, case, diagnose) {
             Ok(matches) => {
                 for (counter, pass) in counts[1..].iter_mut().zip(matches) {
                     *counter += usize::from(pass);

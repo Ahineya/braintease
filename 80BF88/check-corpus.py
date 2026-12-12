@@ -30,7 +30,7 @@ def verify_input(source, entries):
         raise ValueError('V2 data differs from the pinned corpus. See 80BF88/README.md.')
 
 
-def replay(checker, image, path, group, mask, timing):
+def replay(checker, image, path, group, mask, timing, jit):
     count = 0
     projector = project_timing if timing else project
     # Only active workers retain a projection of their raw clock arrays.
@@ -44,7 +44,10 @@ def replay(checker, image, path, group, mask, timing):
             count += 1
         data.write(']')
         data.seek(0)
-        result = subprocess.run([checker, '--check-biu' if timing else '--check-isa', image], stdin=data,
+        mode = ['--check-biu'] if timing else ['--check-isa']
+        if jit:
+            mode.append('--jit')
+        result = subprocess.run([checker, *mode, image], stdin=data,
                                 capture_output=True, text=True)
     return group, count, result.returncode, result.stdout, result.stderr
 
@@ -58,9 +61,13 @@ def main():
                         help='concurrent opcode groups (default up to 4)')
     parser.add_argument('--timing', action='store_true',
                         help='compare the live BIU final queue and bus trace on every clock')
+    parser.add_argument('--jit', action='store_true',
+                        help='use the live native JIT for timing replay')
     parser.add_argument('--group', action='append', metavar='OPCODE',
                         help='run one opcode group, e.g. 74 or F7.6 (repeatable)')
     args = parser.parse_args()
+    if args.jit and not args.timing:
+        parser.error('--jit requires --timing')
     if args.jobs < 1:
         parser.error('--jobs must be positive')
     if not (args.source / 'metadata.json').is_file():
@@ -77,7 +84,8 @@ def main():
     target = Path(os.environ.get('CARGO_TARGET_DIR', cpu.parent / 'build/80bf88/cargo')).resolve()
     for crate, binary in [(cpu.parent / 'src/bf-macro-expander', 'bfm'), (cpu, 'bf8088-check')]:
         subprocess.run(['cargo', 'build', '--release', '--locked', '--manifest-path', crate / 'Cargo.toml',
-                        '--target-dir', target, '--bin', binary], check=True)
+                        '--target-dir', target, '--bin', binary,
+                        *(['--features', 'jit'] if binary == 'bf8088-check' and args.jit else [])], check=True)
     checker = target / 'release' / 'bf8088-check'
     total = failures = 0
     matches = [0] * 4
@@ -90,7 +98,7 @@ def main():
         image = Path(work) / 'snapshot.bf'
         subprocess.run([target / 'release/bfm', 'expand', source, '--strip-comments', '-o', image], check=True)
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-            jobs = [pool.submit(replay, checker, image, *entry, args.timing) for entry in entries]
+            jobs = [pool.submit(replay, checker, image, *entry, args.timing, args.jit) for entry in entries]
             for index, job in enumerate(as_completed(jobs), 1):
                 group, count, status, output, details = job.result()
                 total += count

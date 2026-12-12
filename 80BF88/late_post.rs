@@ -3,13 +3,6 @@ use super::*;
 #[path = "console.rs"]
 mod console;
 
-// Keep the compiled regions for the whole boot, including device stops and
-// BF instruction-batch restarts. Both engines return the same device events.
-enum Engine<'p> {
-    Interpreter(&'p Program),
-    Native(Box<bf_wasm::engine::jit::Jit<'p>>),
-}
-
 struct Runner<'p> {
     engine: Engine<'p>,
     profile: Option<BootProfile>,
@@ -43,10 +36,7 @@ impl BootProfile {
 impl Runner<'_> {
     fn run(&mut self, machine: &mut Machine, budget: u64) -> Result<Stop> {
         let before = machine.dispatches();
-        let stop = match &mut self.engine {
-            Engine::Interpreter(program) => machine.run(program, budget)?,
-            Engine::Native(jit) => jit.run(machine, budget)?,
-        };
+        let stop = self.engine.run(machine, budget)?;
         if let Some(profile) = &mut self.profile {
             profile.dispatches += machine.dispatches() - before;
             if let Stop::Output(byte) = stop {
@@ -469,11 +459,7 @@ pub(super) fn boot(
     jit: bool,
     post: Post,
 ) -> Result<()> {
-    let engine = if jit {
-        Engine::Native(Box::new(bf_wasm::engine::jit::Jit::new(program)?))
-    } else {
-        Engine::Interpreter(program)
-    };
+    let engine = Engine::new(program, jit)?;
     let (mut machine, mut board) = if let Post::Resume(path) = &post {
         let mut input = io::BufReader::new(fs::File::open(path)?);
         let cells = CORE_CELLS;

@@ -3816,11 +3816,39 @@ fn load_bios(rom: &[u8], basic: Option<&[u8]>) -> Result<Snapshot> {
     Ok(initial)
 }
 
+// Keep the compiled regions for the whole boot, including device stops and
+// BF instruction-batch restarts. Both engines return the same device events.
+enum Engine<'p> {
+    Interpreter(&'p Program),
+    Native(Box<bf_wasm::engine::jit::Jit<'p>>),
+}
+
+impl<'p> Engine<'p> {
+    fn new(program: &'p Program, native: bool) -> Result<Self> {
+        if native {
+            Ok(Self::Native(Box::new(bf_wasm::engine::jit::Jit::new(
+                program,
+            )?)))
+        } else {
+            Ok(Self::Interpreter(program))
+        }
+    }
+
+    fn run(&mut self, machine: &mut Machine, budget: u64) -> Result<Stop> {
+        Ok(match self {
+            Self::Interpreter(program) => machine.run(program, budget)?,
+            Self::Native(jit) => jit.run(machine, budget)?,
+        })
+    }
+}
+
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
     if args.next_if(|arg| arg == "--check-biu").is_some() {
+        let jit = args.next_if(|arg| arg == "--jit").is_some();
         let image = fs::read_to_string(args.next().ok_or("missing live timing image")?)?;
-        return biu_tests::check(&Program::parse(&image, true, false)?);
+        let program = Program::parse(&image, true, false)?;
+        return biu_tests::check(&mut Engine::new(&program, jit)?);
     }
     if args.next_if(|arg| arg == "--check-isa").is_some() {
         let image = fs::read_to_string(args.next().ok_or("missing snapshot-timing I/O image")?)?;
