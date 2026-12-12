@@ -15,7 +15,7 @@ function commit(hash: string, repo?: string): Commit | null {
   const key = `${repo ?? ""}:${hash}`;
   if (!known.has(key)) {
     let found: Commit | null = null;
-    for (const r of (repo ? [repo] : ["braintease", "riplix", "rfl", "themike", "ahibasic", "syma-fe", "syma-website", "garrbagio"]) as Repo[]) {
+    for (const r of (repo ? [repo] : ["braintease", "riplix", "rfl", "themike", "ahibasic", "syma-fe", "syma-website", "garrbagio", "differentially"]) as Repo[]) {
       const line = git(r, "log", "-1", "--format=%h%x09%ad%x09%s", "--date=format:%Y-%m-%d %H:%M", hash, "--");
       if (line) { const [h, date, subject] = line.split("\t"); found = { repo: r, hash: h!, date: date!, subject: subject! }; break; }
     }
