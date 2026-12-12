@@ -52,9 +52,10 @@ word products, quotients and type 0 interrupts. Word I/O uses two byte
 transfers. HLT waits for an enabled interrupt. The modeled PC has no 8087,
 so WAIT sees TEST ready and ESC performs the CPU side of the instruction.
 
-The checker replays 5,168 hardware captures, 16 from each of 323 opcode
-groups, in addition to the original INC and CMP suites. It compares registers,
-defined flags, RAM and ordered port transfers. The captures include prefixed
+The quick checker replays 5,169 hardware captures in addition to the original
+INC and CMP suites. It includes 16 from each of 323 opcode groups and the
+radix-zero AAM case. It checks registers, defined flags, final RAM and the
+addresses, data and order of memory and port transfers. The captures include prefixed
 and undocumented encodings. Directed checks cover HLT wakeup, a single-step
 trap during REP, POP CS, LOCK, WAIT and word I/O across port FFFFh.
 The model retains status 2 for unimplemented reserved encodings, including
@@ -63,6 +64,23 @@ initial queue and compare architectural effects. Live BIU tests exercise
 prefetch, DMA ownership and interrupt delivery separately. During an interrupted
 repeat the original chip saves the IP of the last prefix. With multiple prefixes,
 the order can therefore change what IRET resumes. [Intel 8086 Family User’s Manual, string instructions](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=65)
+
+The full replay runs all 3,007,000 captures. It verifies the compressed inputs
+and flag metadata against the Git tree of the pinned upstream revision. Run it
+with Python 3.9+ and Cargo. It builds the checker and the macro expander from
+this checkout and reuses their release builds. The source argument
+defaults to `build/80bf88/corpus/v2`. Use `--jobs N` to select the number
+of opcode groups to run concurrently.
+
+```sh
+python3 80BF88/check-corpus.py /path/to/8088/v2
+```
+
+The snapshot comparisons cover instruction effects and ordered data transfers.
+Silicon prefetch activity, the final hardware queue and per-clock bus timing
+are outside this comparison. The checker applies upstream's undefined flag
+masks. For a variable shift or rotate it also checks all flags when CL is zero
+and omits OF when the count exceeds one.
 
 To regenerate the compact MIT-licensed fixture from the pinned upstream checkout:
 

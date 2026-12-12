@@ -12,16 +12,20 @@ struct Case {
     ram: Vec<(u32, u8)>,
     mask: u16,
     ports: Vec<(bool, u16, u8)>,
+    memory_bus: Option<Vec<(bool, u32, u8)>>,
+    #[serde(default)]
+    length: usize,
 }
 
 fn replay(program: &Program, case: &Case) -> Result<()> {
     let mut core = initial_core(&case.initial, false);
     core[STEP_COUNT] = 1;
     let mut ports = case.ports.iter();
-    let mut machine = execute_device_io(
+    let mut machine = TestMachine::new(core, &case.initial.ram)?;
+    let mut requests = Vec::new();
+    resume_device_io_observed(
         program,
-        core,
-        &case.initial.ram,
+        &mut machine,
         STEP_BUDGET,
         |access, _| match (access, ports.next()) {
             (DeviceAccess::Read(port), Some(&(false, expected, byte))) if port == expected => {
@@ -33,6 +37,11 @@ fn replay(program: &Program, case: &Case) -> Result<()> {
                 Ok(DeviceReply::Complete)
             }
             other => Err(format!("unexpected port transfer {other:?}").into()),
+        },
+        |request| {
+            if case.memory_bus.is_some() && !matches!(request, Request::Device(..)) {
+                requests.push(request);
+            }
         },
     )?;
     let state = outcome(machine.tape())?;
@@ -48,21 +57,18 @@ fn replay(program: &Program, case: &Case) -> Result<()> {
         .into());
     }
     let mut expected_ram = Memory::new(&case.initial.ram);
+    let masks = saved_flag_masks(case);
+    if let Some(transfers) = &case.memory_bus {
+        check_memory_bus(case, &requests, transfers, &expected_ram, &masks)?;
+    }
     for &(address, value) in &case.ram {
         expected_ram.write(address, value);
     }
-    // Divide errors may modify undefined flag bits before saving FLAGS.
-    let regs = &case.initial.regs;
-    if matches!(case.group.as_str(), "F6.6" | "F6.7" | "F7.6" | "F7.7")
-        && case.regs.sp == regs.sp.wrapping_sub(6)
-    {
-        for (offset, mask) in case.mask.to_le_bytes().into_iter().enumerate() {
-            let address = physical(regs.ss, regs.sp.wrapping_sub(2).wrapping_add(offset as u16));
-            expected_ram.write(
-                address,
-                expected_ram.read(address) & mask | machine.memory.read(address) & !mask,
-            );
-        }
+    for (address, mask) in masks {
+        expected_ram.write(
+            address,
+            expected_ram.read(address) & mask | machine.memory.read(address) & !mask,
+        );
     }
     if expected_ram.bytes() != machine.memory.bytes() {
         let address = expected_ram
@@ -78,6 +84,119 @@ fn replay(program: &Program, case: &Case) -> Result<()> {
         )
         .into());
     }
+    Ok(())
+}
+
+// A divide error can change undefined flag bits before saving FLAGS.
+fn saved_flag_masks(case: &Case) -> Vec<(u32, u8)> {
+    let regs = &case.initial.regs;
+    if matches!(case.group.as_str(), "F6.6" | "F6.7" | "F7.6" | "F7.7")
+        && case.regs.sp == regs.sp.wrapping_sub(6)
+    {
+        return case
+            .mask
+            .to_le_bytes()
+            .into_iter()
+            .enumerate()
+            .map(|(offset, mask)| {
+                (
+                    physical(regs.ss, regs.sp.wrapping_sub(2).wrapping_add(offset as u16)),
+                    mask,
+                )
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
+fn check_memory_bus(
+    case: &Case,
+    requests: &[Request],
+    transfers: &[(bool, u32, u8)],
+    initial_ram: &Memory,
+    masks: &[(u32, u8)],
+) -> Result<()> {
+    // Snapshot timing fetches only the instruction bytes absent from its supplied queue.
+    // The silicon trace may prefetch beyond this instruction at any point.
+    let regs = &case.initial.regs;
+    let mut fetch = case.initial.queue.len().min(case.length);
+    let mut data = transfers.iter();
+    let mut written = std::collections::BTreeMap::new();
+    for request in requests {
+        if fetch < case.length
+            && *request == Request::Read(physical(regs.cs, regs.ip.wrapping_add(fetch as u16)))
+        {
+            fetch += 1;
+            continue;
+        }
+        let (write, address, value) = match *request {
+            Request::Read(address) => (
+                false,
+                address,
+                written
+                    .get(&address)
+                    .copied()
+                    .unwrap_or_else(|| initial_ram.read(address)),
+            ),
+            Request::Write(address, value) => {
+                written.insert(address, value);
+                (true, address, value)
+            }
+            Request::Device(..) => unreachable!(),
+        };
+        let next = data.next();
+        let mask = masks
+            .iter()
+            .find(|(a, _)| write && *a == address)
+            .map_or(0xff, |(_, m)| *m);
+        if !next.is_some_and(|&(w, a, v)| w == write && a == address && (v ^ value) & mask == 0) {
+            return Err(format!("bus {request:?} value {value:02X}, expected {next:?}").into());
+        }
+    }
+    if fetch != case.length || data.len() != 0 {
+        return Err(format!(
+            "unmatched instruction bytes {}, data transfers {:?}",
+            case.length - fetch,
+            data.as_slice().first()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+// The frame overwrites vector 3 itself. A core that pushes first jumps to
+// the caller's CS and FLAGS as though they were the vector's IP and CS.
+fn check_vector_stack_alias(program: &Program) -> Result<()> {
+    let initial = Snapshot {
+        regs: Registers {
+            cs: 0x2222,
+            ip: 0x300,
+            sp: 0x10,
+            flags: 0xf202,
+            ..Registers::default()
+        },
+        queue: vec![0xcc],
+        ram: vec![(12, 0x34), (13, 0x12), (14, 0x78), (15, 0x56)],
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 1;
+    let mut machine = execute_device_io(program, core, &initial.ram, STEP_BUDGET, |access, _| {
+        Err(format!("unexpected device access {access:?}").into())
+    })?;
+    let state = outcome(machine.tape())?;
+    assert_eq!(
+        (state.status, state.regs.cs, state.regs.ip, state.regs.sp),
+        (1, 0x5678, 0x1234, 10)
+    );
+    machine.memory.verify(&[
+        (10, 1),
+        (11, 3),
+        (12, 0x22),
+        (13, 0x22),
+        (14, 0x02),
+        (15, 0xf2),
+    ]);
+    println!("PASS: INT 3 latched its vector before its stack frame overwrote the IVT");
     Ok(())
 }
 
@@ -212,24 +331,32 @@ fn check_word_ports(program: &Program) -> Result<()> {
 
 pub(super) fn check(program: &Program) -> Result<()> {
     let cases: Vec<Case> = serde_json::from_reader(io::BufReader::new(io::stdin().lock()))?;
-    let mut failed = std::collections::BTreeSet::new();
+    let mut failed = std::collections::BTreeMap::new();
     let mut groups = std::collections::BTreeSet::new();
     for case in &cases {
         groups.insert(&case.group);
         if let Err(error) = replay(program, case) {
-            if failed.insert(&case.group) {
+            let count = failed.entry(&case.group).or_insert(0usize);
+            *count += 1;
+            if *count <= 5 {
                 eprintln!("{} #{} {}: {error}", case.group, case.idx, case.name);
             }
         }
     }
     if !failed.is_empty() {
-        return Err(format!("{} failing opcode groups", failed.len()).into());
+        return Err(format!(
+            "{} of {} hardware captures failed: {failed:?}",
+            failed.values().sum::<usize>(),
+            cases.len()
+        )
+        .into());
     }
     println!(
         "PASS: {} silicon captures across {} opcode groups",
         cases.len(),
         groups.len()
     );
+    check_vector_stack_alias(program)?;
     check_halt_and_prefixes(program)?;
     check_trap(program)?;
     check_word_ports(program)

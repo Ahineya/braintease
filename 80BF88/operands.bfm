@@ -134,9 +134,9 @@
             @at_row(7, @lane(#L_FLAGS, @clear)) @copy_bit_rows(#L_IMMEDIATE, high, #L_FLAGS, 7)
             @next(#CORE_HEADER) @parity_and_zero(#L_IMMEDIATE, upper, zf) @prev(#CORE_HEADER)
             @next(#CONTROL_TMP) ]]]])
-        @put_rm(word)
     )
-    @end_operands
+    // The 8088 writes the operand back even when CL is zero.
+    @put_rm(word) @end_operands
 }
 
 #define inc_dec_rm(word, high, upper, zf) {

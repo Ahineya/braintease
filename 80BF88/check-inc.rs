@@ -1412,12 +1412,28 @@ fn resume_device_io(
     program: &Program,
     machine: &mut TestMachine,
     dispatch_budget: u64,
+    service: impl FnMut(DeviceAccess, u32) -> Result<DeviceReply>,
+) -> Result<()> {
+    resume_device_io_observed(program, machine, dispatch_budget, service, |_| {})
+}
+
+fn resume_device_io_observed(
+    program: &Program,
+    machine: &mut TestMachine,
+    dispatch_budget: u64,
     mut service: impl FnMut(DeviceAccess, u32) -> Result<DeviceReply>,
+    mut observe: impl FnMut(Request),
 ) -> Result<()> {
     let start = machine.dispatches();
     loop {
         let remaining = dispatch_budget.saturating_sub(machine.dispatches() - start);
-        let Some((access, clock)) = next_device_access(program, machine, remaining)? else {
+        let stop = machine.memory.run_observed(
+            &mut machine.cpu,
+            remaining,
+            |m, b| Ok(m.run(program, b)?),
+            &mut observe,
+        )?;
+        let Some((access, clock)) = stop.device()? else {
             return Ok(());
         };
         let takes_byte = matches!(

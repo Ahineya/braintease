@@ -555,16 +555,19 @@
 #define restart_repeat @take_if_set(#REP_ACTIVE, @decrement_word(#L_IP) @decrement_word(#L_IP))
 #define enter_interrupt {
     @lane(#HALTED, @clear)
+    // Latch both vector words before the first stack write. SS:SP may alias the IVT.
+    @read_word(#L_ZERO, #L_OPERAND, #L_TEMP_WORD)
+    @increment_word(#L_OPERAND)
+    @read_word(#L_ZERO, #L_OPERAND, #L_EA)
+    @clear_word(#L_OPERAND)
     @push_word(#L_FLAGS)
     @interrupt_enable(@next(0))
     @next(#CORE_HEADER) @nextwords(8) @lane(#L_FLAGS, @clear)
     @prevwords(8) @prev(#CORE_HEADER)
     @push_word(#L_CS)
     @push_word(#L_IP)
-    @read_word(#L_ZERO, #L_OPERAND, #L_IP)
-    @increment_word(#L_OPERAND)
-    @read_word(#L_ZERO, #L_OPERAND, #L_CS)
-    @clear_word(#L_OPERAND)
+    @copy_word(#L_TEMP_WORD, #L_IP) @clear_word(#L_TEMP_WORD)
+    @copy_word(#L_EA, #L_CS) @clear_word(#L_EA)
     @flush_queue
 }
 #define interrupt_immediate @fetch @unpack_byte(2, #L_OPERAND) @enter_interrupt
@@ -1460,7 +1463,12 @@
 #define opcode_D4 {
     @fetch
     @lane(#BRANCH_TAKEN, +)
-    @decode_byte(#DATA_BYTE, 0, @lane(#BRANCH_TAKEN, @clear) @enter_interrupt)
+    // AAM with radix zero faults before writing AX. The 8088 sets
+    // arithmetic FLAGS from zero before it pushes the type 0 frame.
+    @decode_byte(#DATA_BYTE, 0,
+        @lane(#BRANCH_TAKEN, @clear)
+        @clear_logic_flags @at_row(4, @lane(#L_FLAGS, @clear)) @result_byte_flags(#L_ZERO)
+        @enter_interrupt)
     @take_if_set(#BRANCH_TAKEN,
         @unpack_byte(0, #L_IMMEDIATE) @clear_byte(#L_AX, 8)
         @divide_unsigned(#L_ZERO, 7, 8, 1)
