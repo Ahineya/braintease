@@ -390,11 +390,18 @@ fn verify_post(machine: &Machine, board: &Board) -> Result<()> {
     Ok(())
 }
 
+#[derive(PartialEq)]
+pub(super) enum BootMode {
+    Interactive,
+    Dos,
+    Basica,
+}
+
 pub(super) fn boot(
     program: &Program,
     initial: &Snapshot,
     disk: Vec<u8>,
-    interactive: bool,
+    mode: BootMode,
     jit: bool,
     post: Post,
 ) -> Result<()> {
@@ -427,7 +434,7 @@ pub(super) fn boot(
         (machine, board)
     };
     board.disk.mount(disk.clone())?;
-    if interactive && !matches!(post, Post::Save(_)) {
+    if mode == BootMode::Interactive && !matches!(post, Post::Save(_)) {
         let resumed = matches!(post, Post::Resume(_));
         return console::run(&mut runner, &mut machine, &mut board, resumed);
     }
@@ -507,6 +514,9 @@ pub(super) fn boot(
             .is_some_and(|line| line == "A>")
     })?;
     println!("PASS: original COMMAND.COM reached A>");
+    if mode == BootMode::Basica {
+        return check_basica(&mut runner, &mut machine, &mut board);
+    }
     for code in [0x20, 0x17, 0x13, 0x1C] {
         board.ppi.queue_key(code);
     }
@@ -543,6 +553,60 @@ pub(super) fn boot(
     })?;
     println!("PASS: DOS accepted input after DIR and ran a second DIR to completion");
     Ok(())
+}
+
+fn check_basica(runner: &mut Runner, machine: &mut Machine, board: &mut Board) -> Result<()> {
+    for code in [0x30, 0x1e, 0x1f, 0x17, 0x2e, 0x1e, 0x1c] {
+        // BASICA, Enter
+        board.ppi.queue_key(code);
+    }
+    let mut entered = false;
+    let start = cpu_clock(|i| machine.read_cell(i));
+    loop {
+        // BASIC uses its own keyboard loop. Observe the same MDA screen as the terminal.
+        for _ in 0..4096 {
+            match board
+                .memory
+                .run(machine, 100_000_000, |m, b| runner.run(m, b))?
+            {
+                BusStop::Device(access, clock) => {
+                    board.answer(access, clock)?;
+                }
+                BusStop::Budget => {}
+                BusStop::Halted => restart_batch(machine)?,
+            }
+        }
+        let screen = board.display.text(|a| board.memory.read(a));
+        if !entered
+            && screen.iter().any(|line| line.starts_with("Version A1.00"))
+            && screen.iter().any(|line| line.trim() == "Ok")
+        {
+            for code in [0x19, 0x13, 0x17, 0x31, 0x14, 0x39, 0x03, 0x4e, 0x03, 0x1c] {
+                // PRINT 2+2, Enter
+                board.ppi.queue_key(code);
+            }
+            entered = true;
+        }
+        if entered
+            && screen.windows(3).any(|lines| {
+                lines[0].trim().eq_ignore_ascii_case("print 2+2")
+                    && lines[1].trim() == "4"
+                    && lines[2].trim() == "Ok"
+            })
+        {
+            println!("PASS: IBM BASICA A1.00 executed PRINT 2+2, displayed 4 and returned to Ok");
+            return Ok(());
+        }
+        if cpu_clock(|i| machine.read_cell(i)).wrapping_sub(start) > 20_000_000 {
+            return Err(format!(
+                "BASICA timed out at {:04X}:{:04X}\n{}",
+                register(machine, CS),
+                register(machine, IP),
+                screen.join("\n")
+            )
+            .into());
+        }
+    }
 }
 
 fn wait_for_console(

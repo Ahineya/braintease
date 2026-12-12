@@ -36,11 +36,40 @@ engine. The character-by-character oracle covers prefetched and low-address
 INC captures, and directed CMP cases. The CMP checks cover the name bytes,
 operand preservation, 16-bit effective-offset wrap, 20-bit physical wrap,
 and instruction bytes crossing the IP boundary or coming from both the queue
-and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
+and RAM. A directed `80 BE` case also checks BP-relative addressing through SS.
 
 Guest RAM occupies a linear 1 MiB array on the motherboard.
 The hardware register replays select `SNAPSHOT_TIMING` for nominal instruction
 clocks and the supplied queue bytes. The live image exercises the running BIU. Per-clock comparison against silicon remains open.
+
+## 8088 instruction coverage
+
+The CPU decodes the original 8088 integer instruction set in Brainfuck.
+[operands.bfm](operands.bfm) implements the register, immediate and memory forms
+of the ALU, rotates, shifts, indirect calls and jumps, and repeated string
+instructions. [muldiv.bfm](muldiv.bfm) handles signed and unsigned byte and
+word products, quotients and type 0 interrupts. Word I/O uses two byte
+transfers. HLT waits for an enabled interrupt. The modeled PC has no 8087,
+so WAIT sees TEST ready and ESC performs the CPU side of the instruction.
+
+The checker replays 5,168 hardware captures, 16 from each of 323 opcode
+groups, in addition to the original INC and CMP suites. It compares registers,
+defined flags, RAM and ordered port transfers. The captures include prefixed
+and undocumented encodings. Directed checks cover HLT wakeup, a single-step
+trap during REP, POP CS, LOCK, WAIT and word I/O across port FFFFh.
+The model retains status 2 for unimplemented reserved encodings, including
+FE /2. Instruction timings are nominal. The silicon replays use the supplied
+initial queue and compare architectural effects. Live BIU tests exercise
+prefetch, DMA ownership and interrupt delivery separately.
+
+To regenerate the compact MIT-licensed fixture from the pinned upstream checkout:
+
+```sh
+python3 80BF88/fixtures/sample-isa.py /path/to/8088/v2 \
+    80BF88/references/SingleStepTests/v2/isa-sample.json.gz
+```
+
+The data and flag masks come from [SingleStepTests/8088 revision 8c57917](https://github.com/SingleStepTests/8088/tree/8c57917bdb99550f4e3a1f90cef0d0f499f6aaf9/v2).
 
 ## Replay the PC DOS bootstrap through INT 13h
 
@@ -373,6 +402,13 @@ backend. Cargo caches their runners separately under `cargo-jit` and
 
 ### Starting after POST
 
+At the DOS prompt, type `BASICA`, then enter `PRINT 2+2` at its `Ok`
+prompt. The launcher can run the same keyboard and display check unattended.
+
+```sh
+scripts/run-80bf88.sh --check-basica
+```
+
 The launcher and `--check` default to `--skip-post`. On the first run, the
 original BIOS executes from reset through POST. At the bootstrap entry
 `F000:E6F2`, the runner verifies the installed memory size, diskette equipment
@@ -445,7 +481,7 @@ with 512-byte sectors. Disk writes are the next milestone.
 
 The inspectable CPU source is `8088.bfm`, written in BALLS like Ripple’s original `cpu.bfm`, with named macros, lane definitions and `// MARK:` sections. A reader should be able to follow an instruction from fetch through writeback in BFM. At build time the macro expander produces the BF image that executes previously unseen 8088 machine code. The project inherits Ripple’s wrapping 16-bit BF cells. Guest bus data is eight bits wide.
 
-The live machine stores its CPU registers, flags, address lines and scratch state in 594
+The live machine stores its CPU registers, flags, address lines and scratch state in 686
 BF tape cells. The host backs the 20-bit physical address space with one
 1 MiB byte array. The board switches configure 32 KiB of conventional RAM.
 CPU instruction fetches, data accesses, diskette DMA and MDA video all see

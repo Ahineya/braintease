@@ -6,8 +6,8 @@ import sys
 
 def check(image, interpreter):
     # MOV AL,5A / MOV [1234],AL / MOV AL,0 / MOV AL,[1234] / OUT 80,AL.
-    # F1 is unsupported and stops the CPU after the final prefetch.
-    rom = bytes.fromhex('b0 5a a2 34 12 b0 00 a0 34 12 e6 80 f1 00')
+    # Reserved FE /2 stops the CPU after the final prefetch.
+    rom = bytes.fromhex('b0 5a a2 34 12 b0 00 a0 34 12 e6 80 fe d0')
     requests = bytearray()
     replies = bytearray()
 

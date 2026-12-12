@@ -1,6 +1,7 @@
 mod bus;
 mod dma;
 mod fdc;
+mod isa_tests;
 mod late_post;
 mod mda;
 mod memory;
@@ -32,8 +33,8 @@ const CPU_CLOCK_HIGH: usize = 24;
 const IRQ_POLL: usize = 28;
 const DMA_ACTIVE: usize = 33;
 const PF_LEFT: usize = 40;
-const CORE_HEADER: usize = 54;
-const STRIDE: usize = 27;
+const CORE_HEADER: usize = 66;
+const STRIDE: usize = 31;
 const AX: usize = 0;
 const CS: usize = 1;
 const IP: usize = 2;
@@ -471,14 +472,15 @@ fn check_high_addresses(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Res
         }
     );
 
-    initial.ram[0].1 = 0xF4;
+    initial.ram[0].1 = 0xFE;
+    initial.ram.push((0xFFFF1, 0xD0)); // reserved FE /2
     let actual = run(&initial, true)?;
     assert_eq!(
         actual,
         Outcome {
             regs: Registers {
                 cs: 0xFFFF,
-                ip: 1,
+                ip: 2,
                 ..regs
             },
             queue: vec![],
@@ -875,25 +877,27 @@ fn check_cmp_directed(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Resul
     regs.bx = 0x00E4;
     check_cmp_case(&run, regs, 0xFF21, 0xF0, 0x10, 3)?;
 
+    // 80 BE uses BP and defaults to SS. The old decoder stopped here.
+    let offset = regs.bp.wrapping_add(0x1234);
     let initial = Snapshot {
         regs,
+        queue: vec![0x80, 0xBE, 0x34, 0x12],
         ram: vec![
-            (physical(regs.cs, regs.ip), 0x80),
-            (physical(regs.cs, regs.ip + 1), 0xBE),
+            (physical(regs.cs, regs.ip.wrapping_add(4)), 1),
+            (physical(regs.ss, offset), 0x80),
         ],
-        queue: vec![],
     };
     assert_eq!(
         run(&initial, false)?,
         Outcome {
             regs: Registers {
-                ip: regs.ip + 2,
+                ip: regs.ip.wrapping_add(5),
+                flags: cmp_flags(regs.flags, 0x80, 1),
                 ..regs
             },
             queue: vec![],
-            status: 2,
-        },
-        "unsupported ModR/M stops before displacement fetch"
+            status: 1,
+        }
     );
     Ok(())
 }
@@ -3766,6 +3770,10 @@ fn load_bios(rom: &[u8], basic: Option<&[u8]>) -> Result<Snapshot> {
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "--check-isa").is_some() {
+        let image = fs::read_to_string(args.next().ok_or("missing snapshot-timing I/O image")?)?;
+        return isa_tests::check(&Program::parse(&image, true, false)?);
+    }
     if args.peek().is_some_and(|arg| arg == "--bench-ram-pass") {
         args.next();
         let source = fs::read_to_string(args.next().ok_or("missing expanded device runner")?)?;
@@ -3777,9 +3785,13 @@ fn main() -> Result<()> {
     }
     if args
         .peek()
-        .is_some_and(|arg| arg == "--boot" || arg == "--interactive")
+        .is_some_and(|arg| matches!(arg.to_str(), Some("--boot" | "--basica" | "--interactive")))
     {
-        let interactive = args.next().unwrap() == "--interactive";
+        let mode = match args.next().unwrap().to_str() {
+            Some("--interactive") => late_post::BootMode::Interactive,
+            Some("--basica") => late_post::BootMode::Basica,
+            _ => late_post::BootMode::Dos,
+        };
         let mut jit = false;
         let mut post = late_post::Post::Cold;
         while let Some(flag) = args.next_if(|arg| {
@@ -3815,7 +3827,7 @@ fn main() -> Result<()> {
             &program,
             &load_bios(&bios, Some(&basic))?,
             disk,
-            interactive,
+            mode,
             jit,
             post,
         );

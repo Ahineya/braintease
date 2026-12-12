@@ -13,7 +13,7 @@ esac
 
 usage() {
     cat <<'HELP'
-Usage: scripts/run-80bf88.sh [--jit | --no-jit] [--skip-post | --cold-boot] [--check | --build-only] [BIOS BASIC DISK]
+Usage: scripts/run-80bf88.sh [--jit | --no-jit] [--skip-post | --cold-boot] [--check | --check-basica | --build-only] [BIOS BASIC DISK]
 
 Boot an interactive 80BF88. Type at the DOS date prompt and A>.
 Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
@@ -22,6 +22,7 @@ Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
   --no-jit      Use the optimizing Brainfuck interpreter
   --skip-post   Resume at the BIOS bootstrap (default, runs POST on a cache miss)
   --cold-boot   Run from reset, including the full BIOS power-on self-test
+  --check-basica  Boot DOS, start BASICA and run PRINT 2+2
   --check       Check the DOS boot, date entry and two successive DIR commands
   --build-only  Update the release tools and expanded CPU without booting
 
@@ -39,7 +40,7 @@ while [[ $# -gt 0 ]]; do
         --cold-boot) post=cold ;;
         --jit) jit=true ;;
         --no-jit) jit=false ;;
-        --check|--build-only)
+        --check|--check-basica|--build-only)
             [[ "$mode" == --interactive ]] || { usage >&2; exit 2; }
             mode=$1 ;;
         --) shift; break ;;
@@ -88,6 +89,7 @@ python3 "$root/scripts/build-80bf88.py" "$out"
 image="$out/run-io.bf"
 if [[ "$mode" == --build-only ]]; then exit 0; fi
 if [[ "$mode" == --check ]]; then mode=--boot; fi
+if [[ "$mode" == --check-basica ]]; then mode=--basica; fi
 set -- "$image" "$@"
 engine=interpreter
 if [[ "$jit" == true ]]; then

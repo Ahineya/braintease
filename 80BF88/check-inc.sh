@@ -52,5 +52,7 @@ plain_target="${CARGO_TARGET_DIR:-$PWD/target}/plain-bf"
 cargo build --quiet --release --locked --manifest-path ../src/rust-bf/Cargo.toml \
     --no-default-features --bin bf --target-dir "$plain_target"
 python3 fixtures/check-byte-bus.py "$work/live.bf" "$plain_target/release/bf" --no-optimize --cell-size 16
+gzip -dc references/SingleStepTests/v2/isa-sample.json.gz |
+    cargo run --quiet --release --locked --bin bf8088-check -- --check-isa "$work/run-io.bf"
 gzip -dc references/SingleStepTests/v2/40.json.gz references/SingleStepTests/v2/80.7-bf.json.gz |
     cargo run --quiet --release --locked --bin bf8088-check -- "$work/8088.bf" "$work/run.bf" "$work/run-io.bf" "$boot_sector" "$bios_rom" "$basic_rom" "$work/live.bf"

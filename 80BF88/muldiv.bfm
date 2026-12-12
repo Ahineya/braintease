@@ -1,0 +1,90 @@
+// A signed operation converts the operands to magnitudes, uses the same
+// unsigned datapath, and applies the signs to the double-width result.
+#define when_bit(reg, bit, body) {
+    @at_row(bit, @copy(reg, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST,
+        @prevwords(bit) @prev(#CORE_HEADER) body @next(#CORE_HEADER) @nextwords(bit)))
+}
+#define negate_word(reg) @word_rows(@invert_bit(reg)) @increment_word(reg)
+#define negate_double {
+    @negate_word(#L_AX) @word_rows(@invert_bit(#L_DX))
+    @lane(#WRITE_BACK, +)
+    @word_rows(@copy(#L_AX, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST, @lane(#L_QUOTIENT, +)))
+    @next(#CORE_HEADER)
+    {repeat(15, @move_to_next_row(#L_QUOTIENT, #L_QUOTIENT))}
+    @take_if_set(#L_QUOTIENT, @prevwords(15) @prev(#CORE_HEADER) @lane(#WRITE_BACK, @clear) @next(#CORE_HEADER) @nextwords(15))
+    @prevwords(15) @prev(#CORE_HEADER)
+    @take_if_set(#WRITE_BACK, @increment_word(#L_DX))
+}
+#define magnitude(reg, high, word) {
+    @when_bit(reg, high, @lane(#SIGN_PRODUCT, +) @negate_word(reg)
+        {if(word, @next(0), @clear_byte(reg, 8))})
+}
+#define product_flags(word, high) {
+    // A signed product fits when the upper half equals the sign extension
+    // of the lower half. For an unsigned product the upper half must be zero.
+    {if(word, @copy_word(#L_DX, #L_OPERAND),
+        @clear_word(#L_OPERAND) @pack_byte(8, #L_AX) @unpack_byte(0, #L_OPERAND))}
+    @decode_byte(#REG_FIELD, 5, @when_bit(#L_AX, high,
+        {if(word, @word_rows(@invert_bit(#L_OPERAND)), @invert_register_byte(#L_OPERAND, 0))}))
+    @at_row(0, @lane(#L_FLAGS, @clear)) @at_row(11, @lane(#L_FLAGS, @clear))
+    @next(#CORE_HEADER) {repeat(15, @count_bit(#L_OPERAND) @next_count_row)} @count_bit(#L_OPERAND)
+    @take_if_set(#L_AUX, @prevwords(15) @lane(#L_FLAGS, +) @nextwords(11) @lane(#L_FLAGS, +) @nextwords(4))
+    @prevwords(15) @prev(#CORE_HEADER) @clear_word(#L_OPERAND)
+}
+// The hardware reuses the REP latch as the signed result-negation bit.
+#define repeat_sign {
+    @decode_byte(#REPEAT_PREFIX, 1, @lane(#SIGN_PRODUCT, +))
+    @decode_byte(#REPEAT_PREFIX, 2, @lane(#SIGN_PRODUCT, +))
+}
+#define negative_result(body) {
+    @decode_byte(#SIGN_PRODUCT, 1, body)
+    @decode_byte(#SIGN_PRODUCT, 3, body)
+}
+#define product(word, high) {
+    {if(word, @next(0), @clear_byte(#L_AX, 8) @copy_word(#L_DX, #L_SAVE_DX))}
+    @decode_byte(#REG_FIELD, 5, @repeat_sign @magnitude(#L_AX, high, word) @magnitude(#L_IMMEDIATE, high, word))
+    @copy_word(#L_IMMEDIATE, #L_OPERAND) @multiply_word
+    @negative_result(@negate_double)
+    @product_flags(word, high)
+    {if(word, @charge_clocks(118), @copy_word(#L_SAVE_DX, #L_DX) @charge_clocks(70))}
+    @lane(#SIGN_PRODUCT, @clear) @end_operands
+}
+#define divide_rm(word, high) {
+    @copy_word(#L_AX, #L_SAVE_AX) @copy_word(#L_DX, #L_SAVE_DX)
+    @decode_byte(#REG_FIELD, 7, @repeat_sign
+        {if(word,
+            @when_bit(#L_DX, 15, @lane(#SIGN_PRODUCT, +) @lane(#SIGN_REMAINDER, +) @negate_double),
+            @when_bit(#L_AX, 15, @lane(#SIGN_PRODUCT, +) @lane(#SIGN_REMAINDER, +) @negate_word(#L_AX)))}
+        @magnitude(#L_IMMEDIATE, high, word))
+    {if(word, @divide_magnitude(#L_DX, 15, 16, 0), @divide_magnitude(#L_ZERO, 7, 8, 1))}
+    @decode_byte(#REG_FIELD, 7,
+        // The 8088 signals type 0 for a quotient magnitude of 80h/8000h.
+        @when_bit(#L_AX, high, @set_field(#MOD_FIELD, 1))
+        {if(word,
+            @negative_result(@negate_word(#L_AX))
+            @take_if_set(#SIGN_REMAINDER, @negate_word(#L_DX)),
+            @pack_byte(8, #L_AX) @unpack_byte(0, #L_TEMP_WORD)
+            @negative_result(@negate_word(#L_AX))
+            @take_if_set(#SIGN_REMAINDER, @negate_word(#L_TEMP_WORD))
+            @pack_byte(0, #L_TEMP_WORD) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX) @clear_word(#L_TEMP_WORD))})
+    @lane(#SIGN_PRODUCT, @clear)
+    @take_if_set(#MOD_FIELD,
+        @copy_word(#L_SAVE_AX, #L_AX) @copy_word(#L_SAVE_DX, #L_DX) @enter_interrupt)
+    {if(word, @charge_clocks(145), @charge_clocks(90))} @end_operands
+}
+#define unary_group(word, high, upper, zf) {
+    @prepare_rm
+    @decode_byte(#REG_FIELD, 1, @set_field(#REG_FIELD, 0))
+    @decode_byte(#REG_FIELD, 0, @fetch_value(word, #L_OPERAND) @get_rm(word)
+        @word_rows(@and_alu_bit) @logic_flags(word) @rm_cases(@charge_clocks(5), @charge_clocks(18)) @end_operands)
+    @decode_byte(#REG_FIELD, 2, @get_rm(word) @word_rows(@invert_bit(#L_IMMEDIATE)) @put_rm(word)
+        @rm_cases(@charge_clocks(3), @charge_clocks(24)) @end_operands)
+    @decode_byte(#REG_FIELD, 3, @get_rm(word) @subtract_operands(high, upper, zf)
+        @copy_word(#L_OPERAND, #L_IMMEDIATE) @put_rm(word) @rm_cases(@charge_clocks(3), @charge_clocks(24)) @end_operands)
+    @decode_byte(#REG_FIELD, 4, @lane(#WRITE_BACK, +))
+    @decode_byte(#REG_FIELD, 5, @lane(#WRITE_BACK, +))
+    @take_if_set(#WRITE_BACK, @get_rm(word) @product(word, high))
+    @decode_byte(#REG_FIELD, 6, @lane(#WRITE_BACK, +))
+    @decode_byte(#REG_FIELD, 7, @lane(#WRITE_BACK, +))
+    @take_if_set(#WRITE_BACK, @get_rm(word) @divide_rm(word, high))
+}
