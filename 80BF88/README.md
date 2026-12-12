@@ -44,12 +44,14 @@ and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
 `step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,292,009 16-bit tape cells with the
+A full physical address space takes 6,292,045 16-bit tape cells with the
 current layout. The standalone demo reaches only its small test region.
 On the tape, the physical block at `FC000h`–`FFFFFh` follows the first
 16 KiB of RAM. The intervening blocks come after it in address order. This
 shortens tape walks to the BIOS while preserving the layout of low RAM.
-Hardware queue refill and per-cycle bus comparisons remain open.
+The hardware register replays select `SNAPSHOT_TIMING` for nominal instruction
+clocks and the supplied queue bytes. The live images and standalone prefetch
+fixture exercise the running BIU. Per-clock comparison against silicon remains open.
 
 ## Replay the PC DOS bootstrap through INT 13h
 
@@ -166,7 +168,7 @@ latching, and deferred reload. At port hooks the motherboard advances the
 counter using the elapsed nominal 8088 instruction clocks on tape. The
 32-bit clock continues through the onboard RAM clear. Four
 CPU clocks make one timer tick. This replay uses the timing of the supported
-timer-test instruction forms. Prefetch and per-bus-cycle timing remain open.
+timer-test instruction forms. The full-system boot also accounts for code fetch and DMA stalls.
 [Intel 8253 data sheet](https://datasheet.lcsc.com/datasheet/pdf/8183a3872317c3c0684882d5099c342c.pdf#page=7)
 
 ## Replay the 8237A DMA register test
@@ -364,7 +366,7 @@ interpreter. Select `--no-jit` to run that interpreter explicitly or
 `--tape-ram` to boot with guest memory on the BF tape. The two options can
 be combined. `--host-ram` and `--jit` still select those modes explicitly.
 
-With address generation in the Brainfuck BIU, the live JIT launcher on an
+Before the BIU gained prefetch and DMA grants, the live JIT launcher on an
 arm64 Mac reached the first `A>` in 14.0 seconds from a verified POST
 checkpoint and 49.5 seconds from cold reset. These are single runs with
 cached builds, measured from launcher invocation with immediate date entry.
@@ -467,7 +469,7 @@ with 512-byte sectors. Disk writes are the next milestone.
 
 The inspectable CPU source is `8088.bfm`, written in BALLS like Ripple’s original `cpu.bfm`, with named macros, lane definitions and `// MARK:` sections. A reader should be able to follow an instruction from fetch through writeback in BFM. At build time the macro expander produces the BF image that executes previously unseen 8088 machine code. The project inherits Ripple’s wrapping 16-bit BF cells. Guest bus data is eight bits wide.
 
-The live machine stores its CPU registers, flags, address lines and scratch state in 553
+The live machine stores its CPU registers, flags, address lines and scratch state in 589
 BF tape cells. The host backs the 20-bit physical address space with one
 1 MiB byte array. The board switches configure 32 KiB of conventional RAM.
 CPU instruction fetches, data accesses, diskette DMA and MDA video all see
@@ -480,6 +482,33 @@ the same bytes.
 | Issue port I/O, recognize and acknowledge interrupts, read vectors, push frames and execute handlers | Service ports, arbitrate PIC interrupts, advance the timer and run the keyboard/PPI, MDA, floppy controller and DMA |
 
 A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A floppy DMA transfer moves bytes through the host’s DMA controller. These three cases make the ownership rule easy to audit.
+
+### Instruction time and bus ownership
+
+The live Brainfuck BIU has a four-byte instruction queue. It can use four
+free guest clocks to fetch one byte at `CS:(IP + queue length)`, with 16-bit
+offset wrap. IP advances when the execution unit consumes a byte. A demand
+fetch stalls an empty queue. A store can overwrite a queued or in-flight
+opcode, and the CPU still executes the sampled byte. A taken control transfer
+discards queued bytes and the pending fetch. POST checkpoints save this state.
+[Brainfuck prefetch](prefetch.bfm) · [Standalone example](fixtures/prefetch.bfm) · [Intel 8088 datasheet, p. 14](https://datasheets.chipdb.org/Intel/x86/808x/datashts/8088/231456-006.pdf#page=14)
+
+Each implemented instruction charges nominal execution time. The BIU charges
+operand and I/O cycles as they happen, then spends the remaining clocks on
+prefetch at instruction or REP iteration boundaries. Demand fetch stalls and
+DMA grants add elapsed time separately. This is a transaction-level model.
+Internal microcode scheduling, operand-dependent multiply/divide timing,
+exact effective-address timing for every form, and READY wait states remain
+outside its timing guarantees.
+[Intel instruction timing tables](https://dosdays.co.uk/media/intel/1981_iAPX_86_88_Users_Manual.pdf#page=69)
+
+During a floppy read the board signals an active DMA channel. The BIU offers
+the bus independently of IF. At each grant the controller can transfer one due
+byte using its page, address and count registers. A successful transfer costs
+four guest clocks. The CPU keeps the bus between the two bytes of a word, the
+two interrupt acknowledgements, and throughout a memory XCHG. The regression
+checks the data with CPU loads before and after the first byte is due.
+[Motherboard](late_post.rs) · [Floppy controller](fdc.rs) · [DMA controller](dma.rs)
 
 ### How the motherboard answers the CPU
 

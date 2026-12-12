@@ -1,6 +1,6 @@
 // MARK: ------------- TAPE -------------
 //
-// Thirty-three CPU mailbox cells precede twenty rows of least-significant-first bits.
+// CPU mailbox and BIU timing cells precede twenty rows of least-significant-first bits.
 // In the tape-RAM image, guest RAM follows those rows, with a data cell and
 // navigation scratch per byte. The host-RAM image ends after the CPU rows.
 
@@ -43,8 +43,20 @@
 #define DMA_GRANT 34
 #define DMA_STOLEN 35
 #define CLOCK_TMP 36
-#define CORE_HEADER 37
-#define LANES_COUNT 26
+#define EU_TICKS 37
+#define BUS_TICKS 38
+#define PF_LATCH 39
+#define PF_LEFT 40
+#define PF_TEST 41
+#define PF_TMP 42
+#define PF_COUNT 43
+#define PF_START 44
+#define PF_SAVED_DATA 45
+#define PF_FLUSH 46
+#define BUS_LOCK 47
+#define DMA_TEST 48
+#define CORE_HEADER 49
+#define LANES_COUNT 27
 #define L_AX 0
 #define L_CS 1
 #define L_IP 2
@@ -71,6 +83,7 @@
 #define L_SI 23
 #define L_DI 24
 #define L_DATA_SEGMENT 25
+#define L_FETCH_OFFSET 26
 
 // 4096 pages of 256 bytes. RAM_PAGE_STRIDE is 256 * RAM_STRIDE.
 #define RAM_STRIDE 6
@@ -294,9 +307,11 @@
 #ifdef DEVICE_BUS
 #define yield_bus {
     @move(#DMA_ACTIVE, #DMA_GRANT)
+    @copy(#BUS_LOCK, #DMA_TEST, #CLOCK_TMP)
+    @take_if_set(#DMA_TEST, @move(#DMA_GRANT, #DMA_ACTIVE))
     @lane(#DMA_GRANT, [
         - $ @prev(#DMA_GRANT)
-        @take_if_set(#DMA_STOLEN, @charge_clocks(4) @move(#DMA_ACTIVE, #DMA_GRANT))
+        @take_if_set(#DMA_STOLEN, @advance_clock(4) @move(#DMA_ACTIVE, #DMA_GRANT))
         @next(#DMA_GRANT)
     ])
 }
@@ -306,18 +321,16 @@
 #endif
 #ifdef HOST_RAM
 #define memory_bus(segment, offset, strobe) {
-    @yield_bus
     @drive_address_bus(segment, offset)
     @lane(#L_ADDRESS, strobe)
     {repeat(19, @lane(#L_ADDRESS, @clear) @prevword)}
     @lane(#L_ADDRESS, @clear) @prev(#CORE_HEADER)
 }
-#define read_segmented_byte(segment, offset) @memory_bus(segment, offset, ?)
-#define write_segmented_byte(segment, offset) @memory_bus(segment, offset, !) @lane(#DATA_BYTE, @clear)
+#define read_bus_byte(segment, offset) @memory_bus(segment, offset, ?)
+#define write_bus_byte(segment, offset) @memory_bus(segment, offset, !) @lane(#DATA_BYTE, @clear)
 #endif
 #ifndef HOST_RAM
-#define read_segmented_byte(segment, offset) {
-    @yield_bus
+#define read_bus_byte(segment, offset) {
     @lane(#DATA_BYTE, @clear)
     @address_to_ram(segment, offset)
     @read_ram
@@ -327,10 +340,13 @@
     @core_base
 }
 #endif
+#include "prefetch.bfm"
+#define read_segmented_byte(segment, offset) @data_cycle @read_bus_byte(segment, offset)
+#define write_segmented_byte(segment, offset) @data_cycle @write_bus_byte(segment, offset)
+
 // MARK: ------------- FETCH -------------
 
-// The queue is supplied when entering a single-step snapshot. This consumes
-// one byte. Refill and concurrent bus timing belong to a later milestone.
+// Dequeue one completed code read. The EU advances its own IP on consumption.
 #define take_queued_byte {
     @lane(#QUEUE_COUNT, -)
     @move(#QUEUE_0, #DATA_BYTE)
@@ -339,14 +355,16 @@
     @move(#QUEUE_3, #QUEUE_2)
 }
 #define fetch {
+    @fetch_wait
     @lane(#DATA_BYTE, @clear)
     @lane(#FETCH_FROM_RAM, +)
     @copy(#QUEUE_COUNT, #CONTROL_TMP, #DATA_BYTE)
     @take_if_set(#CONTROL_TMP, @lane(#FETCH_FROM_RAM, @clear) @take_queued_byte)
-    @take_if_set(#FETCH_FROM_RAM, @read_segmented_byte(#L_CS, #L_IP))
+    @take_if_set(#FETCH_FROM_RAM, @demand_cycle @read_bus_byte(#L_CS, #L_IP))
     @increment_word(#L_IP)
 }
 #define flush_queue {
+    @discard_prefetch
     @lane(#QUEUE_COUNT, @clear)
     @lane(#QUEUE_0, @clear) @lane(#QUEUE_1, @clear)
     @lane(#QUEUE_2, @clear) @lane(#QUEUE_3, @clear)
@@ -536,8 +554,8 @@
 #define read_word(segment, offset, dst) {
     @clear_word(dst)
     @read_segmented_byte(segment, offset) @unpack_byte(0, dst)
-    @increment_word(offset)
-    @read_segmented_byte(segment, offset) @unpack_byte(8, dst)
+    @lane(#BUS_LOCK, +) @increment_word(offset)
+    @read_segmented_byte(segment, offset) @unpack_byte(8, dst) @lane(#BUS_LOCK, -)
 }
 #define fold_byte_bit(src) {
     @copy(src, #L_TOTAL, #L_COPY_TMP)
@@ -558,8 +576,7 @@
 }
 #define pack_byte(first_row, src) @pack_bits(first_row, 7, src, #DATA_BYTE)
 #ifndef HOST_RAM
-#define write_segmented_byte(segment, offset) {
-    @yield_bus
+#define write_bus_byte(segment, offset) {
     @lane(#DATA_BYTE, [
         - @prev(#DATA_BYTE) @ram_base @lane(#M_TRANSFER, +) @core_base @next(#DATA_BYTE)
     ])
@@ -570,8 +587,8 @@
 // Like read_word, the high byte uses the next offset in the same segment.
 #define write_word(segment, offset, src) {
     @pack_byte(0, src) @write_segmented_byte(segment, offset)
-    @increment_word(offset)
-    @pack_byte(8, src) @write_segmented_byte(segment, offset)
+    @lane(#BUS_LOCK, +) @increment_word(offset)
+    @pack_byte(8, src) @write_segmented_byte(segment, offset) @lane(#BUS_LOCK, -)
 }
 // Add FFFE modulo 16 bits, leaving the low bit as it was.
 #define decrement_sp_word {
@@ -911,7 +928,7 @@
     @if_cx_nonzero(@lane(#REP_ACTIVE, +))
     @lane(#REP_ACTIVE, [
         - @prev(#REP_ACTIVE)
-        transfer @decrement_word(#L_CX) @charge_clocks(clocks)
+        transfer @decrement_word(#L_CX) @charge_clocks(clocks) @settle_timing
         {if(condition,
             @if_zero_flag(@if_cx_nonzero(@lane(#REP_ACTIVE, +) poll)),
             @if_not_zero_flag(@if_cx_nonzero(@lane(#REP_ACTIVE, +) poll))
@@ -924,7 +941,7 @@
     @if_cx_nonzero(@lane(#REP_ACTIVE, +))
     @lane(#REP_ACTIVE, [
         - @prev(#REP_ACTIVE)
-        transfer @decrement_word(#L_CX) @charge_clocks(clocks)
+        transfer @decrement_word(#L_CX) @charge_clocks(clocks) @settle_timing
         @if_cx_nonzero(@lane(#REP_ACTIVE, +) poll)
         @next(#REP_ACTIVE)
     ])
@@ -938,7 +955,7 @@
 // the low word is below n exactly when the high word must carry. Test a
 // scratch copy with n nested decrements; reaching the innermost body proves
 // there was no carry. Both paths leave the scratch cell at zero.
-#define charge_clocks(n) {
+#define advance_clock(n) {
     @lane(#CPU_CLOCK, {repeat(n, +)})
     @copy(#CPU_CLOCK, #CLOCK_TICKS, #CLOCK_TMP)
     @lane(#CPU_CLOCK_HIGH, +)
@@ -958,11 +975,13 @@
     @pack_byte(8, #L_DX) @lane(#PORT_HIGH, @clear) @move(#DATA_BYTE, #PORT_HIGH)
 }
 #define prepare_port_output {
+    @data_cycle
     @pack_byte(0, #L_AX)
     @lane(#PORT_VALUE, @clear) @move(#DATA_BYTE, #PORT_VALUE)
     @lane(#STATUS, @clear +++)
 }
 #define prepare_port_input {
+    @data_cycle
     @lane(#PORT_VALUE, @clear)
     @lane(#STATUS, @clear ++++)
 }
@@ -1269,8 +1288,9 @@
     @reg_or_memory(
         @transfer_general(#RM_FIELD, 0) @copy_word(#L_IMMEDIATE, #L_AUX)
         @transfer_general(#REG_FIELD, 0) @transfer_general(#RM_FIELD, 1) @charge_clocks(4),
+        @finish_inflight @yield_bus @lane(#BUS_LOCK, +)
         @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_AUX) @decrement_word(#L_OPERAND)
-        @transfer_general(#REG_FIELD, 0) @store_word_operand @charge_clocks(24)
+        @transfer_general(#REG_FIELD, 0) @store_word_operand @lane(#BUS_LOCK, -) @charge_clocks(24)
     )
     @copy_word(#L_AUX, #L_IMMEDIATE) @transfer_general(#REG_FIELD, 1)
     @clear_word(#L_AUX) @clear_word(#L_IMMEDIATE) @retire
@@ -1281,9 +1301,10 @@
         @transfer_general_byte(#RM_FIELD, 0) @unpack_byte(0, #L_AUX)
         @transfer_general_byte(#REG_FIELD, 0) @transfer_general_byte(#RM_FIELD, 1)
         @charge_clocks(4),
+        @finish_inflight @yield_bus @lane(#BUS_LOCK, +)
         @read_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND) @unpack_byte(0, #L_AUX)
         @transfer_general_byte(#REG_FIELD, 0) @write_segmented_byte(#L_DATA_SEGMENT, #L_OPERAND)
-        @charge_clocks(20)
+        @lane(#BUS_LOCK, -) @charge_clocks(20)
     )
     @pack_byte(0, #L_AUX) @transfer_general_byte(#REG_FIELD, 1)
     @clear_byte(#L_AUX, 0) @retire
@@ -2293,6 +2314,7 @@
     )
     @lane(#OPCODE, @clear)
     @take_if_set(#BRANCH_REQUEST, @relative_branch)
+    @settle_timing
 }
 #define step @step_with(@next(0))
 #define run_with(poll, service_device) {

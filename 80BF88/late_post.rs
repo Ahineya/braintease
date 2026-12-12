@@ -429,7 +429,7 @@ pub(super) fn boot(
     };
     let (mut machine, mut board) = if let Post::Resume(path) = &post {
         let mut input = io::BufReader::new(fs::File::open(path)?);
-        let cells = Memory::tape_cells(host_ram, &initial.ram);
+        let cells = Memory::tape_cells(host_ram);
         let machine = Machine::read_checkpoint(program, &mut input, cells)?;
         let board: Board = serde_json::from_reader(input)?;
         let valid_memory = match &board.memory {

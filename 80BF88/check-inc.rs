@@ -31,8 +31,9 @@ const IRQ_POLL: usize = 28;
 const DMA_ACTIVE: usize = 33;
 const DMA_GRANT: usize = 34;
 const DMA_STOLEN: usize = 35;
-const CORE_HEADER: usize = 37;
-const STRIDE: usize = 26;
+const PF_LEFT: usize = 40;
+const CORE_HEADER: usize = 49;
+const STRIDE: usize = 27;
 const AX: usize = 0;
 const CS: usize = 1;
 const IP: usize = 2;
@@ -615,6 +616,159 @@ fn check_biu(program: &Program) -> Result<()> {
         ],
     );
     println!("PASS: BF BIU drove A0..A19 for opcode fetches, wrapped word transfers and a self-modifying segment alias");
+    Ok(())
+}
+
+// Keep a DMA request pending, including across both bytes and both halves of
+// a memory XCHG. Observe the actual BIU strobes through the host bus adapter.
+fn check_locked_bus(program: &Program) -> Result<()> {
+    let initial = Snapshot {
+        regs: Registers {
+            ax: 0x4567,
+            bx: 0x200,
+            ..Registers::default()
+        },
+        queue: vec![0x87, 0x07, 0x90], // XCHG [BX],AX then NOP
+        ram: vec![(0x200, 0xAB), (0x201, 0x89)],
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 2;
+    core[DMA_ACTIVE] = 1;
+    let (mut memory, mut machine) = Memory::initialize(true, core, &initial.ram)?;
+    let mut operand_cycles = Vec::new();
+    let mut grants = 0;
+    loop {
+        let stop = memory.run(&mut machine, STEP_BUDGET, |m, b| {
+            let stop = m.run(program, b)?;
+            if let Stop::Hook(strobe @ (b'?' | b'!')) = stop {
+                let address = memory::sample_address(m)?;
+                if (0x200..=0x201).contains(&address) {
+                    operand_cycles.push((strobe, address, grants));
+                }
+            }
+            Ok(stop)
+        })?;
+        if stop == Stop::Halted {
+            break;
+        }
+        assert_eq!(
+            decode_device_stop(&machine, stop)?,
+            Some(DeviceAccess::BusGrant)
+        );
+        grants += 1;
+        machine.write_cell(DMA_ACTIVE, 1);
+    }
+    let first = operand_cycles.first().unwrap().2;
+    assert!(first > 0 && grants > first);
+    assert_eq!(
+        operand_cycles,
+        [
+            (b'?', 0x200, first),
+            (b'?', 0x201, first),
+            (b'!', 0x200, first),
+            (b'!', 0x201, first)
+        ]
+    );
+    assert_eq!(register(&machine, AX), 0x89AB);
+    memory.verify(&machine, &[(0x200, 0x67), (0x201, 0x45)]);
+    println!("PASS: active DMA waited through the locked read and write of a word XCHG");
+    Ok(())
+}
+
+/// A long register shift fills the four-byte queue. STOSB replaces INC AX
+/// with DEC AX. The queued INC runs once, then a taken jump fetches the DEC.
+fn check_live_prefetch(program: &Program, host_ram: bool) -> Result<()> {
+    for (cs, ip) in [(0xFFFF, 0x000Du16), (0x1000, 0xFFFDu16)] {
+        let target = ip.wrapping_add(3);
+        let regs = Registers {
+            cs,
+            ip,
+            es: cs,
+            di: target,
+            ax: 0x48,
+            cx: 8,
+            dx: 0xFF00,
+            flags: 0xF002,
+            ..Registers::default()
+        };
+        let code = [0xD3, 0xEA, 0xAA, 0x40, 0xEB, 0xFD, 0x90, 0x90, 0x90, 0x90];
+        let ram = code
+            .iter()
+            .enumerate()
+            .map(|(i, &byte)| (physical(cs, ip.wrapping_add(i as u16)), byte))
+            .collect();
+        let initial = Snapshot {
+            regs,
+            queue: vec![],
+            ram,
+        };
+        for (steps, expected_ax) in [(1, 0x48), (3, 0x49), (5, 0x48)] {
+            let mut core = initial_core(&initial, false);
+            core[STEP_COUNT] = steps;
+            let (mut memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+            let stop = memory.run(&mut machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
+            assert_eq!(stop, Stop::Halted);
+            let state = outcome(machine.tape())?;
+            assert_eq!(state.status, 1);
+            assert_eq!(state.regs.ax, expected_ax);
+            assert_eq!(state.regs.dx, 0x00FF);
+            if steps == 1 {
+                assert_eq!(state.queue, code[2..6]);
+                // Two demand fetches plus the shift's 8 + 4*CL nominal clocks.
+                assert_eq!(cpu_clock(|i| machine.read_cell(i)), 48);
+            } else {
+                memory.verify(&machine, &[(physical(cs, target), 0x48)]);
+                assert_eq!(state.regs.ip, target.wrapping_add(1));
+            }
+        }
+    }
+    println!("PASS: live BF prefetch fills four slots, preserves a queued opcode across a store and refetches after JMP across both address wraps");
+    Ok(())
+}
+
+/// IN leaves six EU clocks free: STOSB is queued and INC is half fetched.
+fn check_inflight_checkpoint(program: &Program, host_ram: bool) -> Result<()> {
+    let initial = Snapshot {
+        regs: Registers {
+            di: 3,
+            flags: 0xF002,
+            ..Registers::default()
+        },
+        queue: vec![],
+        ram: vec![
+            (0, 0xE4),
+            (1, 0x08),
+            (2, 0xAA),
+            (3, 0x40),
+            (4, 0x90),
+            (5, 0x90),
+        ],
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 3;
+    core[CPU_CLOCK] = 0xFFFC;
+    core[CPU_CLOCK_HIGH] = 0xFFFF;
+    let (mut memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+    let run = |memory: &mut Memory, m: &mut Machine| {
+        memory.run(m, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))
+    };
+    let stop = run(&mut memory, &mut machine)?;
+    assert_eq!(
+        decode_device_stop(&machine, stop)?,
+        Some(DeviceAccess::Read(8))
+    );
+    assert_eq!(cpu_clock(|i| machine.read_cell(i)), 14); // 18 clocks across 32-bit wrap
+    assert_eq!(outcome(machine.tape())?.queue, [0xAA]);
+    assert_eq!(machine.read_cell(PF_LEFT), 2);
+    let mut saved = Vec::new();
+    machine.write_checkpoint(program, &mut saved)?;
+    let mut resumed = Machine::read_checkpoint(program, saved.as_slice(), machine.tape_len())?;
+    resumed.write_cell(PORT_VALUE, 0x48);
+    assert_eq!(run(&mut memory, &mut resumed)?, Stop::Halted);
+    assert_eq!(resumed.read_cell(STATUS), 1);
+    assert_eq!(register(&resumed, AX), 0x49);
+    memory.verify(&resumed, &[(3, 0x48)]);
+    println!("PASS: checkpoint resumed an in-flight fetch across clock wrap and a guest store");
     Ok(())
 }
 
@@ -3683,6 +3837,18 @@ fn main() -> Result<()> {
         let host = Program::parse(&source, true, true)?;
         check_biu(&host)?;
         late_post::check_masked_dma(&host, true)?;
+    }
+    for host_ram in [true, false] {
+        if let Some(image) = args.next() {
+            let source = fs::read_to_string(image)?;
+            let program = Program::parse(&source, true, true)?;
+            check_live_prefetch(&program, host_ram)?;
+            check_inflight_checkpoint(&program, host_ram)?;
+            if host_ram {
+                check_locked_bus(&program)?;
+            }
+            late_post::check_masked_dma(&program, host_ram)?;
+        }
     }
     let source = fs::read_to_string(step_path)?;
     let run_source = fs::read_to_string(run_path)?;

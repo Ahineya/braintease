@@ -26,16 +26,17 @@ pub(super) enum Memory {
 }
 
 impl Memory {
-    pub(super) fn tape_cells(host: bool, image: &Ram) -> usize {
+    pub(super) fn tape_cells(host: bool) -> usize {
         if host {
             RAM_BASE
         } else {
-            tape_size(image)
+            // Speculative reads can reach an unseeded byte anywhere on the bus.
+            RAM_BASE + (1 << 20) * RAM_STRIDE
         }
     }
 
     pub(super) fn initialize(host: bool, core: Core, image: &Ram) -> Result<(Self, Machine)> {
-        let mut machine = Machine::new(Self::tape_cells(host, image))?;
+        let mut machine = Machine::new(Self::tape_cells(host))?;
         if !host {
             initialize(machine.tape_mut(), core, image);
             return Ok((Self::Tape, machine));

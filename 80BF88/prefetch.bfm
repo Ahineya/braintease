@@ -1,0 +1,82 @@
+// One four-clock code read can be in flight in addition to completed queue
+// bytes, with at most four bytes queued and in flight together. EU IP always
+// names the next byte to consume. Only the BIU reads ahead of that address.
+#ifdef SNAPSHOT_TIMING
+// Single-instruction captures supply queue contents but no initial bus phase.
+#define charge_clocks(n) @advance_clock(n)
+#define finish_inflight @next(0)
+#define idle_grant @yield_bus
+#define data_cycle @yield_bus
+#define fetch_wait @next(0)
+#define demand_cycle @yield_bus
+#define settle_timing @next(0)
+#define discard_prefetch @next(0)
+#endif
+
+#ifndef SNAPSHOT_TIMING
+#define charge_clocks(n) @lane(#EU_TICKS, {repeat(n, +)})
+// These scratch cells are private because a bus cycle can occur inside decode.
+#define pf_if_eq(src, value, body) {
+    @copy(src, #PF_TEST, #PF_TMP)
+    @lane(#PF_TEST, {repeat(value, -)})
+    @lane(#PF_TMP, +)
+    @take_if_set(#PF_TEST, @lane(#PF_TMP, @clear))
+    @take_if_set(#PF_TMP, body)
+}
+#define enqueue_latch {
+    @pf_if_eq(#QUEUE_COUNT, 0, @move(#PF_LATCH, #QUEUE_0))
+    @pf_if_eq(#QUEUE_COUNT, 1, @move(#PF_LATCH, #QUEUE_1))
+    @pf_if_eq(#QUEUE_COUNT, 2, @move(#PF_LATCH, #QUEUE_2))
+    @pf_if_eq(#QUEUE_COUNT, 3, @move(#PF_LATCH, #QUEUE_3))
+    @lane(#QUEUE_COUNT, +)
+}
+#define start_prefetch {
+    @copy_word(#L_IP, #L_FETCH_OFFSET)
+    @copy(#QUEUE_COUNT, #PF_COUNT, #PF_TMP)
+    @lane(#PF_COUNT, [- @prev(#PF_COUNT) @increment_word(#L_FETCH_OFFSET) @next(#PF_COUNT)])
+    @yield_bus
+    @move(#DATA_BYTE, #PF_SAVED_DATA)
+    @read_bus_byte(#L_CS, #L_FETCH_OFFSET)
+    @move(#DATA_BYTE, #PF_LATCH) @move(#PF_SAVED_DATA, #DATA_BYTE)
+    @lane(#PF_LEFT, ++++)
+}
+// Finish the current bus transaction before granting another master or
+// starting an operand transfer. The already sampled byte survives stores.
+#define finish_inflight {
+    @lane(#PF_LEFT, [- @prev(#PF_LEFT)
+        @advance_clock(1) @pf_if_eq(#PF_LEFT, 0, @enqueue_latch)
+        @next(#PF_LEFT)])
+}
+#define fetch_wait @pf_if_eq(#QUEUE_COUNT, 0, @finish_inflight)
+#define demand_cycle @yield_bus @advance_clock(4)
+#define idle_grant @pf_if_eq(#PF_LEFT, 0, @yield_bus)
+#define data_cycle {
+    @finish_inflight @yield_bus @advance_clock(4) @lane(#BUS_TICKS, ++++)
+}
+#define discard_prefetch {
+    @lane(#PF_LATCH, @clear) @lane(#PF_LEFT, @clear) @lane(#PF_FLUSH, @clear +)
+}
+#define idle_tick {
+    @pf_if_eq(#PF_LEFT, 0,
+        @lane(#PF_START, +)
+        @pf_if_eq(#QUEUE_COUNT, 4, @lane(#PF_START, @clear))
+        @take_if_set(#PF_START, @start_prefetch)
+    )
+    @advance_clock(1)
+    @copy(#PF_LEFT, #PF_TEST, #PF_TMP)
+    @take_if_set(#PF_TEST, @lane(#PF_LEFT, -) @pf_if_eq(#PF_LEFT, 0, @enqueue_latch))
+}
+// Operand transfers are included in Intel's nominal instruction times and
+// have already advanced the clock. Spend the remaining EU clocks on overlap.
+// Demand fetch stalls and DMA cycles use the physical clock directly.
+#define settle_timing {
+    @lane(#BUS_TICKS, [- @prev(#BUS_TICKS)
+        @move(#EU_TICKS, #PF_COUNT)
+        @lane(#PF_COUNT, [- @prev(#PF_COUNT) @move(#PF_COUNT, #EU_TICKS) @next(#PF_COUNT)])
+        @next(#BUS_TICKS)])
+    @take_if_set(#PF_FLUSH,
+        @lane(#EU_TICKS, [- @prev(#EU_TICKS) @advance_clock(1) @next(#EU_TICKS)])
+    )
+    @lane(#EU_TICKS, [- @prev(#EU_TICKS) @idle_tick @next(#EU_TICKS)])
+}
+#endif
