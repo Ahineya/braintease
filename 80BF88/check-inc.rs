@@ -80,7 +80,7 @@ struct Registers {
     flags: u16,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct Snapshot {
     regs: Registers,
     ram: Vec<(u32, u8)>,
@@ -334,7 +334,18 @@ fn step(
     reset: bool,
     run: impl FnOnce(Core, &[(u32, u8)]) -> Result<Core>,
 ) -> Result<Outcome> {
-    outcome(&run(initial_core(initial, reset), &initial.ram)?)
+    let core = run(initial_core(initial, reset), &initial.ram)?;
+    if core[STATUS] == 1 {
+        assert_ne!(
+            cpu_clock(|i| core[i]),
+            0,
+            "retired in zero clocks at {:04X}:{:04X}, initial queue {:02X?}",
+            initial.regs.cs,
+            initial.regs.ip,
+            initial.queue
+        );
+    }
+    outcome(&core)
 }
 
 fn check_hardware<'a>(
@@ -2037,7 +2048,9 @@ fn check_bios_timer(
 ) -> Result<()> {
     // Resume at the already-verified checksum exit. Timer 1 has not yet been
     // programmed, and the initial port writes did not touch it.
-    core[STEP_COUNT] = 4096;
+    // A latched low bit can repeat until the old 65536-tick period ends.
+    // Allow the programmed FFh count to reload before testing the AND result.
+    core[STEP_COUNT] = u16::MAX;
     let mut timer = TimerClock::new(cpu_clock(|index| core[index]));
     let mut dma = dma::Controller::default();
     let mut counts_written = Vec::new();
@@ -2172,6 +2185,35 @@ fn check_string_store(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()
         );
         verify_ram(&tape, &[(address, 0x31)]);
         verify_unseeded_ram(&tape, &[(address, 0x31)]);
+    }
+    Ok(())
+}
+
+fn check_instruction_clocks(run: impl Fn(Core, &Ram) -> Result<Core>) -> Result<()> {
+    for (code, clocks) in [
+        (&[0xB8, 1, 0][..], 4),
+        (&[0xBB, 1, 0], 4),
+        (&[0x40], 2),
+        (&[0x46], 2),
+        (&[0xFE, 0xCC], 3),
+        (&[0xD0, 0xE4], 2),
+        (&[0x9F], 4),
+        (&[0xFA], 2),
+        (&[0x89, 0xD8], 2),
+        (&[0x8B, 0xD8], 2),
+        (&[0x8E, 0xD8], 2),
+        (&[0xA1, 0x10, 0], 14),
+        (&[0xFF, 0xE0], 11),
+        (&[0xE3, 0], 18),
+    ] {
+        let initial = Snapshot {
+            regs: Registers::default(),
+            queue: code.to_vec(),
+            ram: vec![(0x20, 0)],
+        };
+        let core = run(initial_core(&initial, false), &initial.ram)?;
+        assert_eq!(core[STATUS], 1);
+        assert_eq!(cpu_clock(|i| core[i]), clocks, "opcode {code:02X?}");
     }
     Ok(())
 }
@@ -2444,10 +2486,10 @@ fn check_interrupt_boundary(program: &Program) -> Result<()> {
     assert_eq!(
         events,
         [
-            (DeviceAccess::SampleIntr, 6),
-            (DeviceAccess::AcknowledgeFirst, 6),
-            (DeviceAccess::AcknowledgeVector, 10),
-            (DeviceAccess::SampleIntr, 127),
+            (DeviceAccess::SampleIntr, 8),
+            (DeviceAccess::AcknowledgeFirst, 8),
+            (DeviceAccess::AcknowledgeVector, 12),
+            (DeviceAccess::SampleIntr, 131),
         ]
     );
     let tape = machine.tape();
@@ -3659,6 +3701,7 @@ fn main() -> Result<()> {
     let literal = Literal::parse(&source, LITERAL_STEP_BUDGET)?;
     let run_literal =
         |snapshot: &Snapshot, reset| step(snapshot, reset, |core, ram| literal.run(core, ram));
+    check_instruction_clocks(|core, ram| literal.run(core, ram))?;
     check_prefetch(run_literal)?;
     check_backward_jump(run_literal)?;
     check_reset_instructions(run_literal)?;
@@ -3697,6 +3740,7 @@ fn main() -> Result<()> {
         })
     };
     check_high_addresses(run_inc)?;
+    check_instruction_clocks(|core, ram| run_optimized(&optimized, core, ram, false))?;
     check_prefetch(run_inc)?;
     check_backward_jump(run_inc)?;
     check_reset_instructions(run_inc)?;
