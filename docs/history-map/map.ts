@@ -3,12 +3,13 @@
  * `rows` names catalogue rows in docs/historical-archive.md. Their text, date and evidence are used as they are.
  * `at` names the commit in which it first appeared, for things that the archive doesn't list or lists without a date.
  * `text` is for what came after the archive, or is spread over several places in it.
+ * `near` draws a beginning among the children of another entry, without a family line, to keep it beside its relatives.
  */
 export type Entry = {
   id: string; name: string; from?: string; rows?: string[]; at?: string; more?: string[]; text?: string;
-  big?: boolean; ended?: boolean; idea?: boolean; repo?: Repo; date?: string;
+  big?: boolean; ended?: boolean; idea?: boolean; repo?: Repo; date?: string; near?: string;
 };
-export type Repo = "braintease" | "riplix" | "rfl" | "themike" | "ahibasic";
+export type Repo = "braintease" | "riplix" | "rfl" | "themike" | "ahibasic" | "syma-fe" | "syma-website";
 
 export const entries: Entry[] = [
   // 2025: an editor, and what it led to
@@ -76,6 +77,16 @@ export const entries: Entry[] = [
   { id: "text", name: "Text engine", from: "rift", rows: ["Text engine"] },
   { id: "telegram", name: "Telegram client", from: "rfl", rows: ["Telegram guest client"] },
 
+  // Autumn 2025: Syma
+  { id: "symajs", name: "Syma", big: true, near: "rasm", at: "syma-fe:465e379", more: ["bc9e915"], text: "A language in which a program is a term and rules rewrite it until nothing matches, outermost first. It began at 02:15 on September 18, 2025, twenty days after Braintease went quiet, and its last commit is from November 13. Nothing in the record derives it from Braintease, but after a counter and a todo list, the first thing it ran was Brainfuck. Its history is in docs/syma." },
+  { id: "symameta", name: "Rules about rules", from: "symajs", at: "syma-fe:73fe7dc", more: ["b45cc25"], text: "RuleRules rewrite the rule set before the program runs. They came forty-five minutes into the first night, and the first one made a counter count in twos." },
+  { id: "symabf25", name: "Brainfuck as rewrite rules", from: "symajs", at: "syma-fe:f3b8c33", more: ["0a9f9dc", "3e44800"], text: "\"It works\", at 10:01 on the first morning: a tape as a zipper, and a rule for every letter of \"Hello World!\". Six weeks later a second one optimized the program with rules before running it." },
+  { id: "symanb", name: "Syma notebook", from: "symajs", at: "syma-fe:f8dcb48", more: ["913c20e"], text: "Code, Markdown and live screens in cells, made in one night. The last commit of that night, \"The notebook is beautiful\", renames one variable." },
+  { id: "symabook", name: "The Book of Syma", from: "symajs", at: "syma-fe:812b4fd", text: "Twelve chapters on how to think in rules, ending with how Syma began. On one point git remembers it differently: the first runtime was already outermost-first." },
+  { id: "symadbg", name: "Syma debugger", from: "symanb", at: "syma-fe:3c7b66a", more: ["26a3849", "3b6fe21"], text: "Every rewrite in a trace, why a pattern matched, breakpoints, watches, and stepping back in time. Built in under seven hours, two days after the book called it future work." },
+  { id: "symaweb", name: "syma-lang.org", from: "symajs", at: "syma-website:9d41398", more: ["fdf004b"], text: "The website is a Syma program, down to the highlighting of its examples. Its last commit adds that Syma turned out to coincide closely with the ρ-calculus of Cirstea and Kirchner." },
+  { id: "symapuzzles", name: "Syma Puzzles", from: "symaweb", repo: "syma-fe", date: "2025-11-23 15:50", text: "Challenges you solve by writing rewrite rules, with GitHub sign-in and a database. Its files are dated November 23 to 25, 2025, and it was never committed." },
+
   // RVM and the two operating systems
   { id: "golden", name: "Golden VM seed", from: "rasm", rows: ["Golden VM seed"], ended: true },
   { id: "rvm", name: "RVM", big: true, from: "golden", rows: ["Ripple Virtual Machine", "Ripple execution and JIT"] },
@@ -92,7 +103,8 @@ export const entries: Entry[] = [
   { id: "curses", name: "Curses", from: "fuzix", rows: ["Shared curses"] },
   { id: "mux", name: "Mux", from: "fuzix", rows: ["Mux"] },
   { id: "granny", name: "System BASIC", from: "fuzix", rows: ["System BASIC"] },
-  { id: "syma", name: "Syma", from: "fuzix", rows: ["Syma", "Syma module library"] },
+  { id: "syma", name: "Syma in C", from: "symajs", rows: ["Syma", "Syma module library"],
+    text: "Ported on October 20, 2026, from Syma's last commit, and checked against the original JavaScript engine's own tests and every evaluation in seven of its notebooks." },
   { id: "symabf", name: "Languages in Syma", from: "syma", rows: ["Languages written in Syma"] },
   { id: "symavm", name: "A VM in Syma", from: "syma", rows: ["VM in Syma"] },
   { id: "symasheet", name: "Syma worksheet", from: "syma", rows: ["Syma worksheet", "Syma notebooks"] },
@@ -144,29 +156,29 @@ export const entries: Entry[] = [
     text: "RFL and Commander left Riplix as a repository with no Git parent: 340 files. The message names what stayed behind: RCC, RVM, C16, the old browser backend and the retired operating systems." },
   { id: "bf13", name: "Eight commands, too many interpreters", big: true, from: "solo", at: "rfl:3bd77f08", more: ["bd98792c"],
     text: "Brainfuck is small enough to be a ruler. Whenever the language gained something, the same eight commands measured it. The title is that of a field article kept on a branch." },
-  { id: "kaki", name: "Kaki Papi", from: "bf13", rows: ["Kaki Papi"] },
-  { id: "foopoo", name: "Foopoo Voodoo", from: "bf13", rows: ["Foopoo Voodoo"] },
-  { id: "bzzt", name: "Bzzt-Fzzt", from: "bf13", rows: ["Bzzt-Fzzt"] },
-  { id: "typoon", name: "Typoon Typhoon", from: "bf13", rows: ["Typoon Typhoon"] },
-  { id: "machu", name: "Machu-Peepchu", from: "bf13", rows: ["Machu-Peepchu"] },
-  { id: "chompy", name: "Chompy-Wompy", from: "bf13", rows: ["Chompy-Wompy"] },
-  { id: "asschompy", name: "Asspyrine Chompy", from: "chompy", rows: ["Asspyrine Chompy"] },
-  { id: "glowy", name: "Glowy-Blowy", from: "bf13", rows: ["Glowy-Blowy"] },
-  { id: "scribbly", name: "Scribbly-Wibbly", from: "bf13", rows: ["Scribbly-Wibbly"] },
-  { id: "poopsville", name: "Poopsville", from: "bf13", rows: ["Poopsville"] },
-  { id: "simulacra2", name: "Simulacra-2", from: "bf13", rows: ["Simulacra-2"] },
+  { id: "kaki", name: "Kaki Papi (brainfuck-operator-dsl)", from: "bf13", rows: ["Kaki Papi"] },
+  { id: "foopoo", name: "Foopoo Voodoo (monadic-brainfuck)", from: "bf13", rows: ["Foopoo Voodoo"] },
+  { id: "bzzt", name: "Bzzt-Fzzt (brainfuck-bytecode-vm)", from: "bf13", rows: ["Bzzt-Fzzt"] },
+  { id: "typoon", name: "Typoon Typhoon (type-level-brainfuck)", from: "bf13", rows: ["Typoon Typhoon"] },
+  { id: "machu", name: "Machu-Peepchu (brainfuck-procedural-macro)", from: "bf13", rows: ["Machu-Peepchu"] },
+  { id: "chompy", name: "Chompy-Wompy (brainfuck-tape-backends)", from: "bf13", rows: ["Chompy-Wompy"] },
+  { id: "asschompy", name: "Asspyrine Chompy (brainfuck-web-playground)", from: "chompy", rows: ["Asspyrine Chompy"] },
+  { id: "glowy", name: "Glowy-Blowy (gpu-batch-brainfuck)", from: "bf13", rows: ["Glowy-Blowy"] },
+  { id: "scribbly", name: "Scribbly-Wibbly (handwritten-brainfuck)", from: "bf13", rows: ["Scribbly-Wibbly"] },
+  { id: "poopsville", name: "Poopsville (reversible-brainfuck-debugger)", from: "bf13", rows: ["Poopsville"] },
+  { id: "simulacra2", name: "Simulacra-2 (optimizing-brainfuck-vm)", from: "bf13", rows: ["Simulacra-2"] },
   { id: "bfnotebook", name: "Brainfuck Notebook", from: "bf13", rows: ["Brainfuck Notebook"] },
-  { id: "gasoline", name: "Gasoline Rush", from: "bf13", rows: ["Gasoline Rush"] },
-  { id: "foost", name: "Foost", from: "solo", rows: ["Foost"] },
-  { id: "lacquer", name: "Lacquer", from: "solo", rows: ["Lacquer"] },
+  { id: "gasoline", name: "Gasoline Rush (brainfuck-in-befunge)", from: "bf13", rows: ["Gasoline Rush"] },
+  { id: "foost", name: "Foost (waveform-synthesis, modular-synth-rack)", from: "solo", rows: ["Foost"] },
+  { id: "lacquer", name: "Lacquer (step-sequencer-synth)", from: "solo", rows: ["Lacquer"] },
   { id: "metal", name: "Metal experiments", from: "solo", rows: ["Metal experiments"],
     text: "Grave-Signal, the retro labyrinth among them, had a simulated picture tube. That tube travelled a long way." },
   { id: "shooply", name: "Shooply", from: "metal", rows: ["Shooply"] },
   { id: "asspyrine", name: "Asspyrine", from: "solo", rows: ["Asspyrine"] },
-  { id: "simulacra", name: "Simulacra", from: "solo", rows: ["Simulacra"] },
-  { id: "goldfairy", name: "GoldFairy", from: "solo", rows: ["GoldFairy"] },
-  { id: "mushy", name: "Mushy-Bushy", from: "solo", rows: ["Mushy-Bushy"] },
-  { id: "jtr", name: "Jerk the Ripper", big: true, from: "solo", at: "rfl:b5b8518c", more: ["860131c9", "7499aef7", "18ce5da8", "ca3eec1a"],
+  { id: "simulacra", name: "Simulacra (vector-pattern-rewriting)", from: "solo", rows: ["Simulacra"] },
+  { id: "goldfairy", name: "GoldFairy (symbolic-algebra)", from: "solo", rows: ["GoldFairy"] },
+  { id: "mushy", name: "Mushy-Bushy (code-golf-challenges)", from: "solo", rows: ["Mushy-Bushy"] },
+  { id: "jtr", name: "Jerk the Ripper (quickjs)", big: true, from: "solo", at: "rfl:b5b8518c", more: ["860131c9", "7499aef7", "18ce5da8", "ca3eec1a"],
     text: "A port of QuickJS written in RFL, compared at every step with the original C engine. It began at 01:46 on November 20 and passed the complete pinned QuickJS suite at 12:42. The scores went down whenever the question got larger: 92.0%, then 100%, then 53.28% of a much bigger test suite, and 100% again the next morning." },
   { id: "speedster", name: "Project Speedster", from: "jtr", at: "rfl:9949425c",
     text: "Compares speed with the C engine and says plainly where it loses: at its first report, closure calls took 11.64 times as long. The work that followed went as much into the RFL compiler as into the engine." },
@@ -208,12 +220,6 @@ export const entries: Entry[] = [
   { id: "c64", name: "Commodore 64", from: "mikuos", at: "themike:dd70497b", text: "A playable PAL machine." },
   { id: "altair", name: "Altair 8800", from: "mikuos", at: "themike:2f812004", more: ["64ff7467", "defb62aa"], text: "Switches first. The operator's notebook was invented for it, and begins with \"21 + 21 by hand\"." },
 
-  // AhiBasic: the other beginning
-  { id: "ahibasic", name: "AhiBasic", big: true, at: "ahibasic:3d186ae", text: "A BASIC with its own editor, debugger and dialect, begun in its own repository. Nothing in the record derives it from Braintease, so on this map it starts by itself. It did not stay by itself for long." },
-  { id: "ahibook", name: "The AhiBasic book", from: "ahibasic", at: "ahibasic:7af6a97", text: "A book about the language, generated from a manuscript whose programs are run while it is being built. The Ripple I manual was made the same way." },
-  { id: "cardiac", name: "AhiCardiac", from: "ahibook", at: "ahibasic:14c4416", text: "A simulator of CARDIAC, the cardboard computer from Bell Labs, with a book of its own." },
-  { id: "ahiaim", name: "AIM-65 translator", from: "ahibasic", at: "ahibasic:1a1cb84", text: "Turns an AhiBasic program into one that a Rockwell AIM-65 of 1978 can run: numbered lines, two-letter variables, twenty columns. Bubble sort and Lights Out went through it." },
-
   // December: Ripple I
   { id: "ripple1", name: "Ripple I", big: true, from: "rvm", at: "braintease:e7f9ffa2", more: ["f6ee7a19", "33413a69"], text: "Braintease had been quiet for 48 days. Then a resident monitor booted at 18:24, and the virtual machine became the subject: treated as a real computer that somebody had bought in the late 1970s. From the first prompt to the printed manual took seven and a half hours. What made that possible took sixteen months." },
   { id: "panel", name: "Front panel", from: "ripple1", at: "braintease:80ec9766", more: ["c54618c1"], text: "Forty-six lamps, three keys and three buttons. The whole machine can be operated from it, at ninety-seven presses for the first sum. The specification lists its deliberate omissions." },
@@ -232,6 +238,17 @@ export const entries: Entry[] = [
   { id: "freight", name: "Ripple Freight", from: "r2oberon", at: "braintease:fc808ec0", more: ["deea3d7a"], text: "A warehouse puzzle in Oberon, with a little man in a hat. It opens SokEvo, a collection of 107 puzzles, from a file on the disk." },
   { id: "r2design", name: "The golden case", from: "ripple2", idea: true, repo: "braintease", date: "2026-12-10 05:34", text: "One body, a gold roof, the Ripple I's name and stripes, a big screen, and four slots for anything from a disk drive to a drawer for the pencil. So far it exists as drawings in docs/sketches." },
   { id: "guest", name: "A Ripple I inside Ripple II", big: true, from: "ripple2", at: "braintease:36e5a347", more: ["ec75693e", "73bbf978"], text: "Type RIPPLE1 at the DOS prompt, and a whole Ripple I starts as an ordinary program, with its own monitor, recorder, screens and disk. It ran on the new machine 26 hours after the old one first printed a prompt. The processor got a new feature bit, so that the guest can't find out where it lives. All 73 listings from the owner's manual were typed into it: 70 finished as they should, two are endless loops that had to be stopped, and one asks the machine what it is." },
+
+  // AhiBasic: the other beginning
+  { id: "ahibasic", name: "AhiBasic", big: true, near: "ripple2", at: "ahibasic:3d186ae", text: "A BASIC with its own editor, debugger and dialect, begun in its own repository. Nothing in the record derives it from Braintease, so on this map it has no family line. It did not stay by itself for long." },
+  { id: "ahibook", name: "The AhiBasic book", from: "ahibasic", at: "ahibasic:7af6a97", text: "A book about the language, generated from a manuscript whose programs are run while it is being built. The Ripple I manual was made the same way." },
+  { id: "cardiac", name: "AhiCardiac", from: "ahibook", at: "ahibasic:14c4416", text: "A simulator of CARDIAC, the cardboard computer from Bell Labs, with a book of its own." },
+  { id: "ahiaim", name: "AIM-65 translator", from: "ahibasic", at: "ahibasic:1a1cb84", text: "Turns an AhiBasic program into one that a Rockwell AIM-65 of 1978 can run: numbered lines, two-letter variables, twenty columns. Bubble sort and Lights Out went through it." },
+
+  // December: 80BF88
+  { id: "bf88", name: "80BF88, an IBM PC in Brainfuck", big: true, from: "cpu", at: "braintease:5ab68595", more: ["b4c434a6", "66e1fbda"], text: "An Intel 8088 written in BALLS and run as Brainfuck. At 17:39 on December 11 it began as a byte-for-byte copy of the Ripple CPU's cpu.bfm as it stood on August 9, 2025, FizzBuzz included. Its first instruction, INC AX, ran from tape RAM 44 minutes later and was checked against states captured from a real 8088. Ten minutes later came the instruction it is named after: 80 BF 88 80 BF, CMP BYTE PTR [BX+8088h], 0BFh. #80BF88 is also its colour, a pale green." },
+  { id: "bf88post", name: "IBM's BIOS of April 1981", from: "bf88", at: "braintease:1d6337c4", more: ["129b921c", "96ea0e11", "dcfb63b9"], text: "The original BIOS, unmodified, from reset. Its power-on self test was passed one test at a time in thirteen commits: the processor, the ROM checksum, the timer, DMA, RAM, the interrupt controller, the keyboard's reply through IRQ1, the Cassette BASIC ROMs and the monochrome display. It took two hours and twenty-four minutes. The BIOS runs on the Brainfuck CPU. The chips around it, from the timer to the floppy controller, are played by the host." },
+  { id: "bf88dos", name: "PC DOS 1.00 at A>", from: "bf88post", at: "braintease:953329b4", more: ["b865954d", "c260c192"], text: "At 23:49 an unmodified PC DOS 1.00 diskette booted to A>, given the date 8-12-81 at its prompt, and DIR listed its files. Six hours and ten minutes after the copy of cpu.bfm. Before one in the morning it could be booted by hand in a terminal: a Brainfuck program of 53,952,234 bytes, with a live DOS screen and several minutes of blank screen while the BIOS tests itself. Writing to disks, and CP/M-86 on the same machine, are next." },
 
   // The record itself
   { id: "atlas", name: "First repository map", from: "editor", rows: ["Earlier architecture atlas"] },
@@ -281,7 +298,10 @@ export const links: Link[] = [
   ["fuzix", "riplix", "story", "The name Riplix has two lives. This is the other one."],
   ["cmdmac", "solo", "moved", "Commander left Riplix together with the compiler."],
   ["quickjs", "jtr", "idea", "First the C engine was adapted to Ripple. A month later it was written again, in RFL."],
-  ["syma", "simulacra", "idea", "The matching experiments were inspired by Syma."],
+  ["symajs", "simulacra", "idea", "RFL's Project Simulacra borrowed Syma's matcher: several rests, names that must repeat, a .. that puts things back, alternatives, and rules as values."],
+  ["symajs", "kaki", "idea", "Finding the matching bracket needed a pattern with several rests and a name that repeats. Syma had both from its first night."],
+  ["symabf25", "simulacra2", "idea", "Syma's FoldMath, an optimization written as before and after, was the example RFL quoted."],
+  ["fuzix", "syma", "uses", "Syma in C runs as a guest program on Riplix and Fuse-X."],
   ["simulacra", "simulacra2", "idea", "Pattern rewriting, turned on Brainfuck."],
   ["todomvc", "asspyrine", "moved", "TodoMVC, first written for Braintease's browser backend, was restored here."],
   ["asspyrine", "asschompy", "uses", "The browser it runs in."],
@@ -328,17 +348,20 @@ export const links: Link[] = [
   ["ripple1basic", "guest", "uses", "Boots from its original cassette records, then loads Lights Out."],
   ["panel", "guest", "idea", "The sketched side unit would give it its lamps back."],
   ["ripple1", "r2design", "idea", "The same header, the same stripes, and no more rows of lamps."],
+  ["rustbf", "bf88", "uses", "Its optimizing interpreter runs the IBM PC, both for the boot check and by hand."],
+  ["bfmrust", "bf88", "uses", "Expands the 8088 into 54 MB of Brainfuck. That night it was made faster for it, and learned to report its progress."],
+  ["ripple2", "bf88", "idea", "Two days, two DOS prompts: first the Ripple II's own, then IBM's, on a processor written in Brainfuck."],
 ];
 
 /** Things that keep coming back. Every stop says why it is there: being next to each other in a thread doesn't connect two things. */
 export const threads: { id: string; name: string; text: string; stops: Record<string, string> }[] = [
   { id: "bf", name: "Brainfuck, again", text: "It began with eight symbols, and it never really moved on to anything else.", stops: {
     editor: "An editor for it", rust1: "An interpreter in Rust", cpu: "A processor written in it", rustbf: "The interpreter in Rust, again", bfc: "An interpreter in C, for that processor",
-    rbf: "A computer that runs on it", bfrfl: "Three interpreters in a new language", unixbf: "An interpreter as a Unix command", tapeunix: "A Unix that runs on it", symabf: "An interpreter made of rewrite rules",
+    rbf: "A computer that runs on it", bfrfl: "Three interpreters in a new language", unixbf: "An interpreter as a Unix command", tapeunix: "A Unix that runs on it", symabf25: "An interpreter made of rewrite rules",
     bf13: "The ruler for a whole language", kaki: "Written as overloaded operators", foopoo: "As a state transformer", bzzt: "Native, and then without an operating system", typoon: "Run by the type checker",
     machu: "Compiled by a macro", chompy: "One loop, with everything else supplied as traits", glowy: "In batches, on the GPU", scribbly: "From handwriting", poopsville: "In a debugger that steps backwards",
     simulacra2: "Optimised by pattern rewriting", bfnotebook: "In a web notebook with accounts", gasoline: "Interpreted by a Befunge program", asschompy: "Chompy-Wompy's engine, in a browser", rod: "Served a Brainfuck playground in JavaScript",
-    ahibasic: "Has an interpreter among its BASIC examples", ripple2: "Type BF at the DOS prompt", aimbf: "In the BASIC of a computer from 1978" } },
+    ahibasic: "Has an interpreter among its BASIC examples", ripple2: "Type BF at the DOS prompt", aimbf: "In the BASIC of a computer from 1978", bf88: "The processor of an IBM PC, written in it" } },
   { id: "42", name: "21 + 21", text: "Nobody appears to have planned this, at first.", stops: {
     mikeasm: "Mike's first native program returns 42", kim1: "The notebook teaches the sum on a keypad", altair: "\"21 + 21 by hand\", with switches", ripple1: "The first program for it", panel: "Ninety-seven presses, three lamps",
     manual: "The first program, and the last page", cassette: "The first recording", ripple2: "Its README greets the visitor with 21 21 + .", r2oberon: "The first module prints Twice(21)", guest: "The first cassette again, under DOS: 002A" } },
@@ -370,14 +393,16 @@ export const threads: { id: string; name: string; text: string; stops: Record<st
     m17: "Played from a cassette on a handheld", ahibasic: "Among the examples, a day later", ahiaim: "Translated for the AIM-65", r2basic: "The paper-tape edition, on DOS", ripple1basic: "On a cassette of its own", guest: "Loaded by a Ripple I that runs under DOS" } },
 ];
 
-/** The columns. Time is not to scale: 353 quiet days fit between the second and the third. */
+/** The columns. Time is not to scale: nine quiet months fit between the third and the fourth. */
 export const eras = [
   { until: "2025-07-31", name: "An editor", when: "July 2025" },
   { until: "2025-08-31", name: "A machine, and a compiler for it", when: "August 2025" },
+  { until: "2025-11-30", name: "Rules that rewrite rules", when: "September–November 2025" },
   { until: "2026-08-31", name: "A year on", when: "August 2026" },
   { until: "2026-10-22 23:00", name: "Everything at once", when: "October 12–22" },
   { until: "2026-10-31", name: "A real computer", when: "October 22–27" },
   { until: "2026-11-30", name: "The language leaves home", when: "November 18–24" },
   { until: "2026-12-09 12:00", name: "Old machines", when: "December 2–9" },
-  { until: "2026-12-31", name: "A new old machine", when: "December 9–10" },
+  { until: "2026-12-10 24", name: "A new old machine", when: "December 9–10" },
+  { until: "2026-12-31", name: "Back to Brainfuck", when: "December 11–12" },
 ];

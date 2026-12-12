@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Syma grew</title>
+<style>
+:root{--paper:#efe8d3;--sheet:#f8f3e4;--ink:#1d2f2e;--soft:#5d6a62;--line:#cdc4a8;--ember:#b9502f;--teal:#315856;--ochre:#c98a2e;--plum:#8a4a6c;--hover:#e4dbc0;--bar:56px;--side:330px;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:16px/1.5 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--paper);overflow:hidden}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:3px solid var(--ochre);outline-offset:2px}
+header{position:fixed;inset:0 0 auto;height:var(--bar);display:flex;align-items:center;gap:14px;padding:0 18px;background:var(--sheet);border-bottom:1px solid var(--line);z-index:3}
+h1{font-size:18px;margin:0;white-space:nowrap;letter-spacing:-.01em}
+.stripes{display:flex;gap:3px;height:100%;transform:skewX(-33deg);margin:0 10px}.stripes i{width:9px;background:#2d7a8c}.stripes i:nth-child(2){background:var(--plum)}.stripes i:nth-child(3){background:#d79744}
+.switch{display:flex;border:1.5px solid var(--ink);border-radius:8px;overflow:hidden;flex:none}.switch button{border:0;background:none;padding:5px 13px;font-weight:600;font-size:14px;white-space:nowrap}.switch button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.plain{border:1.5px solid var(--line);background:none;border-radius:8px;padding:5px 12px;font-size:14px;font-weight:600;white-space:nowrap}.plain:hover:not(:disabled){border-color:var(--ink)}.plain:disabled{opacity:.4;cursor:default}#back{margin-left:auto}#menu,.thin{display:none}
+nav{position:fixed;top:var(--bar);left:0;bottom:0;width:var(--side);overflow:auto;background:var(--sheet);border-right:1px solid var(--line);padding:12px 0 40px;z-index:2}
+nav label{display:flex;gap:8px;align-items:center;padding:0 18px 4px;font-size:14px;color:var(--soft)}nav select{flex:1;min-width:0;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);padding:4px 8px}
+nav h2{font-size:14px;margin:16px 18px 4px;line-height:1.25}nav h2 small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+nav .go{display:grid;grid-template-columns:1fr;width:100%;text-align:left;border:0;background:none;padding:5px 18px;line-height:1.3;font-size:15px}nav .go:hover{background:var(--hover)}nav .go[aria-current=true]{background:var(--ink);color:var(--paper)}
+nav b{font-weight:450}nav .big b{font-weight:700}nav small{font-size:12.5px;color:var(--soft);font-variant-numeric:tabular-nums}nav .go[aria-current=true] small{color:#c9cfba}
+main{position:fixed;top:var(--bar);left:var(--side);right:0;bottom:0;overflow:auto;padding:26px 34px 80px}main:focus{outline:none}main>*{max-width:900px}
+main h2{font-size:30px;line-height:1.15;margin:2px 0 6px;letter-spacing:-.02em;text-wrap:balance}main h3{font-size:17px;margin:28px 0 6px}
+.meta{color:var(--soft);font-size:14.5px;margin:0}.meta a{color:inherit;text-decoration-color:var(--line);text-underline-offset:3px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.top .copy{min-width:138px;background:var(--sheet)}
+.tell{max-width:46em;margin:14px 0}.tell p,.guide p{margin:9px 0}code{font:.88em var(--mono);background:#1d2f2e12;border-radius:4px;padding:1px 4px;overflow-wrap:anywhere}
+.lead{max-width:46em;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:20px;color:var(--soft)}.lead b{color:var(--ink)}.lead p{margin:4px 0}
+.ran{max-width:46em;border-left:3px solid var(--ochre);padding:1px 0 1px 13px;margin:16px 0}.ran>b{display:block;font-size:14px}
+.facts{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:14.5px;color:var(--soft);margin:12px 0;font-variant-numeric:tabular-nums}.facts b{color:var(--ink)}
+.links{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 14px}.chip{border:1.5px solid var(--line);background:var(--sheet);border-radius:99px;padding:2px 12px;font-size:14px;font-weight:600}.chip:hover{border-color:var(--ink)}
+figure{margin:18px 0}figcaption{display:flex;align-items:end;gap:12px;font-size:14px;color:var(--soft);margin-bottom:5px}figcaption div{flex:1;min-width:0}figcaption b{display:block;color:var(--ink);font-weight:600;font-size:15px}figcaption span{font:12.5px var(--mono);overflow-wrap:anywhere}figcaption .copy{min-width:78px;padding:2px 10px;font-size:13px}
+pre{font:13px/1.55 var(--mono);background:var(--sheet);border:1px solid var(--line);border-radius:8px;padding:12px 15px;margin:0;overflow-x:auto;tab-size:4}pre.wrap{white-space:pre-wrap}.guide pre{margin:10px 0}
+.k{color:var(--ember);font-weight:600}.t{color:var(--teal);font-weight:600}.s{color:var(--plum)}.c{color:#7c7a62;font-style:italic}.x{color:#9a6414;font-weight:600}.n{color:var(--plum)}
+details{margin:20px 0}summary{cursor:pointer;font-weight:600;font-size:15px;width:max-content;max-width:100%}.guide{max-width:46em}.guide ul{padding-left:20px;margin:8px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}th{font-size:13.5px;text-align:left;color:var(--soft);font-weight:600;padding:6px 14px 6px 0;border-bottom:1.5px solid var(--ink)}td{vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line);line-height:1.4}td:first-child{font-weight:650;width:24%}
+.mark{display:inline-block;font-size:13px;font-weight:600;border-radius:5px;padding:1px 8px;white-space:nowrap}.broken{background:var(--ember);color:#fff8e6}.partly{background:#d79744}.never{border:1.5px dashed var(--soft);color:var(--soft)}.done{background:var(--teal);color:#fff8e6}.wrong{background:var(--ember);color:#fff8e6}.stayed{background:var(--plum);color:#fff8e6}
+.to{border:0;background:none;padding:0;text-align:left;font-weight:650;border-bottom:1.5px solid var(--ochre)}.to:hover{background:var(--hover)}
+@media(max-width:860px){:root{--side:0px}h1,.stripes{display:none}header{gap:7px;padding:0 10px}#menu{display:block}nav{width:100%;display:none}nav.open{display:block}main{padding:18px 14px 60px}main h2{font-size:25px}.switch button{padding:5px 8px;font-size:13px}.plain{padding:5px 9px}#back span,#on span{display:none}.wide{display:none}.thin{display:inline}table,tbody,tr,td{display:block;width:auto!important}thead{display:none}td{border:0;padding:2px 0}tr{border-bottom:1px solid var(--line);padding:10px 0;display:block}}
+</style>
+<header>
+  <button class="plain" id="menu" aria-expanded="false">List</button>
+  <h1>How Syma grew</h1><div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="switch" role="group" aria-label="What to show"><button data-view="history">History</button><button data-view="can"><span class="wide">What it can do</span><span class="thin">Features</span></button><button data-view="plan"><span class="wide">The book</span><span class="thin">Book</span></button></div>
+  <button class="plain" id="back" aria-label="Before">←<span> Before</span></button><button class="plain" id="on" aria-label="Next"><span>Next </span>→</button>
+</header>
+<nav aria-label="Contents"></nav>
+<main tabindex="-1"></main>
+<script>
+const D = /*DATA*/null;
+const $ = s => document.querySelector(s);
+const h = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const k in props) if (props[k] !== undefined) k in e ? e[k] = props[k] : e.setAttribute(k, props[k]); e.append(...kids.flat().filter(k => k != null && k !== false && k !== "")); return e; };
+const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const prose = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
+const num = n => n.toLocaleString("en-US");
+const months = "January February March April May June July August September October November December".split(" ");
+const when = d => `${months[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}, ${d.slice(0, 4)}, ${d.slice(11)}`;
+const short = d => `${months[+d.slice(5, 7) - 1].slice(0, 3)} ${+d.slice(8, 10)}, ${d.slice(11)}`;
+const S = D.steps, F = D.features, at = new Map(S.map((s, i) => [s.id, i])), step = id => S[at.get(id)], plainly = t => t.replace(/`/g, "");
+const verdict = { done: "It happened", partly: "Partly", never: "Not built", wrong: "Git remembers it differently", stayed: "Never in Syma" };
+const ORDER = ["done", "partly", "never", "wrong", "stayed"];
+let view = "history", here = 0, thread = "";
+
+// ---- colours
+const words = { rfl: "fn let mut if else match while for in loop return break continue type struct trait impl import export from as macro extern unsafe async await once move const where with self Self true false yield mfn asm", rust: "fn let mut if else match while for in loop return break continue type struct trait impl use pub as extern unsafe const where self Self true false mod" };
+function paint(text, kind) {
+  if (kind === "syma") return paintSyma(text);
+  if (!words[kind]) return esc(text);
+  const K = new Set(words[kind].split(" ")), R = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\\n])')|(#!?\[[^\]\n]*\])|([a-z_]\w*!)(?=[\s({\[<])|([A-Za-z_]\w*)|(\b\d[\w.]*)|([\s\S])/g; let out = "", m;
+  while ((m = R.exec(text))) out += m[1] ? `<span class="c">${esc(m[1])}</span>` : m[2] ? `<span class="s">${esc(m[2])}</span>` : m[3] || m[4] ? `<span class="x">${esc(m[0])}</span>` : m[5] ? K.has(m[5]) ? `<span class="k">${m[5]}</span>` : /^[A-Z]/.test(m[5]) ? `<span class="t">${m[5]}</span>` : m[5] : m[6] ? `<span class="n">${m[6]}</span>` : esc(m[7]);
+  return out;
+}
+/** Syma and its Lisp beginnings: ; comments, strings, :keywords, variables like x_ and xs.., capitalised symbols. */
+function paintSyma(text) {
+  const R = /(;[^\n]*)|("(?:\\.|[^"\\])*")|(:[a-z][\w-]*)|([A-Za-z]\w*_{1,3}(?![\w])|[A-Za-z]\w*\.\.\.?|\.\.\.?|\b_\b)|(\/[|+!^@]?|->)|([A-Z][\w/.-]*)|(\b\d[\w.]*)|([\s\S])/g; let out = "", m;
+  while ((m = R.exec(text))) out += m[1] ? `<span class="c">${esc(m[1])}</span>` : m[2] ? `<span class="s">${esc(m[2])}</span>` : m[3] ? `<span class="k">${m[3]}</span>` : m[4] ? `<span class="n">${esc(m[4])}</span>` : m[5] ? `<span class="x">${esc(m[5])}</span>` : m[6] ? `<span class="t">${esc(m[6])}</span>` : m[7] ? `<span class="n">${m[7]}</span>` : esc(m[8]);
+  return out;
+}
+/** Enough Markdown for Syma's own guide. */
+function guide(text) {
+  const box = h("div", { className: "guide" }), L = text.split("\n"); let i = 0;
+  while (i < L.length) {
+    if (!L[i].trim()) { i++; continue; }
+    if (L[i].startsWith("```")) { const kind = L[i++].slice(3).trim(), part = []; while (i < L.length && !L[i].startsWith("```")) part.push(L[i++]); i++; box.append(h("pre", { tabIndex: 0, innerHTML: paint(part.join("\n"), ["lisp", "syma", ""].includes(kind) ? "syma" : kind) })); continue; }
+    const head = /^(#+) (.*)/.exec(L[i]); if (head) { box.append(h("h3", { innerHTML: prose(head[2]) })); i++; continue; }
+    const part = [], list = /^\s*- /.test(L[i]), rows = L[i].startsWith("|");
+    while (i < L.length && L[i].trim() && !L[i].startsWith("```") && !/^#+ /.test(L[i]) && (rows === L[i].startsWith("|"))) part.push(L[i++]);
+    if (rows) box.append(h("pre", { className: "wrap" }, part.join("\n")));
+    else if (list) box.append(h("ul", {}, part.join("\n").split(/\n(?=\s*- )/).map(x => h("li", { innerHTML: prose(x.replace(/^\s*- /, "").replace(/\n\s*/g, " ")) }))));
+    else box.append(h("p", { innerHTML: prose(part.join(" ")) }));
+  }
+  return box;
+}
+
+// ---- copying
+async function put(text) {
+  // The clipboard is only there on https and localhost; a hidden field works everywhere else.
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const field = h("textarea", { value: text, style: "position:fixed;top:0;opacity:0" }), before = document.activeElement; document.body.append(field); field.select();
+  const done = document.execCommand("copy"); field.remove(); before?.focus?.({ preventScroll: true }); return done;
+}
+function copier(name, text) {
+  const b = h("button", { className: "plain copy", textContent: name, "aria-live": "polite" });
+  b.onclick = async () => { b.textContent = await put(text().trimEnd() + "\n") ? "Copied" : "Couldn't copy"; clearTimeout(b.wait); b.wait = setTimeout(() => b.textContent = name, 1600); };
+  return b;
+}
+const fenced = (text, lang) => `\`\`\`\`${lang}\n${text}\n\`\`\`\``;
+const background = "Syma is a symbolic programming language built on pattern matching and term rewriting: a program is a term, and rules rewrite it until nothing matches, outermost first. It was written in JavaScript between September 18 and November 13, 2025, in the repository SymaLang/syma, with a website at syma-lang.org. In 2026 it was ported to C for the guest systems of Braintease, and RFL borrowed its matcher. This comes from “How Syma grew”, a history written in December 2026 from the git history of those repositories. Code is quoted from its commit, so old code may not run on today's Syma.";
+const number = id => `${at.get(id) + 1}. ${plainly(step(id).title)}`;
+const codeText = s => s.code.map(c => `${c.say ? `${c.say}. ` : ""}\`${c.file}\` at \`${c.commit}\`, from line ${c.line}:\n\n${fenced(c.text, c.kind)}`);
+function stepText(i) {
+  const s = S[i], e = D.eras[s.era], out = [`# ${s.title}`, `Step ${i + 1} of ${S.length} · ${when(s.date)} · ${s.repo} \`${s.commit}\` “${s.subject}”`, "## Background", background, `**${e.name}, ${e.when}.** ${e.text}`];
+  const near = [i > 0 && `Before it: ${number(S[i - 1].id)} (${when(S[i - 1].date)})`, i < S.length - 1 && `After it: ${number(S[i + 1].id)} (${when(S[i + 1].date)})`].filter(Boolean); out.push(near.map(x => `- ${x}`).join("\n"));
+  out.push("## What happened", s.text); if (s.ran) out.push(`**Run again in 2026:** ${s.ran}`);
+  if (s.size) out.push(`**Size then:** ${num(s.size.js)} lines of JavaScript, ${num(s.size.tests)} tests, ${num(s.size.own)} lines of Syma.`);
+  const plan = D.promises.filter(p => p.step === s.id); if (plan.length) out.push("## What the Book of Syma said", plan.map(p => `- ${p.what}. The book: ${p.said}. What happened: ${p.then}.`).join("\n"));
+  if (s.code.length) out.push("## Code", ...codeText(s));
+  if (s.added) out.push("## What this commit added to the language guide", "Only the added lines, so sentences may begin in the middle.", fenced(s.added, "markdown"));
+  out.push(`To see the whole commit: \`git -C ~/projects/${D.repos[s.repo].dir} show ${s.commit}\`, or ${D.repos[s.repo].url}/commit/${s.commit}.`);
+  return out.join("\n\n");
+}
+function canText(f) {
+  const s = step(f.since), out = [`# ${f.name}, in Syma`, f.say, "## Background", background, "## When", [`- Since ${when(s.date)}: ${number(f.since)} (${s.repo} \`${s.commit}\`)`, ...f.also.map(id => `- ${at.get(id) < at.get(f.since) ? "On the way, " : "Then, "}${when(step(id).date)}: ${number(id)} (${step(id).repo} \`${step(id).commit}\`)`)].join("\n")];
+  for (const id of [f.since, ...f.also].sort((a, b) => at.get(a) - at.get(b))) { const x = step(id); out.push(`## ${number(id)}`, x.text, ...codeText(x)); if (x.ran) out.push(`**Run again in 2026:** ${x.ran}`); }
+  if (f.guide) out.push(`## The language guide today: ${f.now}`, f.guide);
+  return out.join("\n\n");
+}
+const cell = t => t.replace(/\|/g, "\\|");
+const planText = () => ["# What the Book of Syma said, and what happened", "## Background", background, "The Book of Syma was written on October 22, 2025. Its last chapter, “Design Notes & Origins”, tells how Syma began, which ideas failed and what was to come.", ["| What | The book | What happened | Outcome | When |", "| --- | --- | --- | --- | --- |", ...D.promises.map(p => `| ${[p.what, p.said, p.then, verdict[p.outcome], p.step ? `${number(p.step)}, ${when(step(p.step).date)}` : "–"].map(cell).join(" | ")} |`)].join("\n"), "## Old programs, run again", RUNS, ...D.runs.map(([p, r]) => `**${p}**\n\n${r.map(([c, what]) => `- ${c}: ${what}`).join("\n")}`)].join("\n\n");
+
+const RUNS = "Each ran in December 2026 on the runtime of the commit named, in Node on an ARM64 Mac. The first runtimes expect a browser, so they got a stand-in for the page, and the buttons were pressed from a script.";
+// ---- pages
+const figure = c => h("figure", {}, h("figcaption", {}, h("div", {}, c.say ? h("b", { innerHTML: prose(c.say) }) : "", h("span", {}, `${c.file}:${c.line}`)), copier("Copy", () => c.text)), h("pre", { tabIndex: 0, className: c.kind === "markdown" ? "wrap" : "", innerHTML: paint(c.text, c.kind) }));
+const jump = id => h("button", { className: "to", textContent: plainly(step(id).title), onclick: () => open(`#${id}`) });
+const commit = s => h("a", { href: `${D.repos[s.repo].url}/commit/${s.commit}`, target: "_blank", rel: "noopener" }, s.commit);
+const shown = () => S.map((s, i) => i).filter(i => !thread || S[i].threads?.includes(thread));
+const pages = {
+  history(id) {
+    const i = at.get(id) ?? 0, s = S[i], e = D.eras[s.era], first = S.findIndex(x => x.era === s.era) === i, was = S.slice(0, i).findLast(x => x.size); here = i;
+    if (thread && !s.threads?.includes(thread)) { thread = ""; list(); }
+    const grew = k => was && s.size && s.size[k] !== was.size[k] ? ` (${s.size[k] > was.size[k] ? "+" : "−"}${num(Math.abs(s.size[k] - was.size[k]))})` : "";
+    const can = F.filter(f => f.since === s.id || f.also.includes(s.id)), plan = D.promises.filter(p => p.step === s.id);
+    return [plainly(s.title),
+      first && h("div", { className: "lead" }, h("p", {}, h("b", {}, e.name), `, ${e.when}`), h("p", { innerHTML: prose(e.text) })),
+      h("div", { className: "top" }, h("p", { className: "meta" }, `${i + 1} of ${S.length} · ${when(s.date)}`), copier("Copy for an LLM", () => stepText(i))),
+      h("h2", { innerHTML: prose(s.title) }), h("p", { className: "meta" }, `${D.repos[s.repo].name} · `, commit(s), ` “${s.subject}”`),
+      h("div", { className: "tell" }, h("p", { innerHTML: prose(s.text) })),
+      plan.length ? h("div", { className: "tell" }, plan.map(p => h("p", {}, h("span", { className: `mark ${p.outcome}` }, "The book said"), " ", h("span", { innerHTML: prose(`${p.what}: ${p.said}`) })))) : "",
+      s.ran && h("div", { className: "ran" }, h("b", {}, "Run again in 2026"), h("span", { innerHTML: prose(s.ran) })),
+      s.code.map(figure),
+      s.added && h("details", {}, h("summary", {}, "What this added to the language guide"), h("pre", { className: "wrap", style: "margin-top:8px" }, s.added)),
+      s.size && h("div", { className: "facts" }, h("span", {}, h("b", {}, num(s.size.js)), ` lines of JavaScript${grew("js")}`), h("span", {}, h("b", {}, num(s.size.tests)), ` tests${grew("tests")}`), h("span", {}, h("b", {}, num(s.size.own)), ` lines of Syma${grew("own")}`)),
+      can.length ? h("div", { className: "links" }, can.map(f => h("button", { className: "chip", textContent: f.name, onclick: () => open(`#can=${f.id}`) }))) : ""];
+  },
+  can(id) {
+    const f = F.find(x => x.id === id) ?? F[0], s = step(f.since), all = [f.since, ...f.also].sort((a, b) => at.get(a) - at.get(b)); here = F.indexOf(f);
+    return [f.name, h("div", { className: "top" }, h("p", { className: "meta" }, `${f.group} · since ${when(s.date)}`), copier("Copy for an LLM", () => canText(f))), h("h2", {}, f.name), h("div", { className: "tell" }, h("p", { innerHTML: prose(f.say) })),
+      h("h3", {}, "How it came"), h("ul", {}, all.map(x => h("li", {}, jump(x), h("span", { className: "meta" }, ` ${when(step(x).date)}`)))),
+      all.flatMap(x => step(x).code.slice(0, 2)).slice(0, 4).map(figure),
+      f.guide && h("details", { open: true }, h("summary", {}, `The language guide today: ${f.now}`), guide(f.guide))];
+  },
+  plan() {
+    here = 0;
+    return ["The book", h("div", { className: "top" }, h("p", { className: "meta" }, "The Book of Syma, October 22, 2025, against the record"), copier("Copy for an LLM", planText)), h("h2", {}, "What the book said"),
+      ORDER.map(o => [h("h3", { id: `o-${o}` }, verdict[o]), h("table", {}, h("thead", {}, h("tr", {}, ["What", "The book said", "What happened", "When"].map(t => h("th", {}, t)))), h("tbody", {}, D.promises.filter(p => p.outcome === o).length ? D.promises.filter(p => p.outcome === o).map(p => h("tr", {}, h("td", { innerHTML: prose(p.what) }), h("td", { innerHTML: prose(p.said) }), h("td", { innerHTML: prose(p.then) }), h("td", {}, p.step ? [jump(p.step), h("br"), h("span", { className: "meta" }, short(step(p.step).date))] : ""))) : []))]),
+      h("h3", { id: "o-runs" }, "Old programs, run again"), h("div", { className: "tell" }, h("p", {}, RUNS)),
+      D.runs.map(([p, r]) => [h("p", { className: "tell", style: "margin-bottom:2px" }, h("b", {}, p)), h("ul", { style: "margin-top:2px" }, r.map(([c, what]) => h("li", {}, /^[0-9a-f]{7}$/.test(c) ? h("code", {}, c) : h("b", {}, c), " ", h("span", { innerHTML: prose(what) }))))])];
+  },
+};
+function list() {
+  const nav = $("nav");
+  if (view === "history") {
+    const pick = h("select", { onchange: e => { thread = e.target.value; list(); const some = shown(); if (!some.includes(here)) open(`#${S[some[0]].id}`); else mark(); } }, h("option", { value: "" }, "Everything"), Object.entries(D.threads).map(([k, name]) => h("option", { value: k, selected: k === thread }, `${name} (${S.filter(s => s.threads?.includes(k)).length})`)));
+    const some = new Set(shown());
+    nav.replaceChildren(h("label", {}, "Follow", pick), ...D.eras.flatMap((e, k) => { const mine = S.filter((s, i) => s.era === k && some.has(i)); return mine.length ? [h("h2", {}, e.name, h("small", {}, e.when)), ...mine.map(s => h("button", { className: `go ${s.big ? "big" : ""}`, "data-to": s.id, onclick: () => open(`#${s.id}`) }, h("b", {}, plainly(s.title)), h("small", {}, short(s.date))))] : []; }));
+  } else if (view === "can") {
+    const groups = [...new Set(F.map(f => f.group))]; nav.replaceChildren(...groups.flatMap(g => [h("h2", {}, g), ...F.filter(f => f.group === g).map(f => h("button", { className: "go", "data-to": `can=${f.id}`, onclick: () => open(`#can=${f.id}`) }, h("b", {}, f.name), h("small", {}, short(step(f.since).date))))]));
+  } else nav.replaceChildren(h("h2", {}, "The book"), ...[...ORDER.filter(o => D.promises.some(p => p.outcome === o)), "runs"].map(o => h("button", { className: "go", onclick: () => { document.getElementById(`o-${o}`).scrollIntoView(); closeMenu(); } }, h("b", {}, verdict[o] ?? "Old programs, run again"), h("small", {}, o === "runs" ? `${D.runs.length} programs` : `${D.promises.filter(p => p.outcome === o).length} things`))));
+}
+const closeMenu = () => { $("nav").classList.remove("open"); $("#menu").setAttribute("aria-expanded", false); };
+function mark() {
+  const to = location.hash.slice(1); $("nav").querySelectorAll("[data-to]").forEach(b => b.setAttribute("aria-current", b.dataset.to === to)); $("nav").querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === view));
+  $("#back").disabled = next(-1) === null; $("#on").disabled = next(1) === null;
+}
+function next(d) {
+  if (view === "plan") return null; if (view === "can") return F[here + d] ? `#can=${F[here + d].id}` : null;
+  const some = shown(), i = some.indexOf(here) + d; return some[i] === undefined ? null : `#${S[some[i]].id}`;
+}
+const last = { history: `#${S[0].id}`, can: `#can=${F[0].id}`, plan: "#plan" };
+function draw() {
+  let to = location.hash.slice(1); const was = view; view = to === "plan" ? "plan" : to.startsWith("can=") ? "can" : "history";
+  if (view === "history" && !at.has(to)) { to = S[0].id; history.replaceState(null, "", `#${to}`); }
+  last[view] = location.hash; if (was !== view || !$("nav").children.length) list();
+  const [title, ...kids] = pages[view](to.replace(/^can=/, "")); $("main").replaceChildren(...kids.flat(9).filter(Boolean)); $("main").scrollTop = 0; document.title = `${title} · How Syma grew`; closeMenu(); mark();
+}
+const open = to => { if (location.hash === to) draw(); else location.hash = to; };
+addEventListener("hashchange", draw);
+document.querySelectorAll("[data-view]").forEach(b => { b.setAttribute("aria-label", { history: "History", can: "What it can do", plan: "The book" }[b.dataset.view]); b.onclick = () => open(last[b.dataset.view]); });
+$("#back").onclick = () => { const to = next(-1); if (to) open(to); }; $("#on").onclick = () => { const to = next(1); if (to) open(to); };
+$("#menu").onclick = () => $("#menu").setAttribute("aria-expanded", $("nav").classList.toggle("open"));
+addEventListener("keydown", e => { if (e.target.matches("input,select,pre") || e.metaKey || e.ctrlKey || e.altKey) return; if (e.key === "ArrowLeft") $("#back").click(); if (e.key === "ArrowRight") $("#on").click(); });
+draw();
+</script>

@@ -15,7 +15,7 @@ function commit(hash: string, repo?: string): Commit | null {
   const key = `${repo ?? ""}:${hash}`;
   if (!known.has(key)) {
     let found: Commit | null = null;
-    for (const r of (repo ? [repo] : ["braintease", "riplix", "rfl", "themike", "ahibasic"]) as Repo[]) {
+    for (const r of (repo ? [repo] : ["braintease", "riplix", "rfl", "themike", "ahibasic", "syma-fe", "syma-website"]) as Repo[]) {
       const line = git(r, "log", "-1", "--format=%h%x09%ad%x09%s", "--date=format:%Y-%m-%d %H:%M", hash, "--");
       if (line) { const [h, date, subject] = line.split("\t"); found = { repo: r, hash: h!, date: date!, subject: subject! }; break; }
     }
@@ -64,7 +64,7 @@ const nodes = entries.map(e => {
 const at = new Map(nodes.map(n => [n.id, n]));
 for (const n of nodes) {
   n.era = eras.findIndex(e => n.date <= e.until + (e.until.length === 10 ? " 24" : ""));
-  if (n.date.startsWith("2026-10")) n.era = n.repo === "riplix" ? 4 : 3;
+  if (n.date.startsWith("2026-10")) n.era = eras.findIndex(e => e.name === (n.repo === "riplix" ? "A real computer" : "Everything at once"));
   if (n.era < 0) problems.push(`${n.id}: no era for ${n.date}`);
   if (n.from) {
     const p = at.get(n.from);
@@ -80,8 +80,12 @@ for (const t of threads) for (const id of Object.keys(t.stops)) if (!at.has(id))
 if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
 
 // Columns: each era is as many columns wide as its longest chain. Rows: subtrees are packed together without crossing.
-const children = new Map<string, typeof nodes>(); const roots = nodes.filter(n => !n.from);
-for (const n of nodes) if (n.from) children.set(n.from, [...(children.get(n.from) ?? []), n]);
+// A beginning with `near` is packed among that entry's children, so it sits beside its relatives. It gets no family line.
+const near = new Map(entries.filter(e => e.near).map(e => [e.id, e.near!]));
+for (const [id, p] of near) if (!at.has(p)) problems.push(`${id}: unknown near ${p}`); else if (at.get(id)!.from) problems.push(`${id}: near is only for beginnings`);
+if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
+const children = new Map<string, typeof nodes>(); const roots = nodes.filter(n => !n.from && !near.has(n.id));
+for (const n of nodes) { const p = n.from ?? near.get(n.id); if (p) children.set(p, [...(children.get(p) ?? []), n]); }
 const depth = new Map<string, number>(); const width = eras.map(() => 2); // at least two, so that its name fits
 for (const n of nodes) {
   const p = n.from ? at.get(n.from)! : undefined;
@@ -97,10 +101,11 @@ function pack(n: (typeof nodes)[number]): Shape {
   const spots: number[] = [];
   for (const k of kids) {
     const s = pack(k); const line = s.rows.get(k.id)!;
-    for (let c = n.x + 1; c < k.x; c++) { s.top.set(c, Math.min(s.top.get(c) ?? line, line)); s.bottom.set(c, Math.max(s.bottom.get(c) ?? line, line)); }
+    if (k.from) for (let c = n.x + 1; c < k.x; c++) { s.top.set(c, Math.min(s.top.get(c) ?? line, line)); s.bottom.set(c, Math.max(s.bottom.get(c) ?? line, line)); }
     let shift = -Infinity;
     for (const [c, t] of s.top) if (shape.bottom.has(c)) shift = Math.max(shift, shape.bottom.get(c)! + 1 - t);
     if (shift === -Infinity) shift = spots.length ? spots.at(-1)! + 1 - line : 0;
+    if (!k.from) shift += 1; // a beginning placed with `near` has no line to it, so give its label a free row above
     for (const [id, y] of s.rows) shape.rows.set(id, y + shift);
     for (const [c, t] of s.top) shape.top.set(c, Math.min(shape.top.get(c) ?? Infinity, t + shift));
     for (const [c, b] of s.bottom) shape.bottom.set(c, Math.max(shape.bottom.get(c) ?? -Infinity, b + shift));
@@ -117,7 +122,7 @@ for (const r of roots) {
   below += bottom - top + 2;
 }
 
-const data = { eras: eras.map((e, i) => ({ name: e.name, when: e.when, start: start[i], width: width[i] })), rows: below, nodes, links, threads, published: ["braintease", "riplix", "rfl", "themike"] };
+const data = { eras: eras.map((e, i) => ({ name: e.name, when: e.when, start: start[i], width: width[i] })), rows: below, nodes, links, threads, published: { braintease: "https://github.com/Ahineya/braintease", riplix: "https://github.com/Ahineya/riplix", rfl: "https://github.com/Ahineya/rfl", themike: "https://github.com/Ahineya/themike", "syma-fe": "https://github.com/SymaLang/syma", "syma-website": "https://github.com/SymaLang/syma-website" } };
 const page = (await Bun.file(join(here, "page.html")).text()).replace("/*DATA*/null", () => JSON.stringify(data).replace(/</g, "\\u003c"));
 await Bun.write(join(here, "index.html"), page);
 // The same map for readers without eyes: the graph in Mermaid, and then the story behind every name in it.
