@@ -103,7 +103,7 @@ Sound, networking and cryptography are kept for later "expansion card" supplemen
 - Tape: addresses and formats are in `docs/arch/ripple-i-cassette.md`. Sessions with `@deck` run on the whole machine (`ripple-i --serve`) with a cassette and a disk. The first one must produce exactly `first-42.wav`.
 - `panel` fences are worked on the real front panel (`ripple-i --serve`), and the lamps in the picture are the ones it reported. The controls that Mikuseum puts around the panel are not part of the machine, and stay out of the book.
 - `session` fences are conversations with a freshly started monitor. They are typed and recorded during the build, so nothing in them is written by hand.
-- The family history in chapter 1 is true. Its sources are the commit log, `docs/historical-archive.md` and the author's article on r/brainfuck of August 2025. The entries quoted from the "laboratory notebook" are commit messages. The language is never named.
+- The family history in chapter 1 is true. Its sources are the commit log, `historical-archive.md` in ~/projects/archeology and the author's article on r/brainfuck of August 2025. The entries quoted from the "laboratory notebook" are commit messages. The language is never named.
 - A program begins at `I 1:0200`, uses data banks 1 and 2, and ends in BRK. RET is for routines, and HALT for stopping the machine.
 - A program that shows a picture or a text screen waits for a key before its BRK.
 - Every listing prints its cells. `@sheet` splits them into separate columns, for chapters that discuss the encoding.
