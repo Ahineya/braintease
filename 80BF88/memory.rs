@@ -1,9 +1,23 @@
 use super::*;
 
-// In the host image the hook pointer encodes two BF register lanes. Cell zero
-// remains the motherboard port/interrupt interface used by both images.
+// Memory bus ABI in 8088.bfm. The hook at A19 strobes one byte transfer.
+// The BF CPU drives A0..A19. The motherboard samples their binary levels.
 const DATA_BYTE: usize = 2;
-const BUS_POINTERS: usize = STRIDE * STRIDE;
+const A0: usize = CORE_HEADER + 4; // L_ADDRESS, row zero
+const ADDRESS_BITS: usize = 20;
+const MEMORY_STROBE: usize = A0 + (ADDRESS_BITS - 1) * STRIDE;
+
+pub(super) fn sample_address(machine: &Machine) -> Result<usize> {
+    let mut address = 0;
+    for bit in 0..ADDRESS_BITS {
+        let level = machine.read_cell(A0 + bit * STRIDE);
+        if level > 1 {
+            return Err(format!("non-binary address line A{bit}: {level}").into());
+        }
+        address |= usize::from(level) << bit;
+    }
+    Ok(address)
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum Memory {
@@ -14,7 +28,7 @@ pub(super) enum Memory {
 impl Memory {
     pub(super) fn tape_cells(host: bool, image: &Ram) -> usize {
         if host {
-            RAM_BASE.max(1 + BUS_POINTERS)
+            RAM_BASE
         } else {
             tape_size(image)
         }
@@ -74,19 +88,14 @@ impl Memory {
             if pointer == 0 || !matches!(stop, Stop::Hook(b'?' | b'!')) {
                 return Ok(stop);
             }
-            if pointer > BUS_POINTERS {
-                return Err(format!("invalid memory bus selector at cell {pointer}").into());
+            if pointer != MEMORY_STROBE {
+                return Err(format!("unexpected memory strobe at cell {pointer}").into());
             }
-            let lanes = pointer - 1;
-            let address = physical(
-                register(machine, lanes / STRIDE),
-                register(machine, lanes % STRIDE),
-            );
+            let address = sample_address(machine)?;
             if stop == Stop::Hook(b'?') {
-                machine.write_cell(DATA_BYTE, u16::from(bytes[address as usize]));
+                machine.write_cell(DATA_BYTE, u16::from(bytes[address]));
             } else {
-                bytes[address as usize] = u8::try_from(machine.read_cell(DATA_BYTE))?;
-                machine.write_cell(DATA_BYTE, 0);
+                bytes[address] = u8::try_from(machine.read_cell(DATA_BYTE))?;
             }
             budget -= machine.dispatches() - before;
             if budget == 0 {
@@ -101,27 +110,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn host_bus_wraps_aliases_and_yields_to_the_board() -> Result<()> {
+    fn motherboard_samples_only_the_driven_bus_and_respects_the_budget() -> Result<()> {
         let mut core = [0; RAM_BASE];
         drive_bits(&mut core, CS, 0xFFFF);
-        drive_bits(&mut core, IP, 0x0010); // FFFF:0010 aliases DS:SI at zero.
-        drive_bits(&mut core, DI, 0x000F); // FFFF:000F is the last byte.
-        let (mut memory, mut machine) = Memory::initialize(true, core, &[(0xFFFFF, 0xE7)])?;
-        memory.write(&mut machine, 0, 0x40); // A DMA write before the CPU fetches.
-
-        // Read the fetched opcode into DATA_BYTE, increment it on the BF tape,
-        // store through the alias, then read the neighbor and stop at a real IN.
-        fn bus(segment: usize, offset: usize, marker: char) -> String {
-            let pointer = 1 + segment * STRIDE + offset;
-            format!("{}{marker}{}", ">".repeat(pointer), "<".repeat(pointer))
+        drive_bits(&mut core, IP, 0x0010); // CS:IP points to zero.
+        let address = 0xABCDF;
+        for bit in 0..ADDRESS_BITS {
+            core[A0 + bit * STRIDE] = ((address >> bit) & 1) as u16;
         }
-        let source = format!(
-            "{}>>+<<{}>>[<+>-]<<{}?",
-            bus(CS, IP, '?'),
-            bus(DS, SI, '!'),
-            bus(CS, DI, '?')
-        );
-        let program = Program::parse(&source, true, true)?;
+        let (mut memory, mut machine) = Memory::initialize(true, core, &[])?;
+        memory.write(&mut machine, address, 0x40); // A DMA write.
+        let to_bus = ">".repeat(MEMORY_STROBE);
+        let to_data = "<".repeat(MEMORY_STROBE - DATA_BYTE);
+        let back_to_bus = ">".repeat(MEMORY_STROBE - DATA_BYTE);
+        let to_board = "<".repeat(MEMORY_STROBE);
+        let program = Program::parse(
+            &format!("{to_bus}?{to_data}+{back_to_bus}!{to_board}?"),
+            true,
+            true,
+        )?;
         loop {
             let before = machine.dispatches();
             let stop = memory.run(&mut machine, 1, |m, b| Ok(m.run(&program, b)?))?;
@@ -132,14 +139,8 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(
-            machine.read_cell(STATUS),
-            0,
-            "the store must consume DATA_BYTE"
-        );
-        assert_eq!(machine.read_cell(DATA_BYTE), 0xE7);
-        assert_eq!(register(&machine, IP), 0x0010);
-        memory.verify(&machine, &[(0, 0x41), (1, 0), (0xFFFFF, 0xE7)]);
+        assert_eq!(machine.read_cell(DATA_BYTE), 0x41);
+        memory.verify(&machine, &[(0, 0), (address, 0x41), (address + 1, 0)]);
         Ok(())
     }
 }

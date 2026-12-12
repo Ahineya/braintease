@@ -1,8 +1,8 @@
 // MARK: ------------- TAPE -------------
 //
 // Thirty-three CPU mailbox cells precede twenty rows of least-significant-first bits.
-// The RAM map starts after those rows. Each physical byte has a data cell
-// beside the navigation scratch. All scratch starts at zero.
+// In the tape-RAM image, guest RAM follows those rows, with a data cell and
+// navigation scratch per byte. The host-RAM image ends after the CPU rows.
 
 #define RESET 0
 #define STATUS 1
@@ -207,14 +207,8 @@
     @move_forward(#M_TRANSFER, #RAM_STRIDE)
 )
 
-// MARK: ------------- FETCH -------------
+// MARK: ------------- BUS INTERFACE UNIT -------------
 
-// Sum IP with CS shifted four bits. Stop after bit 19 to discard the carry.
-#define address_bit(offset) {
-    @copy(offset, #L_TOTAL, #L_COPY_TMP)
-    @sum_bit(#L_ADDRESS)
-    @carry_to_next_row
-}
 #define segment_bit(segment) {
     @prevwords(4)
     @lane(segment, [
@@ -226,6 +220,19 @@
     @move(#L_COPY_TMP, segment)
     @nextwords(4)
 }
+// Drive A0..A19 with (segment << 4) + offset. The low four lines come
+// directly from the offset. Bits 4..15 add both operands, and bits 16..19
+// add only the segment and carry. Discard carry out of A19, preserving FLAGS.
+// Enter at the core origin with L_ADDRESS clear. Exit at the base of row 19.
+#define drive_address_bus(segment, offset) {
+    @next(#CORE_HEADER)
+    {repeat(4, @copy(offset, #L_ADDRESS, #L_COPY_TMP) @nextword)}
+    {repeat(12, @segment_bit(segment) @copy(offset, #L_TOTAL, #L_COPY_TMP)
+        @sum_bit(#L_ADDRESS) @carry_to_next_row)}
+    {repeat(3, @segment_bit(segment) @sum_bit(#L_ADDRESS) @carry_to_next_row)}
+    @segment_bit(segment) @sum_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
+}
+
 // Collapse the physical-address bits into 12-bit page and 8-bit offset
 // counters, consuming the temporary address lane. Horner's rule uses only
 // local moves during packing.
@@ -269,24 +276,24 @@
     )
 }
 #define address_to_ram(segment, offset) {
-    @next(#CORE_HEADER)
-    {repeat(4, @address_bit(offset))}
-    {repeat(15, @segment_bit(segment) @address_bit(offset))}
-    @segment_bit(segment) @sum_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
+    @drive_address_bus(segment, offset)
     @place_firmware_near_ram
     @address_part(11, 12, #M_PAGE_COUNT)
     @prevword
     @address_part(7, 20, #M_BYTE_COUNT)
     @nextwords(20)
 }
-// Host bus selector: 1 + segment lane * LANES_COUNT + offset lane.
-// The host samples those two words in place. DATA_BYTE is the bus latch.
+// Both RAM backends use the same BIU. The host samples the address lines
+// at the read/write strobe on A19. DATA_BYTE carries D0..D7.
 #ifdef HOST_RAM
-#define memory_bus(segment, offset, hook) {
-    > @nextwords(segment) @next(offset) hook @prev(offset) @prevwords(segment) <
+#define memory_bus(segment, offset, strobe) {
+    @drive_address_bus(segment, offset)
+    @lane(#L_ADDRESS, strobe)
+    {repeat(19, @lane(#L_ADDRESS, @clear) @prevword)}
+    @lane(#L_ADDRESS, @clear) @prev(#CORE_HEADER)
 }
 #define read_segmented_byte(segment, offset) @memory_bus(segment, offset, ?)
-#define write_segmented_byte(segment, offset) @memory_bus(segment, offset, !)
+#define write_segmented_byte(segment, offset) @memory_bus(segment, offset, !) @lane(#DATA_BYTE, @clear)
 #endif
 #ifndef HOST_RAM
 #define read_segmented_byte(segment, offset) {
@@ -299,6 +306,8 @@
     @core_base
 }
 #endif
+// MARK: ------------- FETCH -------------
+
 // The queue is supplied when entering a single-step snapshot. This consumes
 // one byte. Refill and concurrent bus timing belong to a later milestone.
 #define take_queued_byte {

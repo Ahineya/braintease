@@ -507,8 +507,101 @@ fn register(machine: &Machine, lane: usize) -> u16 {
     })
 }
 
+// Fixture placement and expected values for checks against the BF bus.
 fn physical(segment: u16, offset: u16) -> u32 {
     ((u32::from(segment) << 4) + u32::from(offset)) & 0xF_FFFF
+}
+
+/// Exercise the assembled CPU and observe the address lines on every bus cycle.
+fn check_biu(program: &Program) -> Result<()> {
+    let code = [
+        0xA3, 0xFF, 0xFF, // MOV [FFFFh],AX
+        0xB8, 0x00, 0x00, // MOV AX,0
+        0xA1, 0xFF, 0xFF, // MOV AX,[FFFFh]
+        0x26, 0xA2, 0x0B, 0x00, // MOV ES:[000Bh],AL writes the next opcode
+        0x90, // becomes INC AX
+    ];
+    let regs = Registers {
+        ax: 0xBA40,
+        cs: 0xFFFF,
+        ip: 0x000E,
+        ds: 0xFFFF,
+        es: 0,
+        flags: 0xF203,
+        ..Registers::default()
+    };
+    let mut ram = vec![(0x0FFF0, 0xA5), (0xFFFF1, 0x5A)];
+    for (i, byte) in code.into_iter().enumerate() {
+        ram.push((physical(regs.cs, regs.ip + i as u16), byte));
+    }
+    let initial = Snapshot {
+        regs,
+        ram,
+        queue: vec![],
+    };
+    let mut core = initial_core(&initial, false);
+    core[STEP_COUNT] = 5;
+    let (mut memory, mut machine) = Memory::initialize(true, core, &initial.ram)?;
+    let mut cycles = Vec::new();
+    let stop = memory.run(&mut machine, STEP_BUDGET, |machine, budget| {
+        let stop = machine.run(program, budget)?;
+        if let Stop::Hook(strobe) = stop {
+            cycles.push((strobe, memory::sample_address(machine)?));
+        }
+        Ok(stop)
+    })?;
+    assert_eq!(stop, Stop::Halted);
+    let read = b'?';
+    let write = b'!';
+    assert_eq!(
+        cycles,
+        [
+            (read, 0xFFFFE),
+            (read, 0xFFFFF),
+            (read, 0), // CS:IP crosses 1 MiB
+            (write, 0x0FFEF),
+            (write, 0xFFFF0), // DS:FFFF then DS:0000
+            (read, 1),
+            (read, 2),
+            (read, 3),
+            (read, 4),
+            (read, 5),
+            (read, 6),
+            (read, 0x0FFEF),
+            (read, 0xFFFF0),
+            (read, 7),
+            (read, 8),
+            (read, 9),
+            (read, 10),
+            (write, 11),
+            (read, 11), // ES:000B aliases CS:001B
+        ]
+    );
+    assert_eq!(
+        outcome(machine.tape())?,
+        Outcome {
+            regs: Registers {
+                ax: 0xBA41,
+                ip: 0x1C,
+                flags: 0xF287,
+                ..regs
+            },
+            status: 1,
+            queue: vec![],
+        }
+    );
+    memory.verify(
+        &machine,
+        &[
+            (0x0FFEF, 0x40),
+            (0xFFFF0, 0xBA),
+            (11, 0x40),
+            (0x0FFF0, 0xA5),
+            (0xFFFF1, 0x5A),
+        ],
+    );
+    println!("PASS: BF BIU drove A0..A19 for opcode fetches, wrapped word transfers and a self-modifying segment alias");
+    Ok(())
 }
 
 // An independent arithmetic oracle for the directed inputs. Hardware
@@ -3535,6 +3628,10 @@ fn main() -> Result<()> {
     let boot_sector = args.next().filter(|path| !path.is_empty());
     let bios_rom = args.next().filter(|path| !path.is_empty());
     let basic_rom = args.next().filter(|path| !path.is_empty());
+    if let Some(host_image) = args.next() {
+        let source = fs::read_to_string(host_image)?;
+        check_biu(&Program::parse(&source, true, true)?)?;
+    }
     let source = fs::read_to_string(step_path)?;
     let run_source = fs::read_to_string(run_path)?;
     let io_source = fs::read_to_string(io_path)?;

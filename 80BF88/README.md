@@ -364,6 +364,12 @@ interpreter. Select `--no-jit` to run that interpreter explicitly or
 `--tape-ram` to boot with guest memory on the BF tape. The two options can
 be combined. `--host-ram` and `--jit` still select those modes explicitly.
 
+With address generation in the Brainfuck BIU, the live JIT launcher on an
+arm64 Mac reached the first `A>` in 14.0 seconds from a verified POST
+checkpoint and 49.5 seconds from cold reset. These are single runs with
+cached builds, measured from launcher invocation with immediate date entry.
+
+In the initial host-RAM experiment, the host formed the physical address.
 In a paired release-interpreter run on an arm64 Mac, cold reset to the first
 `A>` took 256.4 seconds with tape RAM and 31.0 seconds with host RAM. Typing
 `DIR` and waiting for the next prompt took 132.9 and 7.1 seconds respectively.
@@ -461,7 +467,7 @@ with 512-byte sectors. Disk writes are the next milestone.
 
 The inspectable CPU source is `8088.bfm`, written in BALLS like Ripple’s original `cpu.bfm`, with named macros, lane definitions and `// MARK:` sections. A reader should be able to follow an instruction from fetch through writeback in BFM. At build time the macro expander produces the BF image that executes previously unseen 8088 machine code. The project inherits Ripple’s wrapping 16-bit BF cells. Guest bus data is eight bits wide.
 
-The live machine stores its CPU registers, flags, and scratch state in 677
+The live machine stores its CPU registers, flags, address lines and scratch state in 553
 BF tape cells. The host backs the 20-bit physical address space with one
 1 MiB byte array. The board switches configure 32 KiB of conventional RAM.
 CPU instruction fetches, data accesses, diskette DMA and MDA video all see
@@ -470,7 +476,7 @@ the same bytes.
 | Brainfuck CPU | Host motherboard |
 | --- | --- |
 | Decode, ALU, register and flag updates, stack and control flow | Load the BIOS and BASIC ROM images and serve physical memory |
-| Select segment registers, calculate 16-bit effective offsets, issue byte transfers, consume and flush prefetched bytes | Form the 20-bit physical address and transfer a byte through the CPU’s `DATA_BYTE` cell |
+| Select the segment and calculate the effective offset. The Bus Interface Unit (BIU) forms the 20-bit physical address and issues each byte transfer. | Sample address lines A0–A19 on a read or write strobe. Supply the addressed byte on a read or store the data byte on a write. |
 | Issue port I/O, recognize and acknowledge interrupts, read vectors, push frames and execute handlers | Service ports, arbitrate PIC interrupts, advance the timer and run the keyboard/PPI, MDA, floppy controller and DMA |
 
 A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A floppy DMA transfer moves bytes through the host’s DMA controller. These three cases make the ownership rule easy to audit.
@@ -479,17 +485,24 @@ A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A flo
 
 Ripple’s original `cpu.bfm` expands to zero BF input instructions. LOAD copies a cell from the RAM lane. A store to the mapped output address can execute `.`. The later RBF host makes device boundaries explicit with annotations such as `?` and `!`. Its runner rejects an executable comma. The Riplix shell reads keyboard status and consumes a queued byte when one is available. [Original CPU](../src/experiments/cpu.bfm) · [Ripple host contract](../src/ripple-asm/BF_HOST.md) · [RBF runner](../rbf/src/runner.rs) · [Shell input driver](../ports/fuzix/rbf/devices.c)
 
-In the default 80BF88 image, a byte read or write uses a `?` or `!` hook at
-a nonzero BF pointer. The pointer identifies the segment and offset register
-lanes. The host reads them in place and forms the 20-bit physical address
-`((segment << 4) + offset) & 0xFFFFF`. A read fills `DATA_BYTE` and a write
-consumes it. For word transfers
-the BF CPU increments the offset between byte accesses, preserving 16-bit
-offset wrap. Cell zero is reserved for motherboard port and interrupt hooks.
+For every CPU memory cycle, both images run the same Brainfuck BIU macro.
+It drives A0–A19 with `((segment << 4) + offset) & 0xFFFFF` and discards
+the carry out of A19. For a word, the CPU increments the 16-bit offset
+and drives the address again for the high byte. Instruction fetches, operand
+accesses, stack transfers and interrupt-vector reads all use this path.
+The Rust tests calculate expected physical addresses independently.
+
+The host-RAM interface exposes twenty one-bit address lines in `L_ADDRESS`
+and an eight-bit data latch in `DATA_BYTE`. With the BF pointer on A19,
+`?` signals a memory read and `!` signals a memory write. The motherboard
+samples the lines and indexes physical memory. On a read it drives the data
+latch. On a write it samples the latch and the CPU clears it after the strobe.
+Cell zero carries the separate port and interrupt hooks. These signals describe
+a byte transaction. Individual 8088 bus clock phases are outside this interface.
 [CPU memory macros](8088.bfm) · [Host memory implementation](memory.rs)
 
-The tape-RAM reference image implements segmented addressing and ordinary
-memory transfers entirely in BF. A loader places firmware and program bytes
+The tape-RAM reference image consumes the same address bits and executes
+the memory transfer entirely in BF. A loader places firmware and program bytes
 on the tape before execution. Device-free programs can run on an ordinary
 Brainfuck interpreter with sufficiently many wrapping 16-bit cells. The
 standalone demo and hardware capture suite exercise this path.

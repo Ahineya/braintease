@@ -46,5 +46,6 @@ echo 'PASS: standalone BF wrote to RAM, fetched INC AX, preserved its neighbor, 
 bfm expand step.bfm --strip-comments -o "$work/8088.bf"
 bfm expand run.bfm --strip-comments -o "$work/run.bf"
 bfm expand run-io.bfm --strip-comments -o "$work/run-io.bf"
+bfm expand run-host-ram.bfm --strip-comments -o "$work/run-host-ram.bf"
 gzip -dc references/SingleStepTests/v2/40.json.gz references/SingleStepTests/v2/80.7-bf.json.gz |
-    cargo run --quiet --release --locked --bin bf8088-check -- "$work/8088.bf" "$work/run.bf" "$work/run-io.bf" "$boot_sector" "$bios_rom" "$basic_rom"
+    cargo run --quiet --release --locked --bin bf8088-check -- "$work/8088.bf" "$work/run.bf" "$work/run-io.bf" "$boot_sector" "$bios_rom" "$basic_rom" "$work/run-host-ram.bf"
