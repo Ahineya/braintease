@@ -58,9 +58,11 @@ impl Runner<'_> {
             Engine::Native(jit) => jit.stats().native_dispatches,
             Engine::Interpreter(_) => 0,
         };
-        eprintln!("PROFILE {phase}  wall={:.3}s  total={:.3}s  guest_clocks={}  BF_dispatches={}  native_dispatches={}  output_bytes={}  bus_digest={:016x}",
-            (now - p.previous).as_secs_f64(), (now - p.start).as_secs_f64(),
-            clock.wrapping_sub(p.clock), p.dispatches, native - p.native, p.bytes_out, p.bus_digest);
+        let seconds = (now - p.previous).as_secs_f64();
+        let clocks = clock.wrapping_sub(p.clock);
+        let mhz = f64::from(clocks) / seconds / 1e6;
+        eprintln!("PROFILE {phase}  wall={seconds:.3}s  total={:.3}s  guest_clocks={clocks}  guest_MHz={mhz:.3}  BF_dispatches={}  native_dispatches={}  output_bytes={}  bus_digest={:016x}",
+            (now - p.start).as_secs_f64(), p.dispatches, native - p.native, p.bytes_out, p.bus_digest);
         p.previous = now;
         p.clock = clock;
         p.native = native;

@@ -87,10 +87,12 @@ also checks all flags when CL is zero and omits OF when the count exceeds one.
 
 ```sh
 python3 80BF88/check-corpus.py --timing
+python3 80BF88/check-corpus.py --timing --jit
 python3 80BF88/check-corpus.py --timing --group 74 --group D3.6
 ```
 
-The report counts matches for the byte-for-byte final queue, elapsed clocks,
+With `--jit`, each group reuses a native BF executor across its independently
+initialized machines. The report counts matches for the byte-for-byte final queue, elapsed clocks,
 bus trace, and both queue and bus together. Each failing group prints up to two
 capture indices with actual and expected results. The command exits nonzero
 when a capture differs.
@@ -436,6 +438,60 @@ The live machine and the scripted boot check use host RAM and the native
 Brainfuck JIT on ARM64 and x86-64. Other architectures use the optimizing
 interpreter. Select `--no-jit` to run that interpreter explicitly.
 
+### Measure cold reset and DIR
+
+```sh
+scripts/run-80bf88.sh --jit --profile-boot
+```
+
+This runs the original 32 KiB POST from reset, enters the date through the
+keyboard, waits for COMMAND.COM to display `A>`, types `DIR`, and waits for
+the directory listing and the next prompt. Each prompt milestone requires
+the text on the emulated screen and the BIOS back at its keyboard wait
+with the queued input consumed. Supply the same optional three media paths
+as for interactive boot. The profile reports BF load and parse
+time separately. Its phase timers include JIT warm-up and device service.
+The first two phases cover early POST and the rest of POST through the BIOS
+bootstrap entry. The next two cover the bootstrap through the first prompt
+and the complete command.
+
+Each phase reports guest clocks, effective guest MHz, optimized BF dispatches,
+the subset executed in native code, and the number of BF output bytes. The cumulative bus digest
+mixes each outgoing byte with the guest clock at its output instruction. With
+the same media and input, compare the counts and digests across runs to detect
+changes in the bus requests, write data or their timing.
+
+On an ARM64 Mac, these were the elapsed seconds with the same release
+runner configuration, 32 KiB and PC DOS 1.00. Ranges show two cold runs
+of each endpoint. The intermediate CPU-only column is one run on the
+original runner. Tool builds, macro expansion and BF parsing precede the timers.
+
+| Interval | Before (s) | BF CPU changes only (s) | BF CPU and runner (s) | Guest clocks |
+|---|---:|---:|---:|---:|
+| Cold reset to BIOS bootstrap | 109.8–148.6 | 85.4 | 68.3–69.9 | 38,344,057 |
+| BIOS bootstrap to first `A>` | 35.3–48.9 | 26.9 | 20.6–21.3 | 12,019,202 |
+| Cold reset to first `A>` | 145.1–197.5 | 112.3 | 89.5–90.5 | 50,363,259 |
+| `DIR` to next `A>` | 36.4–45.3 | 29.8 | 23.8–28.0 | 11,694,807 |
+
+The Brainfuck CPU stops word increments and decrements when the carry or
+borrow clears. It computes the 20-bit code fetch address directly in the
+BIU latch at T1 and drives those bits at the original sampling edge. The
+runner batches up to 64 optimized BF operations between JIT decisions.
+It also writes plain tape cells directly when there are no deferred runs or
+cached scan results. All runs produced the same cumulative digest at each
+milestone and ended at `15d5ef0e2c958802`.
+
+In the baseline POST and DIR stack samples, `Jit::run` and `Machine::run`
+accounted for 50% and 48% of the sampled leaf frames respectively.
+In the updated POST and DIR samples, `Jit::run` accounted for 4–5%.
+Executing optimized BF operations and their arithmetic updates accounted for
+55% in both.
+Combining common arithmetic and cell-transfer sequences in the BF runner
+is a candidate for further measurement. The CPU image uses the standard
+eight BF commands throughout.
+
+### Earlier configurations
+
 Before the BIU gained prefetch and DMA grants, the live JIT launcher on an
 arm64 Mac reached the first `A>` in 14.0 seconds from a verified POST
 checkpoint and 49.5 seconds from cold reset. These are single runs with
@@ -451,6 +507,8 @@ The shorter boot and command times are why we chose host RAM for the live machin
 In a separate pair of host-RAM runs on the same Mac, the JIT reached the
 prompt in 29.3 seconds and the interpreter in 30.7 seconds. Both took about
 seven seconds to run `DIR` and return to the prompt.
+
+### Build cache
 
 Set `BF88_BUILD` to use a different build directory. Cargo checks both
 release binaries on launch.
