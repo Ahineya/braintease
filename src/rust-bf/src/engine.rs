@@ -843,7 +843,7 @@ impl Machine {
     /// An input stop repeats until `provide_input` is called, without consuming
     /// another dispatch. Output and hooks have already advanced past the marker.
     pub fn run(&mut self, program: &Program, budget: u64) -> Result<Stop, Error> {
-        self.run_impl::<false>(program, budget, None)
+        self.run_impl::<false>(program, budget, None, |_, _, _| None)
     }
 
     /// Execute with opt-in timings of generic BF operations. Timing calls and
@@ -854,7 +854,7 @@ impl Machine {
         budget: u64,
         profile: &mut Profile,
     ) -> Result<Stop, Error> {
-        self.run_impl::<true>(program, budget, Some(profile))
+        self.run_impl::<true>(program, budget, Some(profile), |_, _, _| None)
     }
 
     fn run_impl<const PROFILE: bool>(
@@ -862,6 +862,7 @@ impl Machine {
         program: &Program,
         budget: u64,
         mut profile: Option<&mut Profile>,
+        batch: impl Fn(&mut Self, u32, u64) -> Option<u64>,
     ) -> Result<Stop, Error> {
         if self.pending_input {
             return Ok(Stop::Input);
@@ -897,6 +898,11 @@ impl Machine {
             }
             let fast = program.fast_at[self.pc];
             if fast != NO_FAST_OP {
+                if let Some(extra) = batch(self, fast, remaining) {
+                    self.dispatches += extra;
+                    remaining -= extra;
+                    continue;
+                }
                 let operation = &program.fast[fast as usize];
                 let offset = program.code[self.pc].offset;
                 let started = PROFILE.then(std::time::Instant::now);

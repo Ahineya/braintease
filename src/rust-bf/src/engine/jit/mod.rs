@@ -3,6 +3,7 @@
 //! The immutable Program is borrowed for the lifetime of the native cache. Cells
 //! remain wrapping u16, bounds are proved or guarded, and every I/O/host marker
 //! returns through the ordinary interpreter. Complex loop summaries stay in Rust.
+mod chain;
 mod emit;
 mod region;
 mod stats;
@@ -63,6 +64,7 @@ pub struct Jit<'program> {
     compiler: emit::Compiler,
     regions: Vec<Compiled>,
     gate: NativeGate,
+    chains: chain::Chains,
     stats: JitStats,
 }
 
@@ -76,6 +78,7 @@ impl<'program> Jit<'program> {
                 slots: vec![0; program.code.len()],
             },
             stats: JitStats::default(),
+            chains: chain::Chains::collect(program),
         })
     }
     pub fn stats(&self) -> &JitStats {
@@ -290,7 +293,7 @@ impl<'program> Jit<'program> {
             } else {
                 remaining.min(64)
             };
-            let stop = machine.run(self.program, slice)?;
+            let stop = self.chains.run(machine, self.program, slice)?;
             remaining -= machine.dispatches - before;
             if stop != Stop::Budget {
                 return Ok(stop);

@@ -230,7 +230,11 @@ continuations. Regions averaging fewer than 16 dispatches over their first 64
 native entries retire to Rust. Cached scans, moving-marker searches, deferred
 fills and routed-loop proofs continue using the existing Rust implementations.
 Cold stretches execute in batches of at most 64 IR dispatches, sampled between
-batches and at host events. The ordinary interpreter has no JIT bookkeeping.
+batches and at host events. On plain tape the JIT can fuse up to 24 consecutive
+arithmetic, move and affine-transfer dispatches inside a Rust batch. It proves
+all pointer excursions once and charges the original dispatch count. Short
+budgets, tape bounds, deferred runs and active scan caches use the individual
+operations. The ordinary interpreter has no JIT bookkeeping.
 
 Each region covers at most 96 operations, 128 distinct relative cell offsets and
 512 updates, with at most 256 compilations per executor. Dense dispatch/heat
