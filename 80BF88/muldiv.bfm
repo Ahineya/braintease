@@ -42,21 +42,40 @@
 }
 #define product(word, high) {
     {if(word, @next(0), @clear_byte(#L_AX, 8) @copy_word(#L_DX, #L_SAVE_DX))}
-    @decode_byte(#REG_FIELD, 5, @repeat_sign @magnitude(#L_AX, high, word) @magnitude(#L_IMMEDIATE, high, word))
+    {if(word, @ea_remaining(117), @ea_remaining(69))}
+    @decode_byte(#REG_FIELD, 5,
+        @timed(@lane(#ISSUE_TICKS, ++++++++++)
+            @when_bit(#L_AX, high, @lane(#ISSUE_TICKS, ++))
+            @when_bit(#L_IMMEDIATE, high, @lane(#ISSUE_TICKS, -)))
+        @repeat_sign @magnitude(#L_AX, high, word) @magnitude(#L_IMMEDIATE, high, word))
+    // NEGATE retests the magnitude of the source. Its most-negative value
+    // retains its sign bit after negation and takes the shorter return path.
+    @timed(@negative_result(@lane(#ISSUE_TICKS, ++++++++++++)
+        @when_bit(#L_IMMEDIATE, high, @lane(#ISSUE_TICKS, -))))
     @copy_word(#L_IMMEDIATE, #L_OPERAND) @multiply_word
     @negative_result(@negate_double)
     @product_flags(word, high)
+    @timed(@when_bit(#L_FLAGS, 0, @lane(#ISSUE_TICKS, -))) @timed_ea_tail(0)
     {if(word, @charge_clocks(118), @copy_word(#L_SAVE_DX, #L_DX) @charge_clocks(70))}
     @lane(#SIGN_PRODUCT, @clear) @end_operands
 }
 #define divide_rm(word, high) {
     @copy_word(#L_AX, #L_SAVE_AX) @copy_word(#L_DX, #L_SAVE_DX)
-    @decode_byte(#REG_FIELD, 7, @repeat_sign
+    @ea_remaining(15)
+    @decode_byte(#REG_FIELD, 7, @timed(@lane(#ISSUE_TICKS, ++++++++++)
+        @when_bit(#L_IMMEDIATE, high, @lane(#ISSUE_TICKS, -))) @repeat_sign
         {if(word,
-            @when_bit(#L_DX, 15, @lane(#SIGN_PRODUCT, +) @lane(#SIGN_REMAINDER, +) @negate_double),
-            @when_bit(#L_AX, 15, @lane(#SIGN_PRODUCT, +) @lane(#SIGN_REMAINDER, +) @negate_word(#L_AX)))}
+            @when_bit(#L_DX, 15, @lane(#SIGN_PRODUCT, +) @lane(#SIGN_REMAINDER, +) @timed(@lane(#ISSUE_TICKS, ++++)) @negate_double),
+            @when_bit(#L_AX, 15, @lane(#SIGN_PRODUCT, +) @lane(#SIGN_REMAINDER, +) @timed(@lane(#ISSUE_TICKS, ++++)) @negate_word(#L_AX)))}
         @magnitude(#L_IMMEDIATE, high, word))
     {if(word, @divide_magnitude(#L_DX, 15, 16, 0), @divide_magnitude(#L_ZERO, 7, 8, 1))}
+    // An initial high-half overflow jumps straight to vector 0. A completed
+    // CORD loop takes eight base clocks per bit and tests its last quotient bit.
+    @timed(@decode_byte(#MOD_FIELD, 0,
+        @lane(#ISSUE_TICKS, {if(word, {repeat(128, +)}, {repeat(64, +)})})
+        @when_bit(#L_AX, 0, @lane(#ISSUE_TICKS, ++))
+        @decode_byte(#REG_FIELD, 7, @lane(#ISSUE_TICKS, +++++++++++)
+            @when_bit(#L_AX, high, @lane(#ISSUE_TICKS, ----)))))
     @decode_byte(#REG_FIELD, 7,
         // The 8088 signals type 0 for a quotient magnitude of 80h/8000h.
         @when_bit(#L_AX, high, @set_field(#MOD_FIELD, 1))
@@ -68,8 +87,9 @@
             @take_if_set(#SIGN_REMAINDER, @negate_word(#L_TEMP_WORD))
             @pack_byte(0, #L_TEMP_WORD) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX) @clear_word(#L_TEMP_WORD))})
     @lane(#SIGN_PRODUCT, @clear)
+    @decode_byte(#MOD_FIELD, 0, @timed_ea_tail(0))
     @take_if_set(#MOD_FIELD,
-        @copy_word(#L_SAVE_AX, #L_AX) @copy_word(#L_SAVE_DX, #L_DX) @enter_interrupt)
+        @issue_ea(0) @copy_word(#L_SAVE_AX, #L_AX) @copy_word(#L_SAVE_DX, #L_DX) @enter_interrupt)
     {if(word, @charge_clocks(145), @charge_clocks(90))} @end_operands
 }
 #define unary_group(word, high, upper, zf) {
@@ -86,8 +106,8 @@
         @copy_word(#L_OPERAND, #L_IMMEDIATE) @decode_byte(#RM_MEMORY, 1, @issue_operand(4)) @put_rm(word) @rm_cases(@charge_clocks(3), @charge_clocks(24)) @end_operands)
     @decode_byte(#REG_FIELD, 4, @lane(#WRITE_BACK, +))
     @decode_byte(#REG_FIELD, 5, @lane(#WRITE_BACK, +))
-    @take_if_set(#WRITE_BACK, @get_rm(word) @product(word, high))
+    @take_if_set(#WRITE_BACK, @decode_byte(#RM_MEMORY, 1, @issue_ea(0)) @get_rm(word) @product(word, high))
     @decode_byte(#REG_FIELD, 6, @lane(#WRITE_BACK, +))
     @decode_byte(#REG_FIELD, 7, @lane(#WRITE_BACK, +))
-    @take_if_set(#WRITE_BACK, @get_rm(word) @divide_rm(word, high))
+    @take_if_set(#WRITE_BACK, @decode_byte(#RM_MEMORY, 1, @issue_ea(0)) @get_rm(word) @divide_rm(word, high))
 }

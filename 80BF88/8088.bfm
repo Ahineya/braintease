@@ -1018,6 +1018,7 @@
         @shift_word_bits_left(#L_AX)
         @copy_bit_rows(#L_IMMEDIATE, 15, #L_AUX, 0)
         @at_row(0, @take_if_set(#L_AUX,
+            @timed(@prev(#CORE_HEADER) @lane(#ISSUE_TICKS, +) @next(#CORE_HEADER))
             {repeat(16, @add_bit(#L_OPERAND, #L_AX) @carry_to_next_row)}
             {repeat(16, @move_backward(#L_TOTAL, #LANES_COUNT) @prevword)}
             {repeat(15, @increment_bit(#L_DX) @carry_to_next_row)}
@@ -1045,7 +1046,6 @@
     @subtract_operands(15, 8, 9)
 }
 #define count_division_bits(n) {repeat(n, +)}
-#define divide_unsigned(upper, top, bits, byte) @divide_magnitude(upper, top, bits, byte) @take_if_set(#MOD_FIELD, @enter_interrupt)
 #define divide_magnitude(upper, top, bits, byte) {
     // If the high dividend word is at least the divisor, the quotient cannot
     // fit in AX. This test also detects a zero divisor.
@@ -1066,6 +1066,8 @@
         @at_row(15, @copy(upper, #L_TEST, #L_COPY_TMP) @take_if_set(#L_TEST,
             @prevwords(15) @prev(#CORE_HEADER) @lane(#RM_FIELD, +) @next(#CORE_HEADER) @nextwords(15)
         ))
+        // CORD skips the trial-subtraction branch when the shift carries.
+        @timed(@when_bit(upper, top, @lane(#ISSUE_TICKS, -)))
         @shift_word_bits_left(upper) @copy_bit_rows(#L_AX, top, upper, 0)
         @shift_word_bits_left(#L_AX)
         @division_trial(upper)
@@ -1073,7 +1075,7 @@
             @lane(#L_TEST, +) @take_if_set(#L_FLAGS, @lane(#L_TEST, @clear))
             @take_if_set(#L_TEST, @prev(#CORE_HEADER) @lane(#RM_FIELD, @clear +) @next(#CORE_HEADER))
         )
-        @take_if_set(#RM_FIELD, @copy_word(#L_OPERAND, upper) @at_row(0, @lane(#L_AX, +)))
+        @take_if_set(#RM_FIELD, @timed(@lane(#ISSUE_TICKS, +)) @copy_word(#L_OPERAND, upper) @at_row(0, @lane(#L_AX, +)))
         @next(#SHIFT_COUNT)
     ])
     @copy_word(#L_DATA_SEGMENT, #L_FLAGS)
@@ -1479,17 +1481,18 @@
 #define opcode_D2 @set_field(#FORM, 1) @set_field(#FAMILY, 3)
 #define opcode_D3 @set_field(#FORM, 1) @set_field(#FAMILY, 4)
 #define opcode_D4 {
-    @fetch
+    @fetch_gap(2) @fetch
     @lane(#BRANCH_TAKEN, +)
     // AAM with radix zero faults before writing AX. The 8088 sets
     // arithmetic FLAGS from zero before it pushes the type 0 frame.
     @decode_byte(#DATA_BYTE, 0,
         @lane(#BRANCH_TAKEN, @clear)
         @clear_logic_flags @at_row(4, @lane(#L_FLAGS, @clear)) @result_byte_flags(#L_ZERO)
-        @enter_interrupt)
+        @issue_operand(12) @enter_interrupt)
     @take_if_set(#BRANCH_TAKEN,
         @unpack_byte(0, #L_IMMEDIATE) @clear_byte(#L_AX, 8)
-        @divide_unsigned(#L_ZERO, 7, 8, 1)
+        @ea_remaining(75) @divide_magnitude(#L_ZERO, 7, 8, 1)
+        @timed(@when_bit(#L_AX, 0, @lane(#ISSUE_TICKS, ++))) @timed_ea_tail(0)
         @pack_byte(0, #L_AX) @unpack_byte(0, #L_OPERAND)
         @pack_byte(8, #L_AX) @clear_byte(#L_AX, 0) @unpack_byte(0, #L_AX)
         @pack_byte(0, #L_OPERAND) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX)
@@ -1498,11 +1501,18 @@
     @charge_clocks(83) @retire
 }
 #define opcode_D5 {
-    @pack_byte(8, #L_AX) @move(#DATA_BYTE, #SHIFT_COUNT)
-    @fetch @unpack_byte(0, #L_OPERAND) @clear_byte(#L_AX, 8)
-    @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT) @add_word(#L_OPERAND, #L_AX) @next(#SHIFT_COUNT)])
-    @clear_word(#L_OPERAND) @clear_byte(#L_AX, 8)
-    @result_byte_flags(#L_AX) @charge_clocks(60) @retire
+    // AAD forms AL + AH * radix. Like CORX, visit each multiplier bit once.
+    @pack_byte(8, #L_AX) @unpack_byte(0, #L_IMMEDIATE)
+    @clear_byte(#L_AX, 8) @copy_word(#L_AX, #L_TEMP_WORD) @clear_word(#L_AX)
+    @fetch_gap(2) @fetch @unpack_byte(0, #L_OPERAND)
+    @ea_remaining(57) @set_field(#SHIFT_COUNT, 8)
+    @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT)
+        @shift_word_bits_left(#L_AX)
+        @when_bit(#L_OPERAND, 7, @add_word(#L_IMMEDIATE, #L_AX) @timed(@lane(#ISSUE_TICKS, +)))
+        @shift_word_bits_left(#L_OPERAND) @next(#SHIFT_COUNT)])
+    @add_word(#L_TEMP_WORD, #L_AX) @clear_byte(#L_AX, 8)
+    @clear_word(#L_TEMP_WORD) @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE)
+    @result_byte_flags(#L_AX) @timed_ea_tail(0) @charge_clocks(60) @retire
 }
 #define opcode_D6 {
     @clear_byte(#L_AX, 0)

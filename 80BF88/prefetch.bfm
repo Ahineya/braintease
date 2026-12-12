@@ -16,6 +16,7 @@
 #define fetch_gap(n) @next(0)
 #define timed_relative(body) body
 #define bus_quiet(n) @next(0)
+#define timed(body) @next(0)
 #define issue_operand(n) @next(0)
 #define issue_ea(extra) @next(0)
 #define ea_gap(extra) @next(0)
@@ -38,6 +39,7 @@
 #endif
 
 #ifndef SNAPSHOT_TIMING
+#define timed(body) body
 #define charge_clocks(n) @lane(#EU_TICKS, {repeat(n, +)})
 // These scratch cells are private because a bus cycle can occur inside decode.
 #define pf_if_eq(src, value, body) {
