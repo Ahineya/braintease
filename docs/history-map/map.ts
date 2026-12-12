@@ -9,7 +9,7 @@ export type Entry = {
   id: string; name: string; from?: string; rows?: string[]; at?: string; more?: string[]; text?: string;
   big?: boolean; ended?: boolean; idea?: boolean; repo?: Repo; date?: string; near?: string;
 };
-export type Repo = "braintease" | "riplix" | "rfl" | "themike" | "ahibasic" | "syma-fe" | "syma-website";
+export type Repo = "braintease" | "riplix" | "rfl" | "themike" | "ahibasic" | "syma-fe" | "syma-website" | "garrbagio";
 
 export const entries: Entry[] = [
   // 2025: an editor, and what it led to
@@ -86,6 +86,11 @@ export const entries: Entry[] = [
   { id: "symadbg", name: "Syma debugger", from: "symanb", at: "syma-fe:3c7b66a", more: ["26a3849", "3b6fe21"], text: "Every rewrite in a trace, why a pattern matched, breakpoints, watches, and stepping back in time. Built in under seven hours, two days after the book called it future work." },
   { id: "symaweb", name: "syma-lang.org", from: "symajs", at: "syma-website:9d41398", more: ["fdf004b"], text: "The website is a Syma program, down to the highlighting of its examples. Its last commit adds that Syma turned out to coincide closely with the ρ-calculus of Cirstea and Kirchner." },
   { id: "symapuzzles", name: "Syma Puzzles", from: "symaweb", repo: "syma-fe", date: "2025-11-23 15:50", text: "Challenges you solve by writing rewrite rules, with GitHub sign-in and a database. Its files are dated November 23 to 25, 2025, and it was never committed." },
+  // January 2026: Garbaggio
+  { id: "garbaggio", name: "Garbaggio", big: true, near: "symajs", at: "garrbagio:5ddd06d", more: ["22fd955"], text: "Garbage and arpeggio: a grid in the browser where cursors called heads walk over one-character commands, push and pop their own stacks, pass values to each other and play notes as they go. Befunge with many heads and a synthesizer, plus thirteen audio visualizers, rotators, lambdas and stickers, made between January 15 and 20, 2026. Its About box calls it Turing-complete (unfortunately) and hostile. Nothing in the record derives it from Braintease. Its history, told without spoilers, is in the project's docs/history." },
+  { id: "garbf", name: "Brainfuck on the grid", from: "garbaggio", at: "garrbagio:07538a4", text: "Eleven heads interpret it: two that never walk are the instruction and tape pointers, and the others are one per kind of instruction. Braintease had compiled a whole processor into Brainfuck the summer before, so the grid could now, very slowly, run anything. A 25-character program takes five and a half minutes." },
+  { id: "garlife", name: "The Game of Life, with heads for cells", from: "garbaggio", at: "garrbagio:1a932ab", more: ["a771d56"], text: "Every cell of the board is a head that samples its neighbours and paints itself, told what to do by lambdas relayed from one conductor. First on a 4×4 board, then on 20×20: four hundred heads at once." },
+  { id: "garstickers", name: "Stickers: a cow, a bin, Freud and a poo", from: "garbaggio", at: "garrbagio:2aa3660", more: ["e716775"], text: "Pictures to put on the grid. The dancing Polish cow and the trash bin came first, Sigmund Freud and a pile of poo half an hour later. Freud may owe his place to a drawing made by forty-one heads on the first evening." },
 
   // RVM and the two operating systems
   { id: "golden", name: "Golden VM seed", from: "rasm", rows: ["Golden VM seed"], ended: true },
@@ -161,6 +166,8 @@ export const entries: Entry[] = [
   { id: "bzzt", name: "Bzzt-Fzzt (brainfuck-bytecode-vm)", from: "bf13", rows: ["Bzzt-Fzzt"] },
   { id: "typoon", name: "Typoon Typhoon (type-level-brainfuck)", from: "bf13", rows: ["Typoon Typhoon"] },
   { id: "machu", name: "Machu-Peepchu (brainfuck-procedural-macro)", from: "bf13", rows: ["Machu-Peepchu"] },
+  { id: "brrinkle", name: "Brrinkle-Winkle (brainfuck-bare-metal)", from: "bf13", at: "rfl:da28c35",
+    text: "A macro turns the Brainfuck in the source into ARM64 or x86 assembly while the program compiles. Each [ and ] becomes a branch, and no RFL runtime is left in the guest. The ARM64 file is 1,436 bytes, the PC disk three sectors, and both print Hello World! in QEMU and switch the machine off. It is the first guest of RFL's own assembler and linker." },
   { id: "chompy", name: "Chompy-Wompy (brainfuck-tape-backends)", from: "bf13", rows: ["Chompy-Wompy"] },
   { id: "asschompy", name: "Asspyrine Chompy (brainfuck-web-playground)", from: "chompy", rows: ["Asspyrine Chompy"] },
   { id: "glowy", name: "Glowy-Blowy (gpu-batch-brainfuck)", from: "bf13", rows: ["Glowy-Blowy"] },
@@ -169,6 +176,10 @@ export const entries: Entry[] = [
   { id: "simulacra2", name: "Simulacra-2 (optimizing-brainfuck-vm)", from: "bf13", rows: ["Simulacra-2"] },
   { id: "bfnotebook", name: "Brainfuck Notebook", from: "bf13", rows: ["Brainfuck Notebook"] },
   { id: "gasoline", name: "Gasoline Rush (brainfuck-in-befunge)", from: "bf13", rows: ["Gasoline Rush"] },
+  { id: "r1bare", name: "The Ripple I on bare metal", from: "brrinkle", at: "rfl:893be320", more: ["3b530a9d"],
+    text: "An hour and forty-one minutes after Hello World, the guest became the Ripple I's Brainfuck CPU with its resident monitor, as Braintease exports it: 14 MB of Brainfuck compiled to ARM64 or x86 code and booted in QEMU, with nothing else under it. Type four words at the serial prompt, G 1:0200, and an asterisk appears: 21 + 21. The next commit says it best: YIIIIS BAREMETAL BRAINFUCK RIPPLE I AHAHHAHHA." },
+  { id: "rflredas", name: "Red Assembler and RFLLink", big: true, from: "solo", at: "rfl:da28c35",
+    text: "An assembler for ARM64 and x86 and a static ELF linker, both written in RFL. With them a boot image can be made without Clang's assembler or LLD. The commit is titled WITNESS THE REBIRTH OF THE RED ASS, and says why: \"not having your own tooling for so long is unacceptable\". The name had been born two days earlier, on the Ripple II. A project's link script is an RFL program, with a layout! macro for sectors and addresses. The checks compare their output with Clang's and LLD's, then boot it." },
   { id: "foost", name: "Foost (waveform-synthesis, modular-synth-rack)", from: "solo", rows: ["Foost"] },
   { id: "lacquer", name: "Lacquer (step-sequencer-synth)", from: "solo", rows: ["Lacquer"] },
   { id: "metal", name: "Metal experiments", from: "solo", rows: ["Metal experiments"],
@@ -242,13 +253,13 @@ export const entries: Entry[] = [
   // AhiBasic: the other beginning
   { id: "ahibasic", name: "AhiBasic", big: true, near: "ripple2", at: "ahibasic:3d186ae", text: "A BASIC with its own editor, debugger and dialect, begun in its own repository. Nothing in the record derives it from Braintease, so on this map it has no family line. It did not stay by itself for long." },
   { id: "ahibook", name: "The AhiBasic book", from: "ahibasic", at: "ahibasic:7af6a97", text: "A book about the language, generated from a manuscript whose programs are run while it is being built. The Ripple I manual was made the same way." },
-  { id: "cardiac", name: "AhiCardiac", from: "ahibook", at: "ahibasic:14c4416", text: "A simulator of CARDIAC, the cardboard computer from Bell Labs, with a book of its own." },
+  { id: "cardiac", name: "AhiCardiac", from: "ahibook", at: "ahibasic:14c4416", text: "A workbench for CARDIAC, the cardboard computer that Bell Labs handed out in 1968, with a book of its own. It keeps the cardboard: one view looks like the board, with slides, windows and a memory grid. It adds what cardboard never had: an assembler with labels and a literal pool, breakpoints and watched cells, a step back over the last eight thousand or so instructions, cards it read and punched included, and card decks as files. On the original a ladybug marks the program counter. Here Settings can replace it with the Happy Poop, a slime called Oozey Doozey, Sigmund Freud or a monk called Brother Benedict. Its book admits that only the ladybug is historically accurate, and declines to judge." },
   { id: "ahiaim", name: "AIM-65 translator", from: "ahibasic", at: "ahibasic:1a1cb84", text: "Turns an AhiBasic program into one that a Rockwell AIM-65 of 1978 can run: numbered lines, two-letter variables, twenty columns. Bubble sort and Lights Out went through it." },
 
   // December: 80BF88
   { id: "bf88", name: "80BF88, an IBM PC in Brainfuck", big: true, from: "cpu", at: "braintease:5ab68595", more: ["b4c434a6", "66e1fbda"], text: "An Intel 8088 written in BALLS and run as Brainfuck. At 17:39 on December 11 it began as a byte-for-byte copy of the Ripple CPU's cpu.bfm as it stood on August 9, 2025, FizzBuzz included. Its first instruction, INC AX, ran from tape RAM 44 minutes later and was checked against states captured from a real 8088. Ten minutes later came the instruction it is named after: 80 BF 88 80 BF, CMP BYTE PTR [BX+8088h], 0BFh. #80BF88 is also its colour, a pale green." },
-  { id: "bf88post", name: "IBM's BIOS of April 1981", from: "bf88", at: "braintease:1d6337c4", more: ["129b921c", "96ea0e11", "dcfb63b9"], text: "The original BIOS, unmodified, from reset. Its power-on self test was passed one test at a time in thirteen commits: the processor, the ROM checksum, the timer, DMA, RAM, the interrupt controller, the keyboard's reply through IRQ1, the Cassette BASIC ROMs and the monochrome display. It took two hours and twenty-four minutes. The BIOS runs on the Brainfuck CPU. The chips around it, from the timer to the floppy controller, are played by the host." },
-  { id: "bf88dos", name: "PC DOS 1.00 at A>", from: "bf88post", at: "braintease:953329b4", more: ["b865954d", "c260c192"], text: "At 23:49 an unmodified PC DOS 1.00 diskette booted to A>, given the date 8-12-81 at its prompt, and DIR listed its files. Six hours and ten minutes after the copy of cpu.bfm. Before one in the morning it could be booted by hand in a terminal: a Brainfuck program of 53,952,234 bytes, with a live DOS screen and several minutes of blank screen while the BIOS tests itself. Writing to disks, and CP/M-86 on the same machine, are next." },
+  { id: "bf88pc", name: "The IBM PC boots: BIOS, DOS, BASICA", from: "bf88", at: "braintease:953329b4", more: ["1d6337c4", "dcfb63b9", "71a2ac8b", "6335aa1b", "14dddebb", "0c33f8c8"],
+    text: "IBM's own BIOS of April 1981, unmodified, passed its power-on self test one test at a time, from the processor to the monochrome display, in two hours and twenty-four minutes. At 23:49 an unmodified PC DOS 1.00 diskette booted to A>, and DIR listed its files: six hours and ten minutes after the copy of cpu.bfm. The chips around the processor are played by the host. Overnight the PC's memory moved off the tape, and the boot to A> went from 256 seconds to 31. Everything on the processor's side went into Brainfuck: the bus, the prefetch queue, and by 04:29 the whole 8088 instruction set. By 06:53 it matched all 3,007,000 states captured from real chips, down to the clock count and every bus cycle. The CPU talks to the motherboard only through Brainfuck's own output and input, so the image is an ordinary Brainfuck program of 36.6 MB. With it, BASICA answers PRINT 2+2. Writing to disks, and CP/M-86 on the same machine, are next." },
 
   // The record itself
   { id: "atlas", name: "First repository map", from: "editor", rows: ["Earlier architecture atlas"] },
@@ -327,6 +338,8 @@ export const links: Link[] = [
   ["cassette", "ripple2", "uses", "TAPE GET reads the Ripple I's recordings."],
   ["panel", "manual", "uses", "Chapter 2. The build operates the panel and photographs the lamps."],
   ["cassette", "manual", "uses", "Chapter 4. The build compares its first recording with the reference tape."],
+  ["cpu", "garbf", "idea", "The reason it was written: Brainfuck had already carried a whole processor, so anything that runs Brainfuck can run obscene things."],
+  ["garstickers", "cardiac", "idea", "The poo and Freud walked off Garbaggio's grid and became program counters on a cardboard computer from 1968."],
   ["ahibook", "manual", "idea", "The same approach to a book: every program in it is run while it is being made."],
   ["cassette", "ripple1basic", "uses", "The interpreter arrives on tape, and so do the programs."],
   ["r2basic", "ripple1basic", "moved", "One interpreter, shared by the two machines."],
@@ -350,6 +363,10 @@ export const links: Link[] = [
   ["ripple1", "r2design", "idea", "The same header, the same stripes, and no more rows of lamps."],
   ["rustbf", "bf88", "uses", "Its optimizing interpreter runs the IBM PC, both for the boot check and by hand."],
   ["bfmrust", "bf88", "uses", "Expands the 8088 into 54 MB of Brainfuck. That night it was made faster for it, and learned to report its progress."],
+  ["redas", "rflredas", "idea", "The name, two days later. The Ripple II's RedAs is Red Assembly, RFL's is the Red Assembler. Its README explains the joke in two words and a long laugh."],
+  ["ripple1", "r1bare", "uses", "Its Brainfuck CPU and resident monitor, exported by Braintease, are the whole guest."],
+  ["rflredas", "brrinkle", "uses", "Assembles its guest and links it into a boot disk or an ARM64 ELF."],
+  ["rflredas", "bzzt", "uses", "Bzzt-Fzzt's monitor, with its C runtime and heap, is linked by RFLLink on both machines."],
   ["ripple2", "bf88", "idea", "Two days, two DOS prompts: first the Ripple II's own, then IBM's, on a processor written in Brainfuck."],
 ];
 
@@ -361,13 +378,16 @@ export const threads: { id: string; name: string; text: string; stops: Record<st
     bf13: "The ruler for a whole language", kaki: "Written as overloaded operators", foopoo: "As a state transformer", bzzt: "Native, and then without an operating system", typoon: "Run by the type checker",
     machu: "Compiled by a macro", chompy: "One loop, with everything else supplied as traits", glowy: "In batches, on the GPU", scribbly: "From handwriting", poopsville: "In a debugger that steps backwards",
     simulacra2: "Optimised by pattern rewriting", bfnotebook: "In a web notebook with accounts", gasoline: "Interpreted by a Befunge program", asschompy: "Chompy-Wompy's engine, in a browser", rod: "Served a Brainfuck playground in JavaScript",
-    ahibasic: "Has an interpreter among its BASIC examples", ripple2: "Type BF at the DOS prompt", aimbf: "In the BASIC of a computer from 1978", bf88: "The processor of an IBM PC, written in it" } },
+    ahibasic: "Has an interpreter among its BASIC examples", ripple2: "Type BF at the DOS prompt", aimbf: "In the BASIC of a computer from 1978", bf88: "The processor of an IBM PC, written in it",
+    brrinkle: "Compiled to machine code by a macro, assembled and linked by RFL itself", bf88pc: "A BASIC from 1981, on a processor written in it", r1bare: "A whole Ripple I, compiled from it to machine code", garbf: "Interpreted by heads walking a grid" } },
   { id: "42", name: "21 + 21", text: "Nobody appears to have planned this, at first.", stops: {
     mikeasm: "Mike's first native program returns 42", kim1: "The notebook teaches the sum on a keypad", altair: "\"21 + 21 by hand\", with switches", ripple1: "The first program for it", panel: "Ninety-seven presses, three lamps",
-    manual: "The first program, and the last page", cassette: "The first recording", ripple2: "Its README greets the visitor with 21 21 + .", r2oberon: "The first module prints Twice(21)", guest: "The first cassette again, under DOS: 002A" } },
+    manual: "The first program, and the last page", cassette: "The first recording", ripple2: "Its README greets the visitor with 21 21 + .", r2oberon: "The first module prints Twice(21)", guest: "The first cassette again, under DOS: 002A",
+    r1bare: "Typed in after boot, on a Ripple I with no host: one asterisk" } },
   { id: "self", name: "It builds itself", text: "Sooner or later, every tool here is asked to make its own successor.", stops: {
     rccport: "A C compiler rebuilt inside its own OS", osboot: "The OS, rebuilt with guest tools. The last step stayed open", mikeasm: "Mike assembles his own assembler", mikeoberon: "The compiler compiles itself, byte for byte",
-    redas: "The first tools that make programs on the Ripple II", r2basic: "A BASIC script rebuilds BASIC", r2oberon: "The compiler rebuilds itself, with a piece in Oberon" } },
+    redas: "The first tools that make programs on the Ripple II", r2basic: "A BASIC script rebuilds BASIC", r2oberon: "The compiler rebuilds itself, with a piece in Oberon",
+    rflredas: "RFL stops borrowing an assembler and a linker" } },
   { id: "tube", name: "The picture tube", text: "Drawn for a labyrinth, borrowed by Mike, taken by the museum, and given to its exhibits.", stops: {
     metal: "Grave-Signal, a labyrinth behind curved glass", mike: "His console credits the tube to Grave-Signal", museum: "The tube came from Mike", ripple1ex: "And the museum gave it to its exhibits" } },
   { id: "tape", name: "The cassette", text: "The museum's decks became the Ripple I's recorder.", stops: {
@@ -398,6 +418,7 @@ export const eras = [
   { until: "2025-07-31", name: "An editor", when: "July 2025" },
   { until: "2025-08-31", name: "A machine, and a compiler for it", when: "August 2025" },
   { until: "2025-11-30", name: "Rules that rewrite rules", when: "September–November 2025" },
+  { until: "2026-01-31", name: "Garbage and arpeggios", when: "January 2026" },
   { until: "2026-08-31", name: "A year on", when: "August 2026" },
   { until: "2026-10-22 23:00", name: "Everything at once", when: "October 12–22" },
   { until: "2026-10-31", name: "A real computer", when: "October 22–27" },
