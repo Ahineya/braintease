@@ -10,17 +10,14 @@ case "$(uname -m)" in
     arm64|aarch64|x86_64|amd64) jit=true ;;
     *) jit=false ;;
 esac
-image_name=run-host-ram
 
 usage() {
     cat <<'HELP'
-Usage: scripts/run-80bf88.sh [--host-ram | --tape-ram] [--jit | --no-jit] [--skip-post | --cold-boot] [--check | --build-only] [BIOS BASIC DISK]
+Usage: scripts/run-80bf88.sh [--jit | --no-jit] [--skip-post | --cold-boot] [--check | --build-only] [BIOS BASIC DISK]
 
 Boot an interactive 80BF88. Type at the DOS date prompt and A>.
 Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
 
-  --host-ram    Use a shared 1 MiB host memory array (default)
-  --tape-ram    Use the Brainfuck tape for guest memory
   --jit         Compile hot Brainfuck regions (default on ARM64 and x86-64)
   --no-jit      Use the optimizing Brainfuck interpreter
   --skip-post   Resume at the BIOS bootstrap (default, runs POST on a cache miss)
@@ -42,8 +39,6 @@ while [[ $# -gt 0 ]]; do
         --cold-boot) post=cold ;;
         --jit) jit=true ;;
         --no-jit) jit=false ;;
-        --host-ram) image_name=run-host-ram ;;
-        --tape-ram) image_name=run-io ;;
         --check|--build-only)
             [[ "$mode" == --interactive ]] || { usage >&2; exit 2; }
             mode=$1 ;;
@@ -89,16 +84,11 @@ else
     build_tool "$project" "$target"
 fi
 
-python3 "$root/scripts/build-80bf88.py" "$out" "$image_name"
-image="$out/$image_name.bf"
+python3 "$root/scripts/build-80bf88.py" "$out"
+image="$out/run-io.bf"
 if [[ "$mode" == --build-only ]]; then exit 0; fi
 if [[ "$mode" == --check ]]; then mode=--boot; fi
 set -- "$image" "$@"
-memory="tape RAM"
-if [[ "$image_name" == run-host-ram ]]; then
-    memory="host RAM"
-    set -- --host-ram "$@"
-fi
 engine=interpreter
 if [[ "$jit" == true ]]; then
     engine=JIT
@@ -112,5 +102,5 @@ if [[ "$post" == cached ]]; then
 else
     start="cold reset"
 fi
-echo "[80BF88] Starting at $start ($engine, $memory)..." >&2
+echo "[80BF88] Starting at $start ($engine, host RAM)..." >&2
 exec "$runner" "$mode" "$@"

@@ -48,9 +48,7 @@ const CX: usize = 21;
 const BP: usize = 22;
 const SI: usize = 23;
 const DI: usize = 24;
-const RAM_BASE: usize = CORE_HEADER + 20 * STRIDE;
-const RAM_STRIDE: usize = 6;
-const RAM_BYTE: usize = 5;
+const CORE_CELLS: usize = CORE_HEADER + 20 * STRIDE;
 // Use the character-by-character oracle on actual low-address captures.
 const LITERAL_MAX_ADDRESS: u32 = 0x03FF;
 const STEP_BUDGET: u64 = 8_000_000;
@@ -61,7 +59,7 @@ const RAM_GUARD: u8 = 0xC3;
 const LITERAL_STEP_BUDGET: u64 = 100_000_000;
 const LITERAL_BATCH_STEP_BUDGET: u64 = 400_000_000;
 
-type Core = [u16; RAM_BASE];
+type Core = [u16; CORE_CELLS];
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 struct Registers {
@@ -134,40 +132,61 @@ fn sample_bits(tape: &[u16], lane: usize, width: usize) -> u32 {
         .sum()
 }
 
-// Place the captured bytes on the tape before execution, as a ROM/program
-// loader would. Each runner only receives the initial cells.
-fn ram_cell(address: u32) -> usize {
-    assert!(address <= 0xF_FFFF);
-    let tape_address = match address {
-        0x00000..=0x03FFF => address,
-        0xFC000..=0xFFFFF => address - 0xF8000,
-        _ => address + 0x4000,
-    };
-    RAM_BASE + tape_address as usize * RAM_STRIDE + RAM_BYTE
+// Captured test state keeps the CPU tape and motherboard bytes separate.
+struct TestState {
+    core: Core,
+    memory: Memory,
 }
 
-fn initialize(tape: &mut [u16], core: Core, ram: &[(u32, u8)]) {
-    tape[..RAM_BASE].copy_from_slice(&core);
-    for &(address, value) in ram {
-        tape[ram_cell(address)] = u16::from(value);
+impl std::ops::Deref for TestState {
+    type Target = [u16];
+    fn deref(&self) -> &[u16] {
+        &self.core
     }
 }
 
-fn tape_size(ram: &[(u32, u8)]) -> usize {
-    ram.iter()
-        .map(|&(address, _)| ram_cell(address))
-        .max()
-        .unwrap_or_else(|| ram_cell(0))
-        + 1
+struct TestMachine {
+    cpu: Machine,
+    memory: Memory,
 }
 
-fn verify_ram(tape: &[u16], ram: &[(u32, u8)]) {
-    for &(address, value) in ram {
-        assert_eq!(
-            tape[ram_cell(address)],
-            u16::from(value),
-            "RAM at {address:05X}"
-        );
+impl TestMachine {
+    fn new(core: Core, ram: &[(u32, u8)]) -> Result<Self> {
+        let (memory, cpu) = Memory::initialize(core, ram)?;
+        Ok(Self { cpu, memory })
+    }
+
+    fn snapshot(&mut self) -> TestState {
+        TestState {
+            core: self.cpu.tape().try_into().unwrap(),
+            memory: self.memory.clone(),
+        }
+    }
+
+    fn restore(state: &TestState) -> Result<Self> {
+        let mut cpu = Machine::new(CORE_CELLS)?;
+        cpu.tape_mut().copy_from_slice(&state.core);
+        Ok(Self {
+            cpu,
+            memory: state.memory.clone(),
+        })
+    }
+
+    fn run(&mut self, program: &Program, budget: u64) -> Result<Stop> {
+        self.memory
+            .run(&mut self.cpu, budget, |m, b| Ok(m.run(program, b)?))
+    }
+}
+
+impl std::ops::Deref for TestMachine {
+    type Target = Machine;
+    fn deref(&self) -> &Machine {
+        &self.cpu
+    }
+}
+impl std::ops::DerefMut for TestMachine {
+    fn deref_mut(&mut self) -> &mut Machine {
+        &mut self.cpu
     }
 }
 
@@ -193,7 +212,7 @@ impl Literal {
                     jumps[open] = pc;
                     jumps[pc] = open;
                 }
-                b'+' | b'-' | b'<' | b'>' => {}
+                b'+' | b'-' | b'<' | b'>' | b'?' | b'!' => {}
                 _ => return Err(format!("unexpected command at offset {pc}").into()),
             }
         }
@@ -207,14 +226,22 @@ impl Literal {
         })
     }
 
-    fn execute(&self, core: Core, ram: &[(u32, u8)]) -> Result<Vec<u16>> {
-        let mut tape = vec![0; tape_size(ram)];
-        initialize(&mut tape, core, ram);
+    fn execute(&self, core: Core, ram: &[(u32, u8)]) -> Result<TestState> {
+        let mut tape = core;
+        let mut memory = Memory::new(ram);
         let (mut pc, mut pointer) = (0, 0usize);
         for _ in 0..self.step_budget {
             match self.code.get(pc) {
-                None if pointer == 0 => return Ok(tape),
+                None if pointer == 0 => return Ok(TestState { core: tape, memory }),
                 None => return Err(format!("finished at tape cell {pointer}").into()),
+                Some(strobe @ (b'?' | b'!')) if pointer == memory::MEMORY_STROBE => {
+                    let address = memory::sample_address(|i| tape[i])? as u32;
+                    if *strobe == b'?' {
+                        tape[2] = u16::from(memory.read(address));
+                    } else {
+                        memory.write(address, u8::try_from(tape[2])?);
+                    }
+                }
                 Some(b'+') => tape[pointer] = tape[pointer].wrapping_add(1),
                 Some(b'-') => tape[pointer] = tape[pointer].wrapping_sub(1),
                 Some(b'>') if pointer + 1 < tape.len() => pointer += 1,
@@ -232,24 +259,24 @@ impl Literal {
 
     fn run(&self, core: Core, ram: &[(u32, u8)]) -> Result<Core> {
         let tape = self.execute(core, ram)?;
-        verify_ram(&tape, ram);
-        Ok(tape[..RAM_BASE].try_into()?)
+        tape.memory.verify(ram);
+        Ok(tape[..CORE_CELLS].try_into()?)
     }
 }
 
-fn execute_optimized(program: &Program, core: Core, ram: &[(u32, u8)]) -> Result<Machine> {
-    let mut machine = Machine::new(tape_size(ram))?;
-    initialize(machine.tape_mut(), core, ram);
+fn execute_optimized(program: &Program, core: Core, ram: &[(u32, u8)]) -> Result<TestMachine> {
+    let mut machine = TestMachine::new(core, ram)?;
     match machine.run(program, STEP_BUDGET)? {
         Stop::Halted if machine.pointer() == 0 => Ok(machine),
         stop => Err(format!("unexpected stop {stop:?} at cell {}", machine.pointer()).into()),
     }
 }
 
-fn verify_unseeded_ram(tape: &[u16], ram: &[(u32, u8)]) {
-    let observed = tape[ram_cell(0)..]
+fn verify_unseeded_ram(tape: &TestState, ram: &[(u32, u8)]) {
+    let observed = tape
+        .memory
+        .bytes()
         .iter()
-        .step_by(RAM_STRIDE)
         .filter(|&&byte| byte != 0)
         .count();
     let initialized = ram.iter().filter(|&&(_, byte)| byte != 0).count();
@@ -263,16 +290,16 @@ fn run_optimized(
     check_unseeded_ram: bool,
 ) -> Result<Core> {
     let mut machine = execute_optimized(program, core, ram)?;
-    let tape = machine.tape();
-    verify_ram(tape, ram);
+    let tape = &machine.snapshot();
+    tape.memory.verify(ram);
     if check_unseeded_ram {
         verify_unseeded_ram(tape, ram);
     }
-    Ok(tape[..RAM_BASE].try_into()?)
+    Ok(tape[..CORE_CELLS].try_into()?)
 }
 
 fn initial_core(initial: &Snapshot, reset: bool) -> Core {
-    let mut tape = [0; RAM_BASE];
+    let mut tape = [0; CORE_CELLS];
     let regs = initial.regs;
     for (lane, value) in [
         (AX, regs.ax),
@@ -556,12 +583,12 @@ fn check_biu(program: &Program) -> Result<()> {
     };
     let mut core = initial_core(&initial, false);
     core[STEP_COUNT] = 5;
-    let (mut memory, mut machine) = Memory::initialize(true, core, &initial.ram)?;
+    let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
     let mut cycles = Vec::new();
     let stop = memory.run(&mut machine, STEP_BUDGET, |machine, budget| {
         let stop = machine.run(program, budget)?;
         if let Stop::Hook(strobe) = stop {
-            cycles.push((strobe, memory::sample_address(machine)?));
+            cycles.push((strobe, memory::sample_address(|i| machine.read_cell(i))?));
         }
         Ok(stop)
     })?;
@@ -605,16 +632,13 @@ fn check_biu(program: &Program) -> Result<()> {
             queue: vec![],
         }
     );
-    memory.verify(
-        &machine,
-        &[
-            (0x0FFEF, 0x40),
-            (0xFFFF0, 0xBA),
-            (11, 0x40),
-            (0x0FFF0, 0xA5),
-            (0xFFFF1, 0x5A),
-        ],
-    );
+    memory.verify(&[
+        (0x0FFEF, 0x40),
+        (0xFFFF0, 0xBA),
+        (11, 0x40),
+        (0x0FFF0, 0xA5),
+        (0xFFFF1, 0x5A),
+    ]);
     println!("PASS: BF BIU drove A0..A19 for opcode fetches, wrapped word transfers and a self-modifying segment alias");
     Ok(())
 }
@@ -634,14 +658,14 @@ fn check_locked_bus(program: &Program) -> Result<()> {
     let mut core = initial_core(&initial, false);
     core[STEP_COUNT] = 2;
     core[DMA_ACTIVE] = 1;
-    let (mut memory, mut machine) = Memory::initialize(true, core, &initial.ram)?;
+    let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
     let mut operand_cycles = Vec::new();
     let mut grants = 0;
     loop {
         let stop = memory.run(&mut machine, STEP_BUDGET, |m, b| {
             let stop = m.run(program, b)?;
             if let Stop::Hook(strobe @ (b'?' | b'!')) = stop {
-                let address = memory::sample_address(m)?;
+                let address = memory::sample_address(|i| m.read_cell(i))?;
                 if (0x200..=0x201).contains(&address) {
                     operand_cycles.push((strobe, address, grants));
                 }
@@ -670,14 +694,14 @@ fn check_locked_bus(program: &Program) -> Result<()> {
         ]
     );
     assert_eq!(register(&machine, AX), 0x89AB);
-    memory.verify(&machine, &[(0x200, 0x67), (0x201, 0x45)]);
+    memory.verify(&[(0x200, 0x67), (0x201, 0x45)]);
     println!("PASS: active DMA waited through the locked read and write of a word XCHG");
     Ok(())
 }
 
 /// A long register shift fills the four-byte queue. STOSB replaces INC AX
 /// with DEC AX. The queued INC runs once, then a taken jump fetches the DEC.
-fn check_live_prefetch(program: &Program, host_ram: bool) -> Result<()> {
+fn check_live_prefetch(program: &Program) -> Result<()> {
     for (cs, ip) in [(0xFFFF, 0x000Du16), (0x1000, 0xFFFDu16)] {
         let target = ip.wrapping_add(3);
         let regs = Registers {
@@ -705,7 +729,7 @@ fn check_live_prefetch(program: &Program, host_ram: bool) -> Result<()> {
         for (steps, expected_ax) in [(1, 0x48), (3, 0x49), (5, 0x48)] {
             let mut core = initial_core(&initial, false);
             core[STEP_COUNT] = steps;
-            let (mut memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+            let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
             let stop = memory.run(&mut machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
             assert_eq!(stop, Stop::Halted);
             let state = outcome(machine.tape())?;
@@ -717,7 +741,7 @@ fn check_live_prefetch(program: &Program, host_ram: bool) -> Result<()> {
                 // Two demand fetches plus the shift's 8 + 4*CL nominal clocks.
                 assert_eq!(cpu_clock(|i| machine.read_cell(i)), 48);
             } else {
-                memory.verify(&machine, &[(physical(cs, target), 0x48)]);
+                memory.verify(&[(physical(cs, target), 0x48)]);
                 assert_eq!(state.regs.ip, target.wrapping_add(1));
             }
         }
@@ -727,7 +751,7 @@ fn check_live_prefetch(program: &Program, host_ram: bool) -> Result<()> {
 }
 
 /// IN leaves six EU clocks free: STOSB is queued and INC is half fetched.
-fn check_inflight_checkpoint(program: &Program, host_ram: bool) -> Result<()> {
+fn check_inflight_checkpoint(program: &Program) -> Result<()> {
     let initial = Snapshot {
         regs: Registers {
             di: 3,
@@ -748,7 +772,7 @@ fn check_inflight_checkpoint(program: &Program, host_ram: bool) -> Result<()> {
     core[STEP_COUNT] = 3;
     core[CPU_CLOCK] = 0xFFFC;
     core[CPU_CLOCK_HIGH] = 0xFFFF;
-    let (mut memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+    let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
     let run = |memory: &mut Memory, m: &mut Machine| {
         memory.run(m, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))
     };
@@ -767,7 +791,7 @@ fn check_inflight_checkpoint(program: &Program, host_ram: bool) -> Result<()> {
     assert_eq!(run(&mut memory, &mut resumed)?, Stop::Halted);
     assert_eq!(resumed.read_cell(STATUS), 1);
     assert_eq!(register(&resumed, AX), 0x49);
-    memory.verify(&resumed, &[(3, 0x48)]);
+    memory.verify(&[(3, 0x48)]);
     println!("PASS: checkpoint resumed an in-flight fetch across clock wrap and a guest store");
     Ok(())
 }
@@ -914,7 +938,7 @@ fn smoke_bootstrap() -> [u8; 0x4D] {
 type Ram = [(u32, u8)];
 
 fn verify_bootstrap(
-    run: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    run: impl Fn(Core, &Ram) -> Result<TestState>,
     bytes: &[u8],
     cs: u16,
     entry: u16,
@@ -972,7 +996,7 @@ fn verify_bootstrap(
             status: 1
         }
     );
-    verify_ram(&tape, &initial.ram);
+    tape.memory.verify(&initial.ram);
     verify_unseeded_ram(&tape, &initial.ram);
 
     core[STEP_COUNT] = 14;
@@ -1003,7 +1027,7 @@ fn verify_bootstrap(
             .unwrap()
             .1 = byte;
     }
-    verify_ram(&tape, &expected_ram);
+    tape.memory.verify(&expected_ram);
     verify_unseeded_ram(&tape, &expected_ram);
     Ok(())
 }
@@ -1091,7 +1115,7 @@ fn check_word_wrap(step_program: &Program) -> Result<()> {
         queue: vec![0xCD, 0x81, 0xFA, 0xFB],
     };
     let mut machine = execute_optimized(step_program, initial_core(&initial, false), &initial.ram)?;
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -1115,7 +1139,7 @@ fn check_word_wrap(step_program: &Program) -> Result<()> {
         (0x101FE, 0x12),
         (0x101FF, 0xD7),
     ]);
-    verify_ram(tape, &expected);
+    tape.memory.verify(&expected);
     verify_unseeded_ram(tape, &expected);
     Ok(())
 }
@@ -1268,7 +1292,7 @@ fn cold_reset_snapshot(rom: &[u8]) -> Result<Snapshot> {
 }
 
 fn verify_cold_reset(
-    run: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    run: impl Fn(Core, &Ram) -> Result<TestState>,
     initial: &Snapshot,
 ) -> Result<()> {
     let reset = Registers {
@@ -1324,7 +1348,7 @@ fn verify_cold_reset(
             },
             "after {steps} ROM instructions"
         );
-        verify_ram(&tape, &initial.ram);
+        tape.memory.verify(&initial.ram);
         verify_unseeded_ram(&tape, &initial.ram);
     }
     Ok(())
@@ -1379,16 +1403,15 @@ fn execute_device_io(
     ram: &Ram,
     dispatch_budget: u64,
     service: impl FnMut(DeviceAccess, u32) -> Result<DeviceReply>,
-) -> Result<Machine> {
-    let mut machine = Machine::new(tape_size(ram))?;
-    initialize(machine.tape_mut(), core, ram);
+) -> Result<TestMachine> {
+    let mut machine = TestMachine::new(core, ram)?;
     resume_device_io(program, &mut machine, dispatch_budget, service)?;
     Ok(machine)
 }
 
 fn resume_device_io(
     program: &Program,
-    machine: &mut Machine,
+    machine: &mut TestMachine,
     dispatch_budget: u64,
     mut service: impl FnMut(DeviceAccess, u32) -> Result<DeviceReply>,
 ) -> Result<()> {
@@ -1415,7 +1438,7 @@ fn resume_device_io(
 
 fn next_device_access(
     program: &Program,
-    machine: &mut Machine,
+    machine: &mut TestMachine,
     budget: u64,
 ) -> Result<Option<DeviceAccess>> {
     let stop = machine.run(program, budget)?;
@@ -1458,7 +1481,7 @@ fn execute_port_io(
     ram: &Ram,
     dispatch_budget: u64,
     mut write: impl FnMut(PortWrite),
-) -> Result<Machine> {
+) -> Result<TestMachine> {
     execute_device_io(
         program,
         core,
@@ -1476,7 +1499,7 @@ fn execute_port_io(
 }
 
 fn check_port_output(
-    run_plain: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    run_plain: impl Fn(Core, &Ram) -> Result<TestState>,
     io_program: &Program,
 ) -> Result<()> {
     let initial = Snapshot {
@@ -1511,7 +1534,7 @@ fn check_port_output(
             value: 0xCD
         }
     );
-    verify_ram(&tape, &initial.ram);
+    tape.memory.verify(&initial.ram);
     verify_unseeded_ram(&tape, &initial.ram);
 
     let mut writes = Vec::new();
@@ -1531,7 +1554,7 @@ fn check_port_output(
             },
         ]
     );
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -1545,7 +1568,7 @@ fn check_port_output(
         }
     );
     assert_eq!(tape[STEP_COUNT], 0);
-    verify_ram(tape, &initial.ram);
+    tape.memory.verify(&initial.ram);
     verify_unseeded_ram(tape, &initial.ram);
     Ok(())
 }
@@ -1602,7 +1625,7 @@ fn check_setup_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> R
     Ok(())
 }
 
-fn check_checksum_instructions(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+fn check_checksum_instructions(run: impl Fn(Core, &Ram) -> Result<TestState>) -> Result<()> {
     // The two consecutive adds use different segments. Both CS prefixes
     // belong to the first instruction, and neither leaks into the second.
     let initial = Snapshot {
@@ -1634,7 +1657,7 @@ fn check_checksum_instructions(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> 
                 status: 1,
             }
         );
-        verify_ram(&tape, &initial.ram);
+        tape.memory.verify(&initial.ram);
         verify_unseeded_ram(&tape, &initial.ram);
     }
 
@@ -1666,7 +1689,7 @@ fn check_checksum_instructions(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> 
     Ok(())
 }
 
-fn check_small_checksum(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+fn check_small_checksum(run: impl Fn(Core, &Ram) -> Result<TestState>) -> Result<()> {
     // The ROM loop with a three-byte count and a relocated return stack.
     let code = [
         0xB9, 0x03, 0x00, 0x32, 0xC0, 0x2E, 0x02, 0x07, 0x43, 0xE2, 0xFA, 0x0A, 0xC0, 0xC3,
@@ -1720,7 +1743,7 @@ fn check_small_checksum(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<
                 status: 1,
             }
         );
-        verify_ram(&tape, &initial.ram);
+        tape.memory.verify(&initial.ram);
         verify_unseeded_ram(&tape, &initial.ram);
         ram = initial.ram;
         ram.pop();
@@ -1776,7 +1799,7 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, p
     // 75 instructions before ROS_CHECKSUM, two to prepare the loop,
     // three per byte, OR and RET, then the caller's JNZ.
     let checksum_steps = 75 + 2 + 3 * 8192 + 2 + 1;
-    let mut final_core = [0; RAM_BASE];
+    let mut final_core = [0; CORE_CELLS];
     // Switches select 16 KiB onboard, monochrome, one drive, no expansion.
     let mut switches = ppi::SystemPorts::new(0x31, 0);
     for (steps, regs, dispatch_budget) in [
@@ -1807,7 +1830,7 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, p
             },
         )?;
         assert_eq!(writes, expected_writes);
-        let tape = machine.tape();
+        let tape = &machine.snapshot();
         assert_eq!(tape[STEP_COUNT], 0);
         assert_eq!(
             outcome(tape)?,
@@ -1818,9 +1841,9 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, p
             },
             "after {steps} ROM instructions"
         );
-        verify_ram(tape, &initial.ram);
+        tape.memory.verify(&initial.ram);
         verify_unseeded_ram(tape, &initial.ram);
-        final_core.copy_from_slice(&tape[..RAM_BASE]);
+        final_core.copy_from_slice(&tape[..CORE_CELLS]);
         if steps == 75 {
             println!("PASS: original 5150 ROM delivered six OUT writes and reached F000:E20B in 75 instructions");
         }
@@ -1830,7 +1853,7 @@ fn check_bios_checksum(program: &Program, initial: &Snapshot) -> Result<(Core, p
 }
 
 fn check_port_input(
-    run_plain: impl Fn(Core, &Ram) -> Result<Vec<u16>>,
+    run_plain: impl Fn(Core, &Ram) -> Result<TestState>,
     program: &Program,
 ) -> Result<()> {
     let initial = Snapshot {
@@ -1890,7 +1913,7 @@ fn check_port_input(
             28
         )]
     );
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -1903,7 +1926,7 @@ fn check_port_input(
             status: 1,
         }
     );
-    verify_ram(tape, &initial.ram);
+    tape.memory.verify(&initial.ram);
     verify_unseeded_ram(tape, &initial.ram);
     Ok(())
 }
@@ -2097,7 +2120,7 @@ fn check_dma_instructions(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> R
 
 fn check_bios_dma(
     program: &Program,
-    machine: &mut Machine,
+    machine: &mut TestMachine,
     ram: &Ram,
     timer: &mut TimerClock,
     dma: &mut dma::Controller,
@@ -2167,7 +2190,7 @@ fn check_bios_dma(
         );
         assert_eq!(channel.mode, mode);
     }
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(tape[STEP_COUNT], 0);
     assert_eq!(
         outcome(tape)?,
@@ -2188,10 +2211,10 @@ fn check_bios_dma(
             status: 1,
         }
     );
-    verify_ram(tape, ram);
+    tape.memory.verify(ram);
     verify_unseeded_ram(tape, ram);
     println!("PASS: BIOS verified eight DMA registers, enabled channel 0 for refresh, and reached F000:E158");
-    Ok(tape[..RAM_BASE].try_into()?)
+    Ok(tape[..CORE_CELLS].try_into()?)
 }
 
 fn check_bios_timer(
@@ -2260,7 +2283,7 @@ fn check_bios_timer(
         assert_ne!(accumulated, target);
         assert_eq!(op(accumulated, *last), target);
     }
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -2280,7 +2303,7 @@ fn check_bios_timer(
             status: 3,
         }
     );
-    verify_ram(tape, ram);
+    tape.memory.verify(ram);
     verify_unseeded_ram(tape, ram);
     println!("PASS: BIOS timer 1 OR/AND tests ({} and {} reads), refresh count 12h, DMA reset pending at F000:E119", samples[0].len(), samples[1].len());
     let checkpoint = check_bios_dma(program, &mut machine, ram, &mut timer, &mut dma)?;
@@ -2304,7 +2327,7 @@ fn check_switch_ports() -> Result<()> {
     Ok(())
 }
 
-fn check_string_store(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+fn check_string_store(run: impl Fn(Core, &Ram) -> Result<TestState>) -> Result<()> {
     for (di, next, flags) in [(0xFFFF, 0, 0xF293), (0, 0xFFFF, 0xF693)] {
         let address = physical(2, di);
         let initial = Snapshot {
@@ -2337,7 +2360,7 @@ fn check_string_store(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()
                 status: 1,
             }
         );
-        verify_ram(&tape, &[(address, 0x31)]);
+        tape.memory.verify(&[(address, 0x31)]);
         verify_unseeded_ram(&tape, &[(address, 0x31)]);
     }
     Ok(())
@@ -2433,7 +2456,7 @@ fn check_bios_ram_init(
     assert_eq!((reads[1].0, reads[1].1), (0x62, 0));
     assert!(reads[1].2.wrapping_sub(reads[0].2) > u32::from(u16::MAX));
 
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(tape[STEP_COUNT], 0);
     assert_eq!(
         outcome(tape)?,
@@ -2457,7 +2480,7 @@ fn check_bios_ram_init(
         .iter()
         .map(|&(address, byte)| (address, if address < ONBOARD_RAM { 0 } else { byte }))
         .collect();
-    verify_ram(tape, &expected);
+    tape.memory.verify(&expected);
     verify_unseeded_ram(tape, &expected);
     println!("PASS: original BIOS read both switch banks, cleared all 16384 onboard RAM bytes, and reached F000:E199");
     check_bios_pic(program, tape, &mut expected, timer, switches)
@@ -2496,7 +2519,7 @@ fn check_pic_registers() -> Result<()> {
 
 fn check_bios_pic(
     program: &Program,
-    checkpoint: &[u16],
+    checkpoint: &TestState,
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     switches: &mut ppi::SystemPorts,
@@ -2504,8 +2527,7 @@ fn check_bios_pic(
     // Setup, then the ROM's keyboard reset delay and final port writes.
     const RESET_DELAY: u16 = 0x2956;
     const PIC_INSTRUCTIONS: u16 = 26 + RESET_DELAY + 6;
-    let mut machine = Machine::new(checkpoint.len())?;
-    machine.tape_mut().copy_from_slice(checkpoint);
+    let mut machine = TestMachine::restore(checkpoint)?;
     machine.write_cell(STEP_COUNT, PIC_INSTRUCTIONS);
     let mut controller = pic::Controller::default();
     let mut writes = Vec::new();
@@ -2550,7 +2572,7 @@ fn check_bios_pic(
     assert_eq!(controller.vector_base(), Some(8));
     assert_eq!(controller.read(0x21)?, 0xFD);
 
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(tape[STEP_COUNT], 0);
     assert_eq!(
         outcome(tape)?,
@@ -2581,7 +2603,7 @@ fn check_bios_pic(
         expected_ram[address].1 = low;
         expected_ram[address + 1].1 = high;
     }
-    verify_ram(tape, expected_ram);
+    tape.memory.verify(expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: original BIOS initialized the 8259A, installed vector 09h, drove the keyboard reset lines, and unmasked IRQ1 at F000:E69D");
     check_bios_keyboard(
@@ -2646,7 +2668,7 @@ fn check_interrupt_boundary(program: &Program) -> Result<()> {
             (DeviceAccess::SampleIntr, 131),
         ]
     );
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -2668,21 +2690,20 @@ fn check_interrupt_boundary(program: &Program) -> Result<()> {
         (0x1FE, 3),
         (0x1FF, 0xF2),
     ]);
-    verify_ram(tape, &expected);
+    tape.memory.verify(&expected);
     verify_unseeded_ram(tape, &expected);
     Ok(())
 }
 
 fn check_bios_keyboard(
     program: &Program,
-    checkpoint: &[u16],
+    checkpoint: &TestState,
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     switches: &mut ppi::SystemPorts,
     controller: &mut pic::Controller,
 ) -> Result<()> {
-    let mut machine = Machine::new(checkpoint.len())?;
-    machine.tape_mut().copy_from_slice(checkpoint);
+    let mut machine = TestMachine::restore(checkpoint)?;
     machine.write_cell(IRQ_POLL, 1);
     machine.write_cell(STEP_COUNT, 40_000);
     let mut trace = Vec::new();
@@ -2767,7 +2788,7 @@ fn check_bios_keyboard(
         assert!(!controller.intr());
         Ok(DeviceReply::Input(0))
     })?;
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     let returned = outcome(tape)?;
     assert_eq!(
         returned,
@@ -2792,7 +2813,8 @@ fn check_bios_keyboard(
 
     // The handler saved AX above the interrupt frame. The IRQ interrupted one
     // of the three polling instructions while the earlier TEST showed AH=0.
-    let interrupted_ip = tape[ram_cell(0x3FE8)] | (tape[ram_cell(0x3FE9)] << 8);
+    let interrupted_ip =
+        u16::from(tape.memory.read(0x3FE8)) | (u16::from(tape.memory.read(0x3FE9)) << 8);
     assert!(matches!(interrupted_ip, 0xE6A2 | 0xE6A5 | 0xE6A7));
     for (address, word) in [
         (0x3FE6, 0x01FDu16),
@@ -2804,13 +2826,13 @@ fn check_bios_keyboard(
         expected_ram[address].1 = low;
         expected_ram[address + 1].1 = high;
     }
-    verify_ram(tape, expected_ram);
+    tape.memory.verify(expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: original BIOS handled keyboard IRQ1 through vector 09h, read AAh, and returned to F000:E1D1");
     check_bios_ram_patterns(program, tape, expected_ram, timer, switches, controller)
 }
 
-fn check_repeat_store(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+fn check_repeat_store(run: impl Fn(Core, &Ram) -> Result<TestState>) -> Result<()> {
     for (cx, flags, di, next_di, expected) in [
         (0, 0xF8D7, 1, 1, [(0, 0x12), (1, 0x34)]),
         (2, 0xFCD7, 1, 0xFFFF, [(0, 0xA5), (1, 0xA5)]),
@@ -2845,13 +2867,13 @@ fn check_repeat_store(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()
             }
         );
         let expected = [expected[0], expected[1], (0x10, 0x7B)];
-        verify_ram(&tape, &expected);
+        tape.memory.verify(&expected);
         verify_unseeded_ram(&tape, &expected);
     }
     Ok(())
 }
 
-fn check_tape_block_boundaries(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+fn check_physical_boundaries(run: impl Fn(Core, &Ram) -> Result<TestState>) -> Result<()> {
     for address in [0x03FFFu32, 0xFBFFF, 0xFFFFF] {
         let initial = Snapshot {
             regs: Registers {
@@ -2881,7 +2903,7 @@ fn check_tape_block_boundaries(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> 
             },
             "reading consecutive physical addresses at {address:05X}"
         );
-        verify_ram(&tape, &initial.ram);
+        tape.memory.verify(&initial.ram);
         verify_unseeded_ram(&tape, &initial.ram);
     }
     Ok(())
@@ -2932,7 +2954,7 @@ fn check_interruptible_store(program: &Program, bytes: &[u8]) -> Result<()> {
         },
     )?;
     assert_eq!(vectors, 1);
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -2958,14 +2980,14 @@ fn check_interruptible_store(program: &Program, bytes: &[u8]) -> Result<()> {
         (0x2FE, 3),
         (0x2FF, 0xF2),
     ]);
-    verify_ram(tape, &expected);
+    tape.memory.verify(&expected);
     verify_unseeded_ram(tape, &expected);
     Ok(())
 }
 
 /// Time the ROM's first backward pass from the end of its FF fill to the
 /// fall-through of LOOP. Parsing, tape setup and verification are outside it.
-fn bench_ram_pass(program: &Program, bios: &[u8], host_ram: bool) -> Result<()> {
+fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
     let mut initial = cold_reset_snapshot(bios)?;
     let bank = ONBOARD_RAM as u16;
     initial.regs = Registers {
@@ -2991,7 +3013,7 @@ fn bench_ram_pass(program: &Program, bios: &[u8], host_ram: bool) -> Result<()> 
     let mut core = initial_core(&initial, false);
     core[IRQ_POLL] = 1;
     core[STEP_COUNT] = u16::MAX;
-    let (mut memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+    let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
     let mut next_access = |machine: &mut Machine| {
         let stop = memory.run(machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
         decode_device_stop(machine, stop)
@@ -3026,7 +3048,7 @@ fn bench_ram_pass(program: &Program, bios: &[u8], host_ram: bool) -> Result<()> 
             *byte = 0x55;
         }
     }
-    memory.verify(&machine, &initial.ram);
+    memory.verify(&initial.ram);
     println!("16 KiB BIOS FF -> 55 pass in {:.3} s, {dispatches} BF dispatches, {} guest clocks, {bank} parity reads",
         elapsed.as_secs_f64(), cpu_clock(|i| machine.read_cell(i)));
     Ok(())
@@ -3034,14 +3056,13 @@ fn bench_ram_pass(program: &Program, bios: &[u8], host_ram: bool) -> Result<()> 
 
 fn check_bios_ram_patterns(
     program: &Program,
-    checkpoint: &[u16],
+    checkpoint: &TestState,
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     switches: &mut ppi::SystemPorts,
     controller: &mut pic::Controller,
 ) -> Result<()> {
-    let mut machine = Machine::new(checkpoint.len())?;
-    machine.tape_mut().copy_from_slice(checkpoint);
+    let mut machine = TestMachine::restore(checkpoint)?;
     machine.write_cell(STEP_COUNT, u16::MAX);
     // The REP fill after the manufacturing check runs before the first IN.
     let mut budget = RAM_CLEAR_DISPATCH_BUDGET;
@@ -3069,7 +3090,7 @@ fn check_bios_ram_patterns(
                 }
             }
             if offset == 0 || offset == ONBOARD_RAM - 1 {
-                let tape = machine.tape();
+                let tape = &machine.snapshot();
                 let regs = outcome(tape)?.regs;
                 let address = if backwards {
                     ONBOARD_RAM - 1 - offset
@@ -3086,13 +3107,16 @@ fn check_bios_ram_patterns(
                 assert_eq!(regs.cx, (ONBOARD_RAM - offset) as u16);
                 assert_eq!(regs.flags & 0x0400 != 0, backwards);
                 assert_eq!(regs.ax, u16::from(pattern) << 8);
-                assert_eq!(tape[ram_cell(ONBOARD_RAM)], u16::from(RAM_GUARD));
+                assert_eq!(
+                    u16::from(tape.memory.read(ONBOARD_RAM)),
+                    u16::from(RAM_GUARD)
+                );
                 if offset == 0 {
                     // At the first parity read the previous pass has finished
                     // writing, and this pass has yet to store its first byte.
                     for address in 0..ONBOARD_RAM {
                         assert_eq!(
-                            tape[ram_cell(address)],
+                            u16::from(tape.memory.read(address)),
                             u16::from(pattern),
                             "RAM at {address:04X}"
                         );
@@ -3100,7 +3124,7 @@ fn check_bios_ram_patterns(
                 }
             }
             // Refill the test runner's 16-bit instruction allowance while
-            // paused at IN, keeping the CPU and all RAM on this same tape.
+            // paused at IN, keeping the CPU and motherboard RAM live.
             if machine.read_cell(STEP_COUNT) < 32 {
                 machine.write_cell(STEP_COUNT, u16::MAX);
             }
@@ -3118,7 +3142,7 @@ fn check_bios_ram_patterns(
         next_device_access(program, &mut machine, STEP_BUDGET)?,
         None
     );
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -3143,7 +3167,7 @@ fn check_bios_ram_patterns(
             *byte = 0;
         }
     }
-    verify_ram(tape, expected_ram);
+    tape.memory.verify(expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: original BIOS completed the 16 KiB RAM pattern test and reached F000:E1F2");
     check_bios_pic_mask(program, tape, expected_ram, timer, controller, switches)
@@ -3210,7 +3234,7 @@ fn check_signed_word_add(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Re
     Ok(())
 }
 
-fn check_es_word_stores(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<()> {
+fn check_es_word_stores(run: impl Fn(Core, &Ram) -> Result<TestState>) -> Result<()> {
     let code = [0x26, 0xC7, 0x06, 0x10, 0, 0x34, 0x12, 0x2E, 0xAB];
     let mut ram: Vec<_> = code
         .into_iter()
@@ -3248,7 +3272,7 @@ fn check_es_word_stores(run: impl Fn(Core, &Ram) -> Result<Vec<u16>>) -> Result<
     );
     let mut expected = initial.ram;
     expected.extend([(0x310, 0x34), (0x311, 0x12), (0x312, 0x5A), (0x313, 0xA5)]);
-    verify_ram(&tape, &expected);
+    tape.memory.verify(&expected);
     verify_unseeded_ram(&tape, &expected);
     Ok(())
 }
@@ -3315,7 +3339,7 @@ fn expect_onboard_word(ram: &mut Ram, address: usize, value: u16) {
 
 fn check_bios_pic_mask(
     program: &Program,
-    checkpoint: &[u16],
+    checkpoint: &TestState,
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     controller: &mut pic::Controller,
@@ -3323,8 +3347,7 @@ fn check_bios_pic_mask(
 ) -> Result<()> {
     const LOOP_LENGTH: u32 = 65_536;
     const WAIT_INSTRUCTIONS: u32 = 2 * LOOP_LENGTH;
-    let mut machine = Machine::new(checkpoint.len())?;
-    machine.tape_mut().copy_from_slice(checkpoint);
+    let mut machine = TestMachine::restore(checkpoint)?;
     machine.write_cell(STEP_COUNT, u16::MAX);
     let mut mask_accesses = Vec::new();
     let mut samples = 0;
@@ -3373,7 +3396,7 @@ fn check_bios_pic_mask(
     assert_eq!(samples, WAIT_INSTRUCTIONS + 2);
     assert_eq!(controller.read(0x21)?, 0xFF);
 
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -3401,7 +3424,7 @@ fn check_bios_pic_mask(
         expect_onboard_word(expected_ram, address, offset);
         expect_onboard_word(expected_ram, address + 2, 0xF000);
     }
-    verify_ram(tape, expected_ram);
+    tape.memory.verify(expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: BIOS read back PIC masks 00h and FFh and saw no IRQs during {WAIT_INSTRUCTIONS} LOOP instructions");
     check_bios_system_timer(program, tape, expected_ram, timer, controller, switches)
@@ -3409,14 +3432,13 @@ fn check_bios_pic_mask(
 
 fn check_bios_system_timer(
     program: &Program,
-    checkpoint: &[u16],
+    checkpoint: &TestState,
     expected_ram: &mut Ram,
     timer: &mut TimerClock,
     controller: &mut pic::Controller,
     switches: &mut ppi::SystemPorts,
 ) -> Result<()> {
-    let mut machine = Machine::new(checkpoint.len())?;
-    machine.tape_mut().copy_from_slice(checkpoint);
+    let mut machine = TestMachine::restore(checkpoint)?;
     machine.write_cell(STEP_COUNT, 512);
     let mut writes = Vec::new();
     let mut count_clocks = Vec::new();
@@ -3485,7 +3507,7 @@ fn check_bios_system_timer(
     assert_eq!(controller.in_service(), 0);
     assert_eq!(controller.read(0x21)?, 0xFE);
 
-    let tape = machine.tape();
+    let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
@@ -3507,7 +3529,8 @@ fn check_bios_system_timer(
         }
     );
     // The handler's saved AX and the CPU's IP, CS and FLAGS at SS:00F8.
-    let interrupted_ip = tape[ram_cell(0x3FA)] | tape[ram_cell(0x3FB)] << 8;
+    let interrupted_ip =
+        u16::from(tape.memory.read(0x3FA)) | u16::from(tape.memory.read(0x3FB)) << 8;
     assert!(matches!(interrupted_ip, 0xE297 | 0xE29A | 0xE29C));
     for (address, word) in [
         (0x3F8, 0x0116),
@@ -3517,10 +3540,17 @@ fn check_bios_system_timer(
     ] {
         expect_onboard_word(expected_ram, address, word);
     }
-    verify_ram(tape, expected_ram);
+    tape.memory.verify(expected_ram);
     verify_unseeded_ram(tape, expected_ram);
     println!("PASS: BIOS timer 0 raised IRQ0 through vector 08h after {irq_delay} clocks and reached F000:E2EC");
-    late_post::run(program, tape, timer, controller, switches)
+    late_post::run(
+        program,
+        tape,
+        timer,
+        controller,
+        switches,
+        expected_ram.iter().any(|&(address, _)| address == 0xF6000),
+    )
 }
 
 fn check_boot_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()> {
@@ -3770,13 +3800,12 @@ fn main() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == "--bench-ram-pass") {
         args.next();
-        let host_ram = args.next_if(|arg| arg == "--host-ram").is_some();
         let source = fs::read_to_string(args.next().ok_or("missing expanded device runner")?)?;
         let bios = fs::read(args.next().ok_or("missing IBM 5150 BIOS ROM")?)?;
         if args.next().is_some() {
             return Err("unexpected RAM pass argument".into());
         }
-        return bench_ram_pass(&Program::parse(&source, true, true)?, &bios, host_ram);
+        return bench_ram_pass(&Program::parse(&source, true, true)?, &bios);
     }
     if args
         .peek()
@@ -3784,17 +3813,15 @@ fn main() -> Result<()> {
     {
         let interactive = args.next().unwrap() == "--interactive";
         let mut jit = false;
-        let mut host_ram = false;
         let mut post = late_post::Post::Cold;
         while let Some(flag) = args.next_if(|arg| {
             matches!(
                 arg.to_str(),
-                Some("--jit" | "--host-ram" | "--save-post" | "--resume-post")
+                Some("--jit" | "--save-post" | "--resume-post")
             )
         }) {
             match flag.to_str() {
                 Some("--jit") => jit = true,
-                Some("--host-ram") => host_ram = true,
                 _ => {
                     if !matches!(post, late_post::Post::Cold) {
                         return Err("select one POST checkpoint operation".into());
@@ -3822,7 +3849,6 @@ fn main() -> Result<()> {
             disk,
             interactive,
             jit,
-            host_ram,
             post,
         );
     }
@@ -3832,23 +3858,12 @@ fn main() -> Result<()> {
     let boot_sector = args.next().filter(|path| !path.is_empty());
     let bios_rom = args.next().filter(|path| !path.is_empty());
     let basic_rom = args.next().filter(|path| !path.is_empty());
-    if let Some(host_image) = args.next() {
-        let source = fs::read_to_string(host_image)?;
-        let host = Program::parse(&source, true, true)?;
-        check_biu(&host)?;
-        late_post::check_masked_dma(&host, true)?;
-    }
-    for host_ram in [true, false] {
-        if let Some(image) = args.next() {
-            let source = fs::read_to_string(image)?;
-            let program = Program::parse(&source, true, true)?;
-            check_live_prefetch(&program, host_ram)?;
-            check_inflight_checkpoint(&program, host_ram)?;
-            if host_ram {
-                check_locked_bus(&program)?;
-            }
-            late_post::check_masked_dma(&program, host_ram)?;
-        }
+    if let Some(image) = args.next() {
+        let program = Program::parse(&fs::read_to_string(image)?, true, true)?;
+        check_live_prefetch(&program)?;
+        check_inflight_checkpoint(&program)?;
+        check_locked_bus(&program)?;
+        late_post::check_masked_dma(&program)?;
     }
     let source = fs::read_to_string(step_path)?;
     let run_source = fs::read_to_string(run_path)?;
@@ -3899,7 +3914,7 @@ fn main() -> Result<()> {
 
     println!("PASS: literal BF, 7 directed CMP cases");
 
-    let optimized = Program::parse(&source, true, false)?;
+    let optimized = Program::parse(&source, true, true)?;
     let run_inc = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
             run_optimized(&optimized, core, ram, false)
@@ -3926,11 +3941,11 @@ fn main() -> Result<()> {
     check_cmp_address_wrap(run_cmp)?;
     check_hardware(&cmp_captures, run_cmp)?;
     println!(
-        "PASS: optimized BF with hooks disabled, {} hardware states and 9 directed cases",
+        "PASS: optimized BF, {} hardware states and 9 directed cases",
         captures.len()
     );
     println!(
-        "PASS: optimized BF with hooks disabled, {} CMP hardware states and 8 directed cases",
+        "PASS: optimized BF, {} CMP hardware states and 8 directed cases",
         cmp_captures.len()
     );
     println!("PASS: literal and optimized BF, far jump, Jcc and shift-count cases");
@@ -3950,7 +3965,8 @@ fn main() -> Result<()> {
     )?;
     println!("PASS: literal multi-step BF, relocated bootstrap and INT 13h stack frame");
     let io_program = Program::parse(&io_source, true, true)?;
-    late_post::check_masked_dma(&io_program, false)?;
+    check_biu(&io_program)?;
+    late_post::check_masked_dma(&io_program)?;
     check_port_output(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_port_input(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_pit_latch()?;
@@ -3967,20 +3983,17 @@ fn main() -> Result<()> {
     println!("PASS: 8237A shared byte flip-flop, register data, masks and master clear");
     println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");
     println!("PASS: plain BF stops at OUT and the device adapter delivers each port write once");
-    let optimized_batch = Program::parse(&run_source, true, false)?;
-    let run_batch = |core, ram: &Ram| {
-        Ok(execute_optimized(&optimized_batch, core, ram)?
-            .tape()
-            .to_vec())
-    };
+    let optimized_batch = Program::parse(&run_source, true, true)?;
+    let run_batch =
+        |core, ram: &Ram| Ok(execute_optimized(&optimized_batch, core, ram)?.snapshot());
     check_checksum_instructions(run_batch)?;
     check_small_checksum(run_batch)?;
     check_string_store(run_batch)?;
     check_repeat_store(run_batch)?;
     check_es_word_stores(run_batch)?;
     println!("PASS: literal and optimized BF, ES override and backwards STOSW");
-    check_tape_block_boundaries(run_batch)?;
-    println!("PASS: LODSB reads consecutive physical bytes across tape layout boundaries and 20-bit wrap");
+    check_physical_boundaries(run_batch)?;
+    println!("PASS: LODSB reads consecutive physical bytes across physical block boundaries and 20-bit wrap");
     println!("PASS: literal and optimized REP STOSB, zero CX, both directions and IRQ restart");
     println!("PASS: STOSB uses ES, preserves FLAGS and CX, and wraps DI in both directions");
     println!("PASS: both BF engines, segment override, ADD flags, LOOP wrap, and zero/nonzero checksum return");

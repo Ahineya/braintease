@@ -110,7 +110,7 @@ impl Screen {
         Ok(screen)
     }
 
-    fn draw(&mut self, status: &str, board: &Board, machine: &Machine) -> io::Result<()> {
+    fn draw(&mut self, status: &str, board: &Board) -> io::Result<()> {
         let (width, height) = terminal::size()?;
         let rows = height.saturating_sub(1).min(25);
         let display = &board.display;
@@ -121,7 +121,7 @@ impl Screen {
         if display.mode() & 8 != 0 {
             lines.extend(
                 display
-                    .text(|addr| board.memory.read(machine, addr))
+                    .text(|addr| board.memory.read(addr))
                     .into_iter()
                     .skip(top as usize)
                     .take(rows as usize),
@@ -222,7 +222,7 @@ pub(super) fn run(
                 dispatches = 0;
                 guest_steps = 0;
             }
-            screen.draw(&status, board, machine)?;
+            screen.draw(&status, board)?;
             // The regression inspects these histories. Bound them in an open-ended session.
             board.keyboard_reads.clear();
             board.irq_vectors.clear();

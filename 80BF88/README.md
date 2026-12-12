@@ -30,12 +30,7 @@ With `bfm`, `bf`, `gzip`, and Cargo on PATH, run this from the Braintease root:
 bash 80BF88/check-inc.sh
 ```
 
-The standalone [RAM demo](fixtures/ram-roundtrip.bfm) starts with a zeroed
-tape. It writes and overwrites an opcode, fetches it from that same RAM,
-executes `INC AX`, and emits its observations with standard BF `.`. The
-runner uses a 16-bit tape and disables optimization. The hardware checker
-preloads the captured CPU state and RAM bytes, then runs [step.bfm](step.bfm)
-with host hooks disabled. It compares the modeled registers and FLAGS with all 10,000
+The hardware checker loads the captured CPU state into [step.bfm](step.bfm) and the captured bytes into motherboard memory. It compares the modeled registers and FLAGS with all 10,000
 INC captures and the 151 unprefixed `80 BF` CMP captures on the optimizing
 engine. The character-by-character oracle covers prefetched and low-address
 INC captures, and directed CMP cases. The CMP checks cover the name bytes,
@@ -43,15 +38,9 @@ operand preservation, 16-bit effective-offset wrap, 20-bit physical wrap,
 and instruction bytes crossing the IP boundary or coming from both the queue
 and RAM. Other ModR/M forms of opcode `80h` stop as unsupported.
 
-`step.bfm` expands to a single CPU step using ordinary Brainfuck commands.
-A full physical address space takes 6,292,045 16-bit tape cells with the
-current layout. The standalone demo reaches only its small test region.
-On the tape, the physical block at `FC000h`–`FFFFFh` follows the first
-16 KiB of RAM. The intervening blocks come after it in address order. This
-shortens tape walks to the BIOS while preserving the layout of low RAM.
+Guest RAM occupies a linear 1 MiB array on the motherboard.
 The hardware register replays select `SNAPSHOT_TIMING` for nominal instruction
-clocks and the supplied queue bytes. The live images and standalone prefetch
-fixture exercise the running BIU. Per-clock comparison against silicon remains open.
+clocks and the supplied queue bytes. The live image exercises the running BIU. Per-clock comparison against silicon remains open.
 
 ## Replay the PC DOS bootstrap through INT 13h
 
@@ -69,7 +58,7 @@ It seeds vector `13h` with the IBM 5150 diskette entry `F000:EC59`.
 instruction budget. The check observes the state just before `INT 13h`
 and after fourteen instructions. At handler entry, `SS:SP` is `0000:7BFA`.
 The three stack words from there are `7C4D`, `0000`, and `F296`.
-The CPU obtains the handler address from the tape's vector table and clears
+The CPU obtains the handler address from the interrupt vector table and clears
 IF and TF. The replay ends before the first handler instruction.
 
 This slice implements `JMP rel8`, `CLI`, `STI`, `INT imm8`, and the
@@ -133,7 +122,7 @@ retires the instruction and continues. The test adapter records the writes. Peri
 
 The same `--bios` check runs past the port writes and through the checksum in
 the original April 1981 ROM. The BIOS scans its 8,192 bytes from `CS:E000h`
-through `CS:FFFFh` and adds each byte into AL with ordinary tape reads.
+through `CS:FFFFh` and adds each byte into AL with memory reads.
 The `CS:` prefix applies to the memory operand in the following instruction.
 [IBM ROS checksum listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=199)
 
@@ -146,7 +135,7 @@ six writes as before. The first timer test begins after this checkpoint.
 The literal interpreter and optimized engine also run a relocated
 three-byte version with both zero and nonzero sums. Those checks cover
 segment selection, addition flags, loop termination, and the return address
-from tape memory.
+from guest memory.
 
 ## Replay the channel 1 timer test
 
@@ -201,7 +190,7 @@ before initializing the 8259A. [IBM 8255A switch map](https://mail.minuszerodegr
 The check seeds every onboard RAM byte with a nonzero value. It verifies
 that the BIOS reads the seeded word at `0040:0072` and that Brainfuck clears
 physical addresses `00000h` through `03FFFh` while preserving a guard byte at
-`04000h` and the ROM. Each `STOSB` writes to tape RAM through the CPU's normal
+`04000h` and the ROM. Each `STOSB` writes to RAM through the CPU's normal
 segmented store path. The PPI model currently supplies the switch inputs
 used by POST.
 
@@ -209,10 +198,10 @@ used by POST.
 
 Continuing from `F000:E199`, the ROM sends ICW1 `13h`, ICW2 `08h` and ICW4
 `09h` to the [8259A](pic.rs), selecting one edge-triggered controller with
-8086 vectors `08h`–`0Fh`. It restores the BDA reset word on tape. The seeded
+8086 vectors `08h`–`0Fh`. It restores the BDA reset word in RAM. The seeded
 word `DEADh` takes the cold-start path, where the BIOS puts `F000:E2B6` in
 vector `09h` and calls its keyboard reset routine. The checker verifies
-both writes and the `CALL` return address on the tape stack.
+both writes and the `CALL` return address on the guest stack.
 [IBM POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=198)
 
 The BIOS drives the keyboard reset lines through port `61h`, including the
@@ -236,14 +225,13 @@ The [device runner](run-io.bfm) optionally samples INTR at instruction
 boundaries using `$` with mailbox status 5. Brainfuck checks IF and the
 one-instruction inhibit before asking for the pin level. It uses two more
 `$` calls with statuses 6 and 7 for INTA, then saves FLAGS, CS and IP on
-its tape stack and fetches the handler from the tape's interrupt vector table.
-The standalone runner uses the same CPU with ordinary Brainfuck commands.
+its stack and fetches the handler from the interrupt vector table.
 [Intel 8086 and 8088 interrupt handling](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=47)
 
 The original POST handler masks the PIC, sends EOI and executes `IRET`. The
 reset routine then reads `AAh`, clears the keyboard latch through port `61h`
 and returns to `F000:E1D1` with `BL=AAh`. The checker verifies the port and
-acknowledge sequence, the IRQ frame in tape RAM, and the restored stack.
+acknowledge sequence, the IRQ frame in RAM, and the restored stack.
 
 ## Replay the onboard RAM pattern test
 
@@ -264,17 +252,9 @@ To time one pass on the release runner, run these commands from the repository r
 with the April 1981 BIOS in the launcher's media directory.
 
 ```sh
-scripts/run-80bf88.sh --tape-ram --no-jit --build-only
+scripts/run-80bf88.sh --no-jit --build-only
 build/80bf88/cargo/release/bf8088-check --bench-ram-pass \
     build/80bf88/run-io.bf build/80bf88/media/5700051.bin
-```
-
-For the same pass with host RAM, use the matching image and flag.
-
-```sh
-scripts/run-80bf88.sh --no-jit --build-only
-build/80bf88/cargo/release/bf8088-check --bench-ram-pass --host-ram \
-    build/80bf88/run-host-ram.bf build/80bf88/media/5700051.bin
 ```
 
 The benchmark starts at `F000:E030` with the first bank filled with `FFh`.
@@ -289,7 +269,7 @@ From `F000:E1F2`, the BIOS installs the NMI and Print Screen vectors, writes
 and reads back PIC masks `00h` and `FFh`, and sets all eight hardware IRQ
 vectors to its temporary handler. It enables CPU interrupts with all PIC
 inputs masked and sees no IRQ during two complete 65,536-iteration waits.
-The checker verifies the vector words on tape and observes the branch to
+The checker verifies the vector words in RAM and observes the branch to
 `F000:E285`. [IBM 8259 POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=199)
 
 The ROM then programs [PIT channel 0](pit.rs) for binary mode 0. The model
@@ -297,7 +277,7 @@ loads the count on the next PIT tick, then raises OUT at terminal count.
 The short count `16h` produces IRQ0, and the 8259A returns vector `08h`.
 The ROM's temporary handler masks interrupts, sends EOI, and returns.
 The longer count `FFh` stays quiet throughout the second wait. The checker
-verifies both cases, the interrupt frame on tape, and the final jump to
+verifies both cases, the interrupt frame in RAM, and the final jump to
 `F000:E2EC`. [IBM 8253 POST listing](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=200) · [Intel 8253 mode 0](https://bitsavers.trailing-edge.com/components/intel/_dataBooks/1979_Intel_Peripheral_Design_Handbook.pdf#page=49)
 
 ## Install BIOS vectors and start the periodic timer
@@ -320,11 +300,11 @@ bash 80BF88/check-inc.sh --bios /path/to/5700051.bin --basic /path/to/BASIC100.r
 ```
 
 The combined C1.00 image has SHA-1 `815b13c6da5cdc215200e504b80013666cbdef16`.
-The BIOS computes and verifies all four module checksums on tape. It then
+The BIOS computes and verifies all four module checksums in memory. It then
 initializes the 6845 in monochrome mode, verifies the 4 KiB text buffer and
 checks the horizontal and video status signals. The MDA model derives the
 status from the programmed timing and reverse-video spaces read from the
-same tape that the CPU writes. POST then records 16 KiB of conventional RAM
+same memory that the CPU writes. POST then records 16 KiB of conventional RAM
 and reaches `F000:E4C7`. [Cassette BASIC C1.00](https://www.pcjs.org/machines/pcx86/ibm/5150/rom/basic/) · [IBM MDA registers](https://bitsavers.trailing-edge.com/pdf/ibm/pc/pc/6025008_PC_Technical_Reference_Aug81.pdf#page=58)
 
 ## Finish POST and reach the bootstrap
@@ -362,9 +342,7 @@ scripts/run-80bf88.sh
 
 The live machine and the scripted boot check use host RAM and the native
 Brainfuck JIT on ARM64 and x86-64. Other architectures use the optimizing
-interpreter. Select `--no-jit` to run that interpreter explicitly or
-`--tape-ram` to boot with guest memory on the BF tape. The two options can
-be combined. `--host-ram` and `--jit` still select those modes explicitly.
+interpreter. Select `--no-jit` to run that interpreter explicitly.
 
 Before the BIU gained prefetch and DMA grants, the live JIT launcher on an
 arm64 Mac reached the first `A>` in 14.0 seconds from a verified POST
@@ -385,8 +363,8 @@ seven seconds to run `DIR` and return to the prompt.
 Set `BF88_BUILD` to use a different build directory. Cargo checks both
 release binaries on launch.
 During expansion, the launcher shows the active macro, call count, final byte
-count and elapsed time. Each image has its own build stamp and expansion log
-(`expand.log` or `expand-host-ram.log`) under the build directory.
+count and elapsed time. The image has a build stamp and an expansion log
+(`expand.log`) under the build directory.
 Later runs reuse the expanded CPU when the BFM sources and the macro
 expander match. `--build-only` warms the cache without
 requiring any boot media.
@@ -491,7 +469,7 @@ offset wrap. IP advances when the execution unit consumes a byte. A demand
 fetch stalls an empty queue. A store can overwrite a queued or in-flight
 opcode, and the CPU still executes the sampled byte. A taken control transfer
 discards queued bytes and the pending fetch. POST checkpoints save this state.
-[Brainfuck prefetch](prefetch.bfm) · [Standalone example](fixtures/prefetch.bfm) · [Intel 8088 datasheet, p. 14](https://datasheets.chipdb.org/Intel/x86/808x/datashts/8088/231456-006.pdf#page=14)
+[Brainfuck prefetch](prefetch.bfm) · [Intel 8088 datasheet, p. 14](https://datasheets.chipdb.org/Intel/x86/808x/datashts/8088/231456-006.pdf#page=14)
 
 Each implemented instruction charges nominal execution time. The BIU charges
 operand and I/O cycles as they happen, then spends the remaining clocks on
@@ -514,7 +492,7 @@ checks the data with CPU loads before and after the first byte is due.
 
 Ripple’s original `cpu.bfm` expands to zero BF input instructions. LOAD copies a cell from the RAM lane. A store to the mapped output address can execute `.`. The later RBF host makes device boundaries explicit with annotations such as `?` and `!`. Its runner rejects an executable comma. The Riplix shell reads keyboard status and consumes a queued byte when one is available. [Original CPU](../src/experiments/cpu.bfm) · [Ripple host contract](../src/ripple-asm/BF_HOST.md) · [RBF runner](../rbf/src/runner.rs) · [Shell input driver](../ports/fuzix/rbf/devices.c)
 
-For every CPU memory cycle, both images run the same Brainfuck BIU macro.
+For every CPU memory cycle, all images run the same Brainfuck BIU macro.
 It drives A0–A19 with `((segment << 4) + offset) & 0xFFFFF` and discards
 the carry out of A19. For a word, the CPU increments the 16-bit offset
 and drives the address again for the high byte. Instruction fetches, operand
@@ -530,11 +508,7 @@ Cell zero carries the separate port and interrupt hooks. These signals describe
 a byte transaction. Individual 8088 bus clock phases are outside this interface.
 [CPU memory macros](8088.bfm) · [Host memory implementation](memory.rs)
 
-The tape-RAM reference image consumes the same address bits and executes
-the memory transfer entirely in BF. A loader places firmware and program bytes
-on the tape before execution. Device-free programs can run on an ordinary
-Brainfuck interpreter with sufficiently many wrapping 16-bit cells. The
-standalone demo and hardware capture suite exercise this path.
+The former on-tape RAM implementation and standalone examples are preserved in commit `38b7a596`. For example, use `git show 38b7a596:80BF88/fixtures/ram-roundtrip.bfm` to read the original demonstration.
 
 A keystroke enters the keyboard device asynchronously. Until then the
 motherboard continues to supply its current state, and the CPU, timer and

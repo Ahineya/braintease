@@ -1,8 +1,7 @@
 // MARK: ------------- TAPE -------------
 //
 // CPU mailbox and BIU timing cells precede twenty rows of least-significant-first bits.
-// In the tape-RAM image, guest RAM follows those rows, with a data cell and
-// navigation scratch per byte. The host-RAM image ends after the CPU rows.
+// Guest RAM is on the motherboard.
 
 #define RESET 0
 #define STATUS 1
@@ -85,16 +84,6 @@
 #define L_DATA_SEGMENT 25
 #define L_FETCH_OFFSET 26
 
-// 4096 pages of 256 bytes. RAM_PAGE_STRIDE is 256 * RAM_STRIDE.
-#define RAM_STRIDE 6
-#define RAM_PAGE_STRIDE 1536
-#define M_PAGE_MARK 0
-#define M_BYTE_MARK 1
-#define M_PAGE_COUNT 2
-#define M_BYTE_COUNT 3
-#define M_TRANSFER 4
-#define M_BYTE 5
-
 // MARK: ------------- LANES -------------
 
 #define clear [-]
@@ -108,6 +97,9 @@
 
 // The body begins and ends at the base. It must leave the tested cell zero.
 #define take_if_set(n, body) @lane(n, [ @clear @prev(n) body @next(n) ])
+
+#define move_forward(lane, distance) @lane(lane, [- @next(distance) + @prev(distance)])
+#define move_backward(lane, distance) @lane(lane, [- @prev(distance) + @next(distance)])
 
 // Transfer into the destination. Copy preserves the source via a zero cell.
 #define move(src, dst) @lane(src, [- @prev(src) @lane(dst, +) @next(src)])
@@ -178,52 +170,6 @@
     @prevwords(15) @prev(#CORE_HEADER)
 }
 
-// MARK: ------------- TAPE RAM -------------
-
-#define ram_base @next(#CORE_HEADER) @nextwords(20)
-#define core_base @prevwords(20) @prev(#CORE_HEADER)
-#define move_forward(lane, distance) @lane(lane, [- @next(distance) + @prev(distance)])
-#define move_backward(lane, distance) @lane(lane, [- @prev(distance) + @next(distance)])
-
-// Follow Ripple's moving-counter approach. Each move marks the destination
-// so the transfer can walk back and erase all marks, including on repeated
-// accesses. The first page and first byte of each seek act as zero sentinels.
-#define seek(count, mark, distance, carry) {
-    @lane(count, [
-        - @prev(count)
-        @move_forward(count, distance)
-        carry
-        @next(distance) @lane(mark, +) @next(count)
-    ])
-}
-#define rewind(mark, distance) {
-    @lane(mark, [
-        - @prev(mark)
-        @move_backward(#M_TRANSFER, distance)
-        @prev(distance) @next(mark)
-    ])
-}
-
-// At the RAM base, the caller supplies the page and byte counters. Read
-// returns a copy in M_TRANSFER. Write consumes the byte in M_TRANSFER.
-#define access_ram(at_byte, on_page_hop, on_byte_hop) {
-    @seek(#M_PAGE_COUNT, #M_PAGE_MARK, #RAM_PAGE_STRIDE, on_page_hop)
-    @seek(#M_BYTE_COUNT, #M_BYTE_MARK, #RAM_STRIDE, on_byte_hop)
-    at_byte
-    @rewind(#M_BYTE_MARK, #RAM_STRIDE)
-    @rewind(#M_PAGE_MARK, #RAM_PAGE_STRIDE)
-}
-#define read_ram @access_ram(
-    @copy(#M_BYTE, #M_TRANSFER, #M_PAGE_COUNT),
-    @move_forward(#M_BYTE_COUNT, #RAM_PAGE_STRIDE),
-    @next(0)
-)
-#define write_ram @access_ram(
-    @lane(#M_BYTE, @clear) @move(#M_TRANSFER, #M_BYTE),
-    @move_forward(#M_BYTE_COUNT, #RAM_PAGE_STRIDE) @move_forward(#M_TRANSFER, #RAM_PAGE_STRIDE),
-    @move_forward(#M_TRANSFER, #RAM_STRIDE)
-)
-
 // MARK: ------------- BUS INTERFACE UNIT -------------
 
 #define segment_bit(segment) {
@@ -250,58 +196,7 @@
     @segment_bit(segment) @sum_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
 }
 
-// Collapse the physical-address bits into 12-bit page and 8-bit offset
-// counters, consuming the temporary address lane. Horner's rule uses only
-// local moves during packing.
-#define fold_address_bit {
-    @move(#L_ADDRESS, #L_TOTAL)
-    @lane(#L_TOTAL, [
-        - @prevword ++ @nextword
-    ])
-    @prevword
-}
-#define address_part(folds, rows_to_ram, counter) {
-    {repeat(folds, @fold_address_bit)}
-    @move(#L_ADDRESS, #L_TOTAL)
-    @lane(#L_TOTAL, [
-        - @prev(#L_TOTAL)
-        @nextwords(rows_to_ram) @lane(counter, +) @prevwords(rows_to_ram)
-        @next(#L_TOTAL)
-    ])
-}
-// Keep the first 16 KiB in place. Move the top 16 KiB immediately
-// after it and shift the intervening blocks by one to keep one cell per byte.
-// The pointer is at address bit 19 on entry and exit.
-#define place_firmware_near_ram {
-    // The six high bits are all zero for the first block and all one for the last.
-    @prevwords(5)
-    {repeat(5, @copy(#L_ADDRESS, #L_TEST, #L_COPY_TMP) @move_to_next_row(#L_TEST, #L_TEST))}
-    @copy(#L_ADDRESS, #L_TEST, #L_COPY_TMP)
-    @copy(#L_TEST, #L_HALF_TMP, #L_COPY_TMP)
-    @take_if_set(#L_HALF_TMP,
-        @lane(#L_TEST, ------) @lane(#L_HALF_TMP, +)
-        @take_if_set(#L_TEST,
-            @lane(#L_HALF_TMP, @clear)
-            @prevwords(5) @lane(#L_TOTAL, +)
-            {repeat(5, @increment_bit(#L_ADDRESS) @carry_to_next_row)}
-            @increment_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
-        )
-        @take_if_set(#L_HALF_TMP,
-            {repeat(5, @lane(#L_ADDRESS, @clear) @prevword)}
-            @lane(#L_ADDRESS, @clear +) @nextwords(5)
-        )
-    )
-}
-#define address_to_ram(segment, offset) {
-    @drive_address_bus(segment, offset)
-    @place_firmware_near_ram
-    @address_part(11, 12, #M_PAGE_COUNT)
-    @prevword
-    @address_part(7, 20, #M_BYTE_COUNT)
-    @nextwords(20)
-}
-// Both RAM backends use the same BIU. The host samples the address lines
-// at the read/write strobe on A19. DATA_BYTE carries D0..D7.
+// DATA_BYTE carries D0..D7. The motherboard samples A0..A19.
 // A pending channel-2 operation asks the BIU for bus opportunities. The board
 // rearms DMA_ACTIVE while bytes remain. Only a completed transfer costs clocks.
 #ifdef DEVICE_BUS
@@ -319,7 +214,6 @@
 #ifndef DEVICE_BUS
 #define yield_bus @next(0)
 #endif
-#ifdef HOST_RAM
 #define memory_bus(segment, offset, strobe) {
     @drive_address_bus(segment, offset)
     @lane(#L_ADDRESS, strobe)
@@ -328,18 +222,6 @@
 }
 #define read_bus_byte(segment, offset) @memory_bus(segment, offset, ?)
 #define write_bus_byte(segment, offset) @memory_bus(segment, offset, !) @lane(#DATA_BYTE, @clear)
-#endif
-#ifndef HOST_RAM
-#define read_bus_byte(segment, offset) {
-    @lane(#DATA_BYTE, @clear)
-    @address_to_ram(segment, offset)
-    @read_ram
-    @lane(#M_TRANSFER, [
-        - @prev(#M_TRANSFER) @core_base @lane(#DATA_BYTE, +) @ram_base @next(#M_TRANSFER)
-    ])
-    @core_base
-}
-#endif
 #include "prefetch.bfm"
 #define read_segmented_byte(segment, offset) @data_cycle @read_bus_byte(segment, offset)
 #define write_segmented_byte(segment, offset) @data_cycle @write_bus_byte(segment, offset)
@@ -575,15 +457,6 @@
     @prevwords(first_row) @prev(#CORE_HEADER)
 }
 #define pack_byte(first_row, src) @pack_bits(first_row, 7, src, #DATA_BYTE)
-#ifndef HOST_RAM
-#define write_bus_byte(segment, offset) {
-    @lane(#DATA_BYTE, [
-        - @prev(#DATA_BYTE) @ram_base @lane(#M_TRANSFER, +) @core_base @next(#DATA_BYTE)
-    ])
-    @address_to_ram(segment, offset)
-    @write_ram @core_base
-}
-#endif
 // Like read_word, the high byte uses the next offset in the same segment.
 #define write_word(segment, offset, src) {
     @pack_byte(0, src) @write_segmented_byte(segment, offset)

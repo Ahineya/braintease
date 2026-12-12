@@ -103,7 +103,7 @@ impl Board {
         if access == DeviceAccess::BusGrant {
             let transferred = self.disk.grant_dma(clock, &mut self.dma, |address, byte| {
                 if address < self.conventional_bytes {
-                    self.memory.write(machine, address, byte);
+                    self.memory.write(address, byte);
                 }
             });
             machine.write_cell(DMA_STOLEN, u16::from(transferred));
@@ -144,7 +144,7 @@ impl Board {
                     0x3BA => {
                         let status = self
                             .display
-                            .status(clock, |address| self.memory.read(machine, address));
+                            .status(clock, |address| self.memory.read(address));
                         self.display_status[usize::from(status)] = true;
                         status
                     }
@@ -257,21 +257,22 @@ fn reach(
 
 pub(super) fn run(
     program: &Program,
-    tape: &[u16],
+    state: &TestState,
     timer: &mut TimerClock,
     pic: &mut pic::Controller,
     ppi: &mut ppi::SystemPorts,
+    has_basic: bool,
 ) -> Result<()> {
     let mut runner = Runner::Interpreter(program);
-    let mut machine = Machine::new(tape.len())?;
-    machine.tape_mut().copy_from_slice(tape);
+    let mut machine = Machine::new(CORE_CELLS)?;
+    machine.tape_mut().copy_from_slice(&state.core);
     machine.write_cell(STEP_COUNT, u16::MAX);
     let mut board = Board::new(
         timer.clone(),
         pic.clone(),
         ppi.clone(),
         ONBOARD_RAM,
-        Memory::Tape,
+        state.memory.clone(),
     );
     reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE33B))?;
     let tape = machine.tape();
@@ -280,14 +281,14 @@ pub(super) fn run(
     assert_eq!(board.irq_vectors, [8, 9]);
     for i in 0..64 {
         assert_eq!(
-            tape[ram_cell(0x40 + i)],
-            tape[ram_cell(0xFFF13 + i)],
+            board.memory.read(0x40 + i),
+            board.memory.read(0xFFF13 + i),
             "BIOS vector byte {i}"
         );
     }
     assert_eq!(board.pic.read(0x21)?, 0xFF);
     println!("PASS: BIOS copied the INT 10h–1Fh vectors, programmed the periodic system timer, and passed the keyboard check to F000:E33B");
-    if machine.tape_len() <= ram_cell(0xF6000) {
+    if !has_basic {
         return Ok(());
     }
     reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE352))?;
@@ -313,17 +314,13 @@ fn check_video(runner: &mut Runner, machine: &mut Machine, board: &mut Board) ->
             .enumerate()
             .any(|(value, &seen)| seen && value & bit != 0));
     }
-    let tape = machine.tape();
-    verify_ram(
-        tape,
-        &[
-            (mda::Display::BASE + 4096, RAM_GUARD),
-            (0x413, 16),
-            (0x414, 0),
-        ],
-    );
+    board.memory.verify(&[
+        (mda::Display::BASE + 4096, RAM_GUARD),
+        (0x413, 16),
+        (0x414, 0),
+    ]);
     for address in (mda::Display::BASE..mda::Display::BASE + 4096).step_by(2) {
-        verify_ram(tape, &[(address, 0x20), (address + 1, 0x07)]);
+        board.memory.verify(&[(address, 0x20), (address + 1, 0x07)]);
     }
     println!("PASS: original BIOS tested monochrome VRAM and status signals, initialized 80x25 text, and found 16 KiB of RAM");
     Ok(())
@@ -337,11 +334,10 @@ fn check_cassette(runner: &mut Runner, machine: &mut Machine, board: &mut Board)
     let elapsed = u16::from_le_bytes([ticks[0], ticks[1]])
         .wrapping_sub(u16::from_le_bytes([ticks[2], ticks[3]]));
     assert!((0x410..0x540).contains(&elapsed));
-    let tape = machine.tape();
     for i in 0..96 {
         assert_eq!(
-            tape[ram_cell(0x20 + i)],
-            tape[ram_cell(0xFFEF3 + i)],
+            board.memory.read(0x20 + i),
+            board.memory.read(0xFFEF3 + i),
             "runtime vector byte {i}"
         );
     }
@@ -376,17 +372,14 @@ fn check_diskette(runner: &mut Runner, machine: &mut Machine, board: &mut Board)
     assert!(!board.disk.motor());
     assert!(board.nmi_enabled);
     assert_eq!(board.speaker_data, [true, false]);
-    verify_ram(
-        machine.tape(),
-        &[
-            (0x408, 0xBC),
-            (0x409, 0x03),
-            (0x411, 0x40),
-            (0x41A, 0x1E),
-            (0x41C, 0x1E),
-            (0x441, 0),
-        ],
-    );
+    board.memory.verify(&[
+        (0x408, 0xBC),
+        (0x409, 0x03),
+        (0x411, 0x40),
+        (0x41A, 0x1E),
+        (0x41C, 0x1E),
+        (0x441, 0),
+    ]);
     println!("PASS: original BIOS reset, recalibrated and sought the diskette drive, beeped once, and completed POST at F000:E6F2");
     Ok(())
 }
@@ -403,9 +396,9 @@ const BOOTSTRAP: (u16, u16) = (0xF000, 0xE6F2);
 fn verify_post(machine: &Machine, board: &Board) -> Result<()> {
     if (register(machine, CS), register(machine, IP)) != BOOTSTRAP
         || board.conventional_bytes != BOOT_RAM
-        || board.memory.read(machine, 0x413) != (BOOT_RAM / 1024) as u8
-        || board.memory.read(machine, 0x414) != 0
-        || board.memory.read(machine, 0x410) & 1 == 0
+        || board.memory.read(0x413) != (BOOT_RAM / 1024) as u8
+        || board.memory.read(0x414) != 0
+        || board.memory.read(0x410) & 1 == 0
         || board.checksums != [0x8000, 0xA000, 0xC000, 0xE000]
     {
         return Err("unexpected state at the 5150 BIOS bootstrap entry".into());
@@ -419,7 +412,6 @@ pub(super) fn boot(
     disk: Vec<u8>,
     interactive: bool,
     jit: bool,
-    host_ram: bool,
     post: Post,
 ) -> Result<()> {
     let mut runner = if jit {
@@ -429,21 +421,17 @@ pub(super) fn boot(
     };
     let (mut machine, mut board) = if let Post::Resume(path) = &post {
         let mut input = io::BufReader::new(fs::File::open(path)?);
-        let cells = Memory::tape_cells(host_ram);
+        let cells = CORE_CELLS;
         let machine = Machine::read_checkpoint(program, &mut input, cells)?;
         let board: Board = serde_json::from_reader(input)?;
-        let valid_memory = match &board.memory {
-            Memory::Host(bytes) => host_ram && bytes.len() == 1 << 20,
-            Memory::Tape => !host_ram,
-        };
+        let valid_memory = board.memory.bytes().len() == 1 << 20;
         if machine.tape_len() != cells || !valid_memory {
             return Err("POST checkpoint memory layout differs".into());
         }
         verify_post(&machine, &board)?;
         (machine, board)
     } else {
-        let (memory, mut machine) =
-            Memory::initialize(host_ram, initial_core(initial, true), &initial.ram)?;
+        let (memory, mut machine) = Memory::initialize(initial_core(initial, true), &initial.ram)?;
         machine.write_cell(IRQ_POLL, 1);
         machine.write_cell(STEP_COUNT, u16::MAX);
         // Two populated banks, monochrome display, one drive, no expansion RAM.
@@ -483,7 +471,7 @@ pub(super) fn boot(
 
     reach(&mut runner, &mut machine, &mut board, (0, 0x7C00))?;
     for (offset, &byte) in disk[..fdc::SECTOR_BYTES].iter().enumerate() {
-        assert_eq!(board.memory.read(&machine, 0x7C00 + offset as u32), byte);
+        assert_eq!(board.memory.read(0x7C00 + offset as u32), byte);
     }
     assert_eq!(
         board.disk.commands.last(),
@@ -500,7 +488,7 @@ pub(super) fn boot(
     let start = 7 * fdc::SECTOR_BYTES;
     let length = 20 * fdc::SECTOR_BYTES;
     for (offset, &byte) in disk[start..start + length].iter().enumerate() {
-        assert_eq!(board.memory.read(&machine, 0x600 + offset as u32), byte);
+        assert_eq!(board.memory.read(0x600 + offset as u32), byte);
     }
     println!(
         "PASS: PC DOS checked the system directory, read 20 sectors and handed off to IBMBIO.COM"
@@ -510,10 +498,7 @@ pub(super) fn boot(
     reach(&mut runner, &mut machine, &mut board, (0x2B1, 0x100))?;
     let shell_load = physical(0x2B1, 0x100);
     for (offset, &byte) in disk[0x3000..0x3040].iter().enumerate() {
-        assert_eq!(
-            board.memory.read(&machine, shell_load + offset as u32),
-            byte
-        );
+        assert_eq!(board.memory.read(shell_load + offset as u32), byte);
     }
     println!("PASS: DOS loaded COMMAND.COM from disk and entered its first instruction");
     let date_prompt = wait_for_console(&mut runner, &mut machine, &mut board, |screen| {
@@ -590,9 +575,7 @@ fn wait_for_console(
     loop {
         reach(runner, machine, board, KEYBOARD_WAIT)?;
         if !board.ppi.keyboard_pending() {
-            let screen = board
-                .display
-                .text(|address| board.memory.read(machine, address));
+            let screen = board.display.text(|address| board.memory.read(address));
             if ready(&screen) {
                 return Ok(screen);
             }
@@ -605,7 +588,7 @@ fn wait_for_console(
 }
 
 /// No interrupt poll or port access separates these two guest memory loads.
-pub(super) fn check_masked_dma(program: &Program, host_ram: bool) -> Result<()> {
+pub(super) fn check_masked_dma(program: &Program) -> Result<()> {
     let mut code = vec![0xA0, 0x00, 0x02]; // MOV AL,[0200h] before DMA is due
     code.extend([0x90; 64]);
     code.extend([0xA2, 0x01, 0x02, 0xA0, 0x00, 0x02]); // save first AL, then reread
@@ -626,7 +609,7 @@ pub(super) fn check_masked_dma(program: &Program, host_ram: bool) -> Result<()> 
     core[IRQ_POLL] = 1;
     core[STEP_COUNT] = 67;
     core[CPU_CLOCK] = 64;
-    let (memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+    let (memory, mut machine) = Memory::initialize(core, &initial.ram)?;
     let mut board = Board::new(
         TimerClock::new(64),
         pic::Controller::default(),
@@ -673,7 +656,7 @@ pub(super) fn check_masked_dma(program: &Program, host_ram: bool) -> Result<()> 
     assert_eq!(machine.read_cell(STATUS), 1);
     assert_eq!(register(&machine, AX), 0x5A);
     assert_eq!(register(&machine, FLAGS), 0xF002);
-    board.memory.verify(&machine, &[(0x200, 0x5A), (0x201, 0)]);
+    board.memory.verify(&[(0x200, 0x5A), (0x201, 0)]);
     println!("PASS: BIU granted diskette DMA before a masked-interrupt RAM load");
     Ok(())
 }

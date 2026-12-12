@@ -5,12 +5,12 @@ use super::*;
 const DATA_BYTE: usize = 2;
 const A0: usize = CORE_HEADER + 4; // L_ADDRESS, row zero
 const ADDRESS_BITS: usize = 20;
-const MEMORY_STROBE: usize = A0 + (ADDRESS_BITS - 1) * STRIDE;
+pub(super) const MEMORY_STROBE: usize = A0 + (ADDRESS_BITS - 1) * STRIDE;
 
-pub(super) fn sample_address(machine: &Machine) -> Result<usize> {
+pub(super) fn sample_address(read: impl Fn(usize) -> u16) -> Result<usize> {
     let mut address = 0;
     for bit in 0..ADDRESS_BITS {
-        let level = machine.read_cell(A0 + bit * STRIDE);
+        let level = read(A0 + bit * STRIDE);
         if level > 1 {
             return Err(format!("non-binary address line A{bit}: {level}").into());
         }
@@ -19,55 +19,37 @@ pub(super) fn sample_address(machine: &Machine) -> Result<usize> {
     Ok(address)
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(super) enum Memory {
-    Tape,
-    Host(Vec<u8>),
-}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct Memory(Vec<u8>);
 
 impl Memory {
-    pub(super) fn tape_cells(host: bool) -> usize {
-        if host {
-            RAM_BASE
-        } else {
-            // Speculative reads can reach an unseeded byte anywhere on the bus.
-            RAM_BASE + (1 << 20) * RAM_STRIDE
-        }
-    }
-
-    pub(super) fn initialize(host: bool, core: Core, image: &Ram) -> Result<(Self, Machine)> {
-        let mut machine = Machine::new(Self::tape_cells(host))?;
-        if !host {
-            initialize(machine.tape_mut(), core, image);
-            return Ok((Self::Tape, machine));
-        }
-        machine.tape_mut()[..RAM_BASE].copy_from_slice(&core);
-        let mut bytes = vec![0; 1 << 20];
+    pub(super) fn new(image: &[(u32, u8)]) -> Self {
+        let mut memory = Self(vec![0; 1 << 20]);
         for &(address, byte) in image {
-            bytes[address as usize] = byte;
+            memory.write(address, byte);
         }
-        Ok((Self::Host(bytes), machine))
+        memory
     }
 
-    pub(super) fn read(&self, machine: &Machine, address: u32) -> u8 {
-        match self {
-            Self::Tape => {
-                u8::try_from(machine.read_cell(ram_cell(address))).expect("non-byte RAM cell")
-            }
-            Self::Host(bytes) => bytes[address as usize],
-        }
+    pub(super) fn initialize(core: Core, image: &[(u32, u8)]) -> Result<(Self, Machine)> {
+        let mut machine = Machine::new(CORE_CELLS)?;
+        machine.tape_mut().copy_from_slice(&core);
+        Ok((Self::new(image), machine))
     }
 
-    pub(super) fn write(&mut self, machine: &mut Machine, address: u32, byte: u8) {
-        match self {
-            Self::Tape => machine.write_cell(ram_cell(address), u16::from(byte)),
-            Self::Host(bytes) => bytes[address as usize] = byte,
-        }
+    pub(super) fn read(&self, address: u32) -> u8 {
+        self.0[address as usize]
+    }
+    pub(super) fn write(&mut self, address: u32, byte: u8) {
+        self.0[address as usize] = byte;
+    }
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.0
     }
 
-    pub(super) fn verify(&self, machine: &Machine, expected: &Ram) {
+    pub(super) fn verify(&self, expected: &[(u32, u8)]) {
         for &(address, byte) in expected {
-            assert_eq!(self.read(machine, address), byte, "RAM at {address:05X}");
+            assert_eq!(self.read(address), byte, "RAM at {address:05X}");
         }
     }
 
@@ -79,9 +61,6 @@ impl Memory {
         mut budget: u64,
         mut execute: impl FnMut(&mut Machine, u64) -> Result<Stop>,
     ) -> Result<Stop> {
-        let Self::Host(bytes) = self else {
-            return execute(machine, budget);
-        };
         loop {
             let before = machine.dispatches();
             let stop = execute(machine, budget)?;
@@ -92,11 +71,11 @@ impl Memory {
             if pointer != MEMORY_STROBE {
                 return Err(format!("unexpected memory strobe at cell {pointer}").into());
             }
-            let address = sample_address(machine)?;
+            let address = sample_address(|i| machine.read_cell(i))?;
             if stop == Stop::Hook(b'?') {
-                machine.write_cell(DATA_BYTE, u16::from(bytes[address]));
+                machine.write_cell(DATA_BYTE, u16::from(self.0[address]));
             } else {
-                bytes[address] = u8::try_from(machine.read_cell(DATA_BYTE))?;
+                self.0[address] = u8::try_from(machine.read_cell(DATA_BYTE))?;
             }
             budget -= machine.dispatches() - before;
             if budget == 0 {
@@ -112,15 +91,15 @@ mod tests {
 
     #[test]
     fn motherboard_samples_only_the_driven_bus_and_respects_the_budget() -> Result<()> {
-        let mut core = [0; RAM_BASE];
+        let mut core = [0; CORE_CELLS];
         drive_bits(&mut core, CS, 0xFFFF);
         drive_bits(&mut core, IP, 0x0010); // CS:IP points to zero.
         let address = 0xABCDF;
         for bit in 0..ADDRESS_BITS {
             core[A0 + bit * STRIDE] = ((address >> bit) & 1) as u16;
         }
-        let (mut memory, mut machine) = Memory::initialize(true, core, &[])?;
-        memory.write(&mut machine, address, 0x40); // A DMA write.
+        let (mut memory, mut machine) = Memory::initialize(core, &[])?;
+        memory.write(address, 0x40); // A DMA write.
         let to_bus = ">".repeat(MEMORY_STROBE);
         let to_data = "<".repeat(MEMORY_STROBE - DATA_BYTE);
         let back_to_bus = ">".repeat(MEMORY_STROBE - DATA_BYTE);
@@ -141,7 +120,7 @@ mod tests {
             }
         }
         assert_eq!(machine.read_cell(DATA_BYTE), 0x41);
-        memory.verify(&machine, &[(0, 0), (address, 0x41), (address + 1, 0)]);
+        memory.verify(&[(0, 0), (address, 0x41), (address + 1, 0)]);
         Ok(())
     }
 }

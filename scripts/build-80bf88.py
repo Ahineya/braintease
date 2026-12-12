@@ -9,14 +9,13 @@ from tempfile import TemporaryDirectory
 from build_cache import c_dependencies, cached_step
 
 
-def main(build, profile):
+def main(build):
     scripts = Path(__file__).resolve().parent
-    source = scripts.parent / '80BF88' / f'{profile}.bfm'
-    host_ram = profile == 'run-host-ram'
+    source = scripts.parent / '80BF88' / 'run-io.bfm'
     compiler = build / 'cargo/release/bfm'
-    image = build / f'{profile}.bf'
-    log = build / ('expand-host-ram.log' if host_ram else 'expand.log')
-    stamp = build / ('.cpu-host-ram.json' if host_ram else '.cpu.json')
+    image = build / 'run-io.bf'
+    log = build / 'expand.log'
+    stamp = build / '.cpu.json'
 
     def expand():
         print(f'[80BF88] Expanding {source.name} (log: {log})', file=sys.stderr, flush=True)
@@ -43,9 +42,6 @@ def main(build, profile):
 
 if __name__ == '__main__':
     try:
-        profile = sys.argv[2] if len(sys.argv) > 2 else 'run-host-ram'
-        if profile not in ('run-io', 'run-host-ram'):
-            sys.exit(f'Unknown 80BF88 image: {profile}')
-        main(Path(sys.argv[1]).resolve(), profile)
+        main(Path(sys.argv[1]).resolve())
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)

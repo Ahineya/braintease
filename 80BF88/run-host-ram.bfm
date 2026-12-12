@@ -1,2 +1,0 @@
-#define HOST_RAM 1
-#include "run-io.bfm"
