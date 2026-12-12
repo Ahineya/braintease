@@ -52,6 +52,10 @@ impl Default for Cache {
 }
 
 impl Cache {
+    pub(super) fn is_inactive(&self) -> bool {
+        self.stride == 0
+    }
+
     pub(super) fn reset(&mut self) {
         // Initialize entries lazily when a scan actually needs them.
         self.stride = 0;

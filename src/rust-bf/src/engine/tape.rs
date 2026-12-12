@@ -109,6 +109,10 @@ impl Tape {
     pub(super) fn len(&self) -> usize {
         self.cells.len()
     }
+    pub(super) fn plain_cells_mut(&mut self) -> Option<&mut [u16]> {
+        self.runs.is_empty().then_some(self.cells.as_mut_slice())
+    }
+
     pub(super) fn needs_materialization(&self) -> bool {
         self.runs.len() > RUN_LIMIT
     }

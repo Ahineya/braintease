@@ -169,39 +169,43 @@ impl<'program> Jit<'program> {
                                 }
                                 continue;
                             }
-                            let mut tape = std::ptr::null_mut();
-                            for (&offset, &written) in &footprint.cells {
-                                let at = origin + offset as i128;
-                                if at >= 0 && at < length as i128 {
-                                    let at = at as usize;
-                                    tape = machine.tape.prepare_native(at, at + 1);
-                                    if written {
-                                        writes[written_count] = (at, machine.tape[at]);
-                                        written_count += 1;
-                                    }
-                                    if machine.tape.needs_materialization() {
-                                        break;
+                            if let Some(cells) = machine.uncached_cells() {
+                                (0, length, cells.as_mut_ptr())
+                            } else {
+                                let mut tape = std::ptr::null_mut();
+                                for (&offset, &written) in &footprint.cells {
+                                    let at = origin + offset as i128;
+                                    if at >= 0 && at < length as i128 {
+                                        let at = at as usize;
+                                        tape = machine.tape.prepare_native(at, at + 1);
+                                        if written {
+                                            writes[written_count] = (at, machine.tape[at]);
+                                            written_count += 1;
+                                        }
+                                        if machine.tape.needs_materialization() {
+                                            break;
+                                        }
                                     }
                                 }
-                            }
-                            if machine.tape.needs_materialization() {
-                                // Point splits are bounded; ordinary maintenance
-                                // must reclaim metadata before a native call.
-                                let before = machine.dispatches;
-                                let stop = machine.run(self.program, 1)?;
-                                remaining -= machine.dispatches - before;
-                                if stop != Stop::Budget {
-                                    return Ok(stop);
+                                if machine.tape.needs_materialization() {
+                                    // Point splits are bounded; ordinary maintenance
+                                    // must reclaim metadata before a native call.
+                                    let before = machine.dispatches;
+                                    let stop = machine.run(self.program, 1)?;
+                                    remaining -= machine.dispatches - before;
+                                    if stop != Stop::Budget {
+                                        return Ok(stop);
+                                    }
+                                    continue;
                                 }
-                                continue;
+                                // A region with no valid memory cells can only move
+                                // or fail a native bounds guard. Obtain the base
+                                // without disturbing any unrelated logical cells.
+                                if tape.is_null() {
+                                    tape = machine.tape.prepare_native(0, 1);
+                                }
+                                (0, length, tape)
                             }
-                            // A region with no valid memory cells can only move
-                            // or fail a native bounds guard. Obtain the base
-                            // without disturbing any unrelated logical cells.
-                            if tape.is_null() {
-                                tape = machine.tape.prepare_native(0, 1);
-                            }
-                            (0, length, tape)
                         } else if let Some(window) = window.filter(|(low, high, _)| {
                             *low <= machine.pointer && machine.pointer < *high
                         }) {
@@ -284,11 +288,7 @@ impl<'program> Jit<'program> {
             let slice = if self.gate.entry(machine.pc).is_some() {
                 1
             } else {
-                remaining.min(if self.program.host_hooks_enabled {
-                    64
-                } else {
-                    1
-                })
+                remaining.min(64)
             };
             let stop = machine.run(self.program, slice)?;
             remaining -= machine.dispatches - before;

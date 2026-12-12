@@ -458,8 +458,23 @@ impl Machine {
         self.write_tape(index, value);
     }
 
+    /// Writes to plain cells require no coherence work until a scan caches
+    /// a predicate or a summarized loop creates a deferred tape progression.
+    #[inline]
+    fn uncached_cells(&mut self) -> Option<&mut [u16]> {
+        if self.scan_cache.is_inactive() && self.zero_cache.is_inactive() {
+            self.tape.plain_cells_mut()
+        } else {
+            None
+        }
+    }
+
     #[inline]
     fn write_tape(&mut self, index: usize, value: u16) {
+        if let Some(cells) = self.uncached_cells() {
+            cells[index] = value;
+            return;
+        }
         // Both predicates depend only on zero-ness, not a particular value.
         let old = self.tape[index];
         if old == value {
@@ -482,12 +497,20 @@ impl Machine {
 
     #[inline]
     fn apply(&mut self, arithmetic: &Arithmetic, multiplier: u16) {
-        for &(offset, delta) in &arithmetic.changes {
-            let target = (self.pointer as isize + offset) as usize;
-            self.write_tape(
-                target,
-                self.tape[target].wrapping_add(delta.wrapping_mul(multiplier)),
-            );
+        let origin = self.pointer as isize;
+        if let Some(cells) = self.uncached_cells() {
+            for &(offset, delta) in &arithmetic.changes {
+                let cell = &mut cells[(origin + offset) as usize];
+                *cell = cell.wrapping_add(delta.wrapping_mul(multiplier));
+            }
+        } else {
+            for &(offset, delta) in &arithmetic.changes {
+                let target = (origin + offset) as usize;
+                self.write_tape(
+                    target,
+                    self.tape[target].wrapping_add(delta.wrapping_mul(multiplier)),
+                );
+            }
         }
         self.pointer = (self.pointer as isize + arithmetic.advance) as usize;
     }
