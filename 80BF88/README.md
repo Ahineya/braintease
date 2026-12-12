@@ -446,7 +446,9 @@ loader through the directory reads and the 20-sector load to `0060:0000`
 kernel. DOS loads `COMMAND.COM` from disk. The check reads the date prompt
 from monochrome VRAM and enters August 12, 1981 through the XT keyboard
 latch and IRQ1. It then types `DIR`, checks the resulting listing for known
-files, and verifies the return to `A>`. The check reads the same MDA video memory as the live console.
+files, and verifies the return to `A>`. At the new prompt it types a second
+`DIR`, verifies the echo, then presses Enter and checks the complete listing
+and prompt again. Both checks read the same MDA video memory as the live console.
 
 The PCjs archive's disk image has SHA-256
 `29a4c5eb355b2bfb1dbbece96d91eabc5c1331c6299437d00dd8d862ac126eb2`.

@@ -1528,6 +1528,7 @@
     @decode_byte(#REG_FIELD, 0xC4, @increment_high_byte(#L_AX) @retire)
     @decode_byte(#REG_FIELD, 0xC5, @increment_high_byte(#L_CX) @charge_clocks(3) @retire)
     @decode_byte(#REG_FIELD, 0xC6, @increment_high_byte(#L_DX) @charge_clocks(3) @retire)
+    @decode_byte(#REG_FIELD, 0xC7, @increment_high_byte(#L_BX) @charge_clocks(3) @retire)
     @decode_byte(#REG_FIELD, 0xC8, @decrement_register_byte(#L_AX, 0) @retire)
     @decode_byte(#REG_FIELD, 0xCA, @decrement_register_byte(#L_DX, 0) @retire)
     @decode_byte(#REG_FIELD, 0xCB, @decrement_register_byte(#L_BX, 0) @retire)

@@ -553,6 +553,22 @@ pub(super) fn boot(
         println!("{line}");
     }
     println!("PASS: original PC DOS 1.00 ran DIR and returned to A>");
+    // The second line uses DOS's previous-command buffer and executes INC BH.
+    for code in [0x20, 0x17, 0x13] {
+        board.ppi.queue_key(code);
+    }
+    wait_for_console(&mut runner, &mut machine, &mut board, |screen| {
+        screen
+            .iter()
+            .rev()
+            .find(|line| !line.is_empty())
+            .is_some_and(|line| line.eq_ignore_ascii_case("A>dir"))
+    })?;
+    board.ppi.queue_key(0x1C);
+    wait_for_console(&mut runner, &mut machine, &mut board, |screen| {
+        screen == directory.as_slice()
+    })?;
+    println!("PASS: DOS accepted input after DIR and ran a second DIR to completion");
     Ok(())
 }
 

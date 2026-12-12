@@ -25,7 +25,7 @@ Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
   --no-jit      Use the optimizing Brainfuck interpreter
   --skip-post   Resume at the BIOS bootstrap (default, runs POST on a cache miss)
   --cold-boot   Run from reset, including the full BIOS power-on self-test
-  --check       Run the scripted PC DOS 1.00 date and DIR regression
+  --check       Check the DOS boot, date entry and two successive DIR commands
   --build-only  Update the release tools and expanded CPU without booting
 
 Defaults under build/80bf88/media (or $BF88_BUILD/media):

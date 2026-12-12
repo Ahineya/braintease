@@ -3313,6 +3313,28 @@ fn check_dos_arithmetic(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Res
     };
     for (bytes, initial, expected) in [
         (
+            &[0xFE, 0xC7][..],
+            Registers {
+                bx: 0x7F35,
+                flags: 0xF203,
+                ..base
+            },
+            Registers {
+                bx: 0x8035,
+                flags: 0xFA93,
+                ..base
+            },
+        ),
+        (
+            &[0xFE, 0xC7][..],
+            Registers { bx: 0xFF35, ..base },
+            Registers {
+                bx: 0x0035,
+                flags: 0xF256,
+                ..base
+            },
+        ),
+        (
             &[0xF7, 0xF1][..],
             Registers {
                 dx: 1,
