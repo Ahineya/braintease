@@ -757,65 +757,74 @@ fn check_live_prefetch(program: &Program) -> Result<()> {
     Ok(())
 }
 
-/// The store wins the bus before the next opcode fetch. Checkpoint that
-/// fetch at T3, then change RAM again after the board has sampled the byte.
+/// STOSB prefetches the following opcode before its store. Placing the
+/// modified byte one instruction later makes the store win instead. Save at
+/// the T3 sample in both orders, then change RAM before the EU uses the byte.
 fn check_inflight_checkpoint(program: &Program) -> Result<()> {
-    let initial = Snapshot {
-        regs: Registers {
-            di: 3,
-            flags: 0xF002,
-            ..Registers::default()
-        },
-        queue: vec![],
-        ram: vec![
-            (0, 0xE4),
-            (1, 0x08),
-            (2, 0xAA),
-            (3, 0x40),
-            (4, 0x90),
-            (5, 0x90),
-        ],
-    };
-    let mut core = initial_core(&initial, false);
-    core[STEP_COUNT] = 3;
-    core[CPU_CLOCK] = 0xFFFC;
-    core[CPU_CLOCK_HIGH] = 0xFFFF;
-    let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
-    let run = |memory: &mut Memory, m: &mut Machine| {
-        memory.run(m, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))
-    };
-    let stop = run(&mut memory, &mut machine)?;
-    assert_eq!(stop.device()?, Some((DeviceAccess::Read(8), 13)));
-    assert_eq!(cpu_clock(|i| machine.read_cell(i)), 13); // 17 clocks across 32-bit wrap
-    assert_eq!(outcome(machine.tape())?.queue, [0xAA]);
-    assert_eq!(machine.read_cell(PF_LEFT), 0);
-    memory.bus.answer(&[0, 0x48]);
-    let mut saw_opcode = false;
-    loop {
-        match machine.run(program, STEP_BUDGET)? {
-            Stop::Output(b) => assert!(memory
-                .output(b, &mut |request| {
-                    saw_opcode |= request == Request::Read(3);
-                })?
-                .is_none()),
-            Stop::Input if saw_opcode => break,
-            Stop::Input => machine.provide_input(memory.bus.receive()?)?,
-            stop => return Err(format!("expected opcode read after STOSB, got {stop:?}").into()),
+    for (target, sample_clock, sampled_byte, final_ax, final_byte) in
+        [(3u16, 17, 0x40, 0x49, 0x48), (4u16, 27, 0x48, 0x47, 0x90)]
+    {
+        let address = u32::from(target);
+        let initial = Snapshot {
+            regs: Registers {
+                di: target,
+                flags: 0xF002,
+                ..Registers::default()
+            },
+            queue: vec![],
+            ram: vec![
+                (0, 0xE4),
+                (1, 0x08),
+                (2, 0xAA),
+                (3, if target == 3 { 0x40 } else { 0x90 }),
+                (4, 0x40),
+                (5, 0x90),
+                (6, 0x90),
+            ],
+        };
+        let mut core = initial_core(&initial, false);
+        core[STEP_COUNT] = target; // IN, STOSB, optional NOP, modified opcode.
+        core[CPU_CLOCK] = 0xFFFC;
+        core[CPU_CLOCK_HIGH] = 0xFFFF;
+        let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
+        let run = |memory: &mut Memory, m: &mut Machine| {
+            memory.run(m, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))
+        };
+        let stop = run(&mut memory, &mut machine)?;
+        assert_eq!(stop.device()?, Some((DeviceAccess::Read(8), 13)));
+        assert_eq!(cpu_clock(|i| machine.read_cell(i)), 13); // 17 clocks across wrap
+        assert_eq!(outcome(machine.tape())?.queue, [0xAA]);
+        assert_eq!(machine.read_cell(PF_LEFT), 0);
+        memory.bus.answer(&[0, 0x48]);
+        let mut saw_opcode = false;
+        loop {
+            match machine.run(program, STEP_BUDGET)? {
+                Stop::Output(b) => assert!(memory
+                    .output(b, &mut |request| {
+                        saw_opcode |= request == Request::Read(address);
+                    })?
+                    .is_none()),
+                Stop::Input if saw_opcode => break,
+                Stop::Input => machine.provide_input(memory.bus.receive()?)?,
+                stop => {
+                    return Err(format!("expected opcode read at {address}, got {stop:?}").into())
+                }
+            }
         }
+        assert_eq!(cpu_clock(|i| machine.read_cell(i)), sample_clock);
+        assert_eq!(machine.read_cell(PF_LEFT), 1);
+        memory.verify(&[(address, sampled_byte)]);
+        memory.write(address, 0x90);
+        let mut saved = Vec::new();
+        machine.write_checkpoint(program, &mut saved)?;
+        let mut resumed = Machine::read_checkpoint(program, saved.as_slice(), machine.tape_len())?;
+        resumed.provide_input(memory.bus.receive()?)?;
+        assert_eq!(run(&mut memory, &mut resumed)?, BusStop::Halted);
+        assert_eq!(resumed.read_cell(STATUS), 1);
+        assert_eq!(register(&resumed, AX), final_ax);
+        memory.verify(&[(address, final_byte)]);
     }
-    assert_eq!(cpu_clock(|i| machine.read_cell(i)), 21);
-    assert_eq!(machine.read_cell(PF_LEFT), 1);
-    memory.verify(&[(3, 0x48)]);
-    memory.write(3, 0x40);
-    let mut saved = Vec::new();
-    machine.write_checkpoint(program, &mut saved)?;
-    let mut resumed = Machine::read_checkpoint(program, saved.as_slice(), machine.tape_len())?;
-    resumed.provide_input(memory.bus.receive()?)?;
-    assert_eq!(run(&mut memory, &mut resumed)?, BusStop::Halted);
-    assert_eq!(resumed.read_cell(STATUS), 1);
-    assert_eq!(register(&resumed, AX), 0x47);
-    memory.verify(&[(3, 0x40)]);
-    println!("PASS: checkpoint resumed an in-flight fetch across clock wrap and a guest store");
+    println!("PASS: checkpoints preserved the sampled opcode on both sides of a guest store across clock wrap");
     Ok(())
 }
 

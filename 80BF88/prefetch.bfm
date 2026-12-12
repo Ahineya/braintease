@@ -78,6 +78,9 @@
 }
 #define prefetch_tick {
     @lane(#PF_FRESH, @clear) @advance_clock(1) @lane(#PF_LEFT, -)
+    // The end of T2 is the address-setup decision for the next fetch.
+    // Three completed bytes plus the in-flight byte reserve the last slot.
+    @pf_if_eq(#PF_LEFT, 1, @pf_if_eq(#QUEUE_COUNT, 3, @set_field(#PF_DELAY, 4)))
     @pf_if_eq(#PF_LEFT, 1, @sample_prefetch)
     @pf_if_eq(#PF_LEFT, 0, @enqueue_latch)
 }
@@ -102,8 +105,12 @@
     @take_if_set(#PF_START, @lane(#PF_FRESH, @clear) @advance_clock(1))
 }
 // A write releases the EU at the end of T3. Its T4 still owns the bus.
-#define idle_tick @pf_if_eq(#BUS_T4, 0, @idle_prefetch_tick) @finish_transfer
-#define queue_was_full @pf_if_eq(#QUEUE_COUNT, 4, @set_field(#PF_DELAY, 2))
+// At the end of a write's T4 an outstanding HOLD can take the released
+// bus even when the EU's next instruction is already in the queue.
+#define idle_tick @pf_if_eq(#BUS_T4, 0, @idle_prefetch_tick) @take_if_set(#BUS_T4, @advance_clock(1) @yield_bus)
+#define queue_was_full @pf_if_eq(#QUEUE_COUNT, 4,
+    @pf_if_eq(#PF_DELAY, 0, @set_field(#PF_DELAY, 2))
+    @pf_if_eq(#PF_DELAY, 1, @set_field(#PF_DELAY, 2)))
 #define prefix_clocks @idle_tick @idle_tick
 #define fetch_gap(n) @set_field(#FETCH_GAP, n)
 #define fetch_wait {
@@ -148,7 +155,11 @@
     // A late request misses the current address setup window. The BIU
     // finishes T4 and uses two idle clocks before issuing operand T1.
     @pf_if_eq(#PF_LEFT, 1, @finish_inflight)
-    @pf_if_eq(#PF_LEFT, 0, @advance_clock(2))
+    @pf_if_eq(#PF_LEFT, 0,
+        // With only the last slot free, an operand request in the final
+        // clock of a deferred restart waits one clock for the address bus.
+        @pf_if_eq(#PF_DELAY, 1, @pf_if_eq(#QUEUE_COUNT, 3, @advance_clock(1)))
+        @advance_clock(2))
     @set_field(#RETIRE_TIMING, 2)
 }
 // While instruction fetch is suspended, an issued transfer still completes.
