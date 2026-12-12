@@ -60,7 +60,9 @@ trap during REP, POP CS, LOCK, WAIT and word I/O across port FFFFh.
 The model retains status 2 for unimplemented reserved encodings, including
 FE /2. Instruction timings are nominal. The silicon replays use the supplied
 initial queue and compare architectural effects. Live BIU tests exercise
-prefetch, DMA ownership and interrupt delivery separately.
+prefetch, DMA ownership and interrupt delivery separately. During an interrupted
+repeat the original chip saves the IP of the last prefix. With multiple prefixes,
+the order can therefore change what IRET resumes. [Intel 8086 Family User’s Manual, string instructions](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=65)
 
 To regenerate the compact MIT-licensed fixture from the pinned upstream checkout:
 

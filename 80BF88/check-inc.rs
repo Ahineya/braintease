@@ -2922,13 +2922,16 @@ fn check_interruptible_store(program: &Program, bytes: &[u8]) -> Result<()> {
         },
     )?;
     assert_eq!(vectors, 1);
+    // Original silicon saves the IP of the last prefix. When ES follows REP,
+    // IRET resumes a single STOSB. CX still counts the outstanding repeats.
+    let resumed_repeat = bytes[bytes.len() - 2] == 0xf3;
     let tape = &machine.snapshot();
     assert_eq!(
         outcome(tape)?,
         Outcome {
             regs: Registers {
-                cx: 0,
-                di: 0x0203,
+                cx: if resumed_repeat { 0 } else { 2 },
+                di: if resumed_repeat { 0x0203 } else { 0x0202 },
                 ip: 0x0100 + bytes.len() as u16,
                 ..initial.regs
             },
@@ -2940,8 +2943,8 @@ fn check_interruptible_store(program: &Program, bytes: &[u8]) -> Result<()> {
     expected.extend([
         (0x200, 0xA5),
         (0x201, 0xA5),
-        (0x202, 0xA5),
-        (0x2FA, 0),
+        (0x202, if resumed_repeat { 0xA5 } else { 0 }),
+        (0x2FA, (bytes.len() - 2) as u8),
         (0x2FB, 1),
         (0x2FC, 0),
         (0x2FD, 0),
@@ -3959,6 +3962,7 @@ fn main() -> Result<()> {
     check_interrupt_boundary(&io_program)?;
     check_interruptible_store(&io_program, &[0xF3, 0xAA])?;
     check_interruptible_store(&io_program, &[0x26, 0xF3, 0xAA])?;
+    check_interruptible_store(&io_program, &[0xF3, 0x26, 0xAA])?;
     println!("PASS: 8259A initialization and IRQ lifecycle, plus CPU interrupt shadow and IRET");
     println!("PASS: 8237A shared byte flip-flop, register data, masks and master clear");
     println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");
