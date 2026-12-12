@@ -1,30 +1,17 @@
 use super::*;
 
-// Memory bus ABI in 8088.bfm. The hook at A19 strobes one byte transfer.
-// The BF CPU drives A0..A19. The motherboard samples their binary levels.
-const DATA_BYTE: usize = 2;
-const A0: usize = CORE_HEADER + 4; // L_ADDRESS, row zero
-const ADDRESS_BITS: usize = 20;
-pub(super) const MEMORY_STROBE: usize = A0 + (ADDRESS_BITS - 1) * STRIDE;
-
-pub(super) fn sample_address(read: impl Fn(usize) -> u16) -> Result<usize> {
-    let mut address = 0;
-    for bit in 0..ADDRESS_BITS {
-        let level = read(A0 + bit * STRIDE);
-        if level > 1 {
-            return Err(format!("non-binary address line A{bit}: {level}").into());
-        }
-        address |= usize::from(level) << bit;
-    }
-    Ok(address)
-}
-
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct Memory(Vec<u8>);
+pub(super) struct Memory {
+    bytes: Vec<u8>,
+    pub(super) bus: bus::Bus,
+}
 
 impl Memory {
     pub(super) fn new(image: &[(u32, u8)]) -> Self {
-        let mut memory = Self(vec![0; 1 << 20]);
+        let mut memory = Self {
+            bytes: vec![0; 1 << 20],
+            bus: Default::default(),
+        };
         for &(address, byte) in image {
             memory.write(address, byte);
         }
@@ -38,13 +25,13 @@ impl Memory {
     }
 
     pub(super) fn read(&self, address: u32) -> u8 {
-        self.0[address as usize]
+        self.bytes[address as usize]
     }
     pub(super) fn write(&mut self, address: u32, byte: u8) {
-        self.0[address as usize] = byte;
+        self.bytes[address as usize] = byte;
     }
     pub(super) fn bytes(&self) -> &[u8] {
-        &self.0
+        &self.bytes
     }
 
     pub(super) fn verify(&self, expected: &[(u32, u8)]) {
@@ -53,34 +40,77 @@ impl Memory {
         }
     }
 
-    // Service internal bus cycles within the caller's dispatch budget. External
-    // stops still reach the motherboard at the exact same guest instruction.
+    // Process one byte emitted by BF. Only complete device requests leave
+    // this adapter. No address or request fields are read from the CPU tape.
+    pub(super) fn output(
+        &mut self,
+        byte: u8,
+        observe: &mut impl FnMut(Request),
+    ) -> Result<Option<(DeviceAccess, u32)>> {
+        let Some(request) = self.bus.send(byte)? else {
+            return Ok(None);
+        };
+        observe(request);
+        match request {
+            Request::Read(address) => self.bus.answer(&[self.read(address)]),
+            Request::Write(address, value) => self.write(address, value),
+            Request::Device(device, clock) => return Ok(Some((device, clock))),
+        }
+        Ok(None)
+    }
+
     pub(super) fn run(
+        &mut self,
+        machine: &mut Machine,
+        budget: u64,
+        execute: impl FnMut(&mut Machine, u64) -> Result<Stop>,
+    ) -> Result<BusStop> {
+        self.run_observed(machine, budget, execute, |_| {})
+    }
+
+    pub(super) fn run_observed(
         &mut self,
         machine: &mut Machine,
         mut budget: u64,
         mut execute: impl FnMut(&mut Machine, u64) -> Result<Stop>,
-    ) -> Result<Stop> {
-        loop {
+        mut observe: impl FnMut(Request),
+    ) -> Result<BusStop> {
+        while budget > 0 {
             let before = machine.dispatches();
-            let stop = execute(machine, budget)?;
-            let pointer = machine.pointer();
-            if pointer == 0 || !matches!(stop, Stop::Hook(b'?' | b'!')) {
-                return Ok(stop);
-            }
-            if pointer != MEMORY_STROBE {
-                return Err(format!("unexpected memory strobe at cell {pointer}").into());
-            }
-            let address = sample_address(|i| machine.read_cell(i))?;
-            if stop == Stop::Hook(b'?') {
-                machine.write_cell(DATA_BYTE, u16::from(self.0[address]));
-            } else {
-                self.0[address] = u8::try_from(machine.read_cell(DATA_BYTE))?;
+            match execute(machine, budget)? {
+                Stop::Input => machine.provide_input(self.bus.receive()?)?,
+                Stop::Output(byte) => {
+                    if let Some((device, clock)) = self.output(byte, &mut observe)? {
+                        return Ok(BusStop::Device(device, clock));
+                    }
+                }
+                Stop::Halted if self.bus.idle() => return Ok(BusStop::Halted),
+                Stop::Budget => return Ok(BusStop::Budget),
+                other => {
+                    return Err(
+                        format!("unexpected BF stop {other:?} during bus transaction").into(),
+                    )
+                }
             }
             budget -= machine.dispatches() - before;
-            if budget == 0 {
-                return Ok(Stop::Budget);
-            }
+        }
+        Ok(BusStop::Budget)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum BusStop {
+    Halted,
+    Budget,
+    Device(DeviceAccess, u32),
+}
+
+impl BusStop {
+    pub(super) fn device(self) -> Result<Option<(DeviceAccess, u32)>> {
+        match self {
+            Self::Device(access, clock) => Ok(Some((access, clock))),
+            Self::Halted => Ok(None),
+            Self::Budget => Err("dispatch budget exhausted".into()),
         }
     }
 }
@@ -90,37 +120,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn motherboard_samples_only_the_driven_bus_and_respects_the_budget() -> Result<()> {
-        let mut core = [0; CORE_CELLS];
-        drive_bits(&mut core, CS, 0xFFFF);
-        drive_bits(&mut core, IP, 0x0010); // CS:IP points to zero.
-        let address = 0xABCDF;
-        for bit in 0..ADDRESS_BITS {
-            core[A0 + bit * STRIDE] = ((address >> bit) & 1) as u16;
-        }
-        let (mut memory, mut machine) = Memory::initialize(core, &[])?;
-        memory.write(address, 0x40); // A DMA write.
-        let to_bus = ">".repeat(MEMORY_STROBE);
-        let to_data = "<".repeat(MEMORY_STROBE - DATA_BYTE);
-        let back_to_bus = ">".repeat(MEMORY_STROBE - DATA_BYTE);
-        let to_board = "<".repeat(MEMORY_STROBE);
-        let program = Program::parse(
-            &format!("{to_bus}?{to_data}+{back_to_bus}!{to_board}?"),
-            true,
-            true,
-        )?;
+    fn every_byte_can_straddle_a_dispatch_budget() -> Result<()> {
+        let (mut memory, mut machine) = Memory::initialize([0; CORE_CELLS], &[(0x10203, 0xFF)])?;
+        // Read 10203h, then store the reply at 10204h.
+        let program = Program::parse(".+.+.+.,>+. .+.+ +.<.", true, false)?;
         loop {
             let before = machine.dispatches();
             let stop = memory.run(&mut machine, 1, |m, b| Ok(m.run(&program, b)?))?;
-            assert_eq!(machine.dispatches() - before, 1);
-            if stop != Stop::Budget {
-                assert_eq!(stop, Stop::Hook(b'?'));
-                assert_eq!(machine.pointer(), 0);
+            assert!(machine.dispatches() - before <= 1);
+            if stop == BusStop::Halted {
                 break;
             }
+            assert_eq!(stop, BusStop::Budget);
         }
-        assert_eq!(machine.read_cell(DATA_BYTE), 0x41);
-        memory.verify(&[(0, 0), (address, 0x41), (address + 1, 0)]);
+        memory.verify(&[(0x10203, 0xFF), (0x10204, 0xFF)]);
         Ok(())
     }
 }

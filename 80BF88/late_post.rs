@@ -67,32 +67,18 @@ impl Board {
         }
     }
 
-    fn answer(&mut self, access: DeviceAccess, machine: &mut Machine) -> Result<()> {
-        if let Some(value) = self
-            .service(access, cpu_clock(|index| machine.read_cell(index)), machine)
-            .map_err(|error| {
-                format!(
-                    "at {:04X}:{:04X} {access:?}: {error}",
-                    register(machine, CS),
-                    register(machine, IP)
-                )
-            })?
-        {
-            machine.write_cell(PORT_VALUE, u16::from(value));
-        }
-        machine.write_cell(DMA_ACTIVE, u16::from(self.disk.dma_active()));
-        if access != DeviceAccess::BusGrant && machine.read_cell(STEP_COUNT) < 32 {
-            machine.write_cell(STEP_COUNT, u16::MAX);
-        }
-        Ok(())
+    fn answer(&mut self, access: DeviceAccess, clock: u32) -> Result<u8> {
+        let value = self
+            .service(access, clock)
+            .map_err(|error| format!("at guest clock {clock}, {access:?}: {error}"))?
+            .unwrap_or(0);
+        self.memory
+            .bus
+            .answer(&[u8::from(self.disk.dma_active()), value]);
+        Ok(value)
     }
 
-    fn service(
-        &mut self,
-        access: DeviceAccess,
-        clock: u32,
-        machine: &mut Machine,
-    ) -> Result<Option<u8>> {
+    fn service(&mut self, access: DeviceAccess, clock: u32) -> Result<Option<u8>> {
         let ticks = self.timer.advance(clock);
         self.ppi.advance(clock);
         let port_b = self.ppi.port_b();
@@ -100,19 +86,17 @@ impl Board {
             self.speaker.advance(ticks);
         }
         self.disk.advance_seek(clock);
-        if access == DeviceAccess::BusGrant {
-            let transferred = self.disk.grant_dma(clock, &mut self.dma, |address, byte| {
+        let transferred = access == DeviceAccess::BusGrant
+            && self.disk.grant_dma(clock, &mut self.dma, |address, byte| {
                 if address < self.conventional_bytes {
                     self.memory.write(address, byte);
                 }
             });
-            machine.write_cell(DMA_STOLEN, u16::from(transferred));
-        }
         self.pic.set_irq(6, self.disk.irq());
         self.timer.drive_irq0(&mut self.pic);
         self.pic.set_irq(1, self.ppi.keyboard_irq());
         match access {
-            DeviceAccess::BusGrant => Ok(None),
+            DeviceAccess::BusGrant => Ok(Some(u8::from(transferred))),
             DeviceAccess::SampleIntr => Ok(Some(u8::from(self.pic.intr()))),
             DeviceAccess::AcknowledgeFirst => {
                 self.pic.acknowledge_first()?;
@@ -220,7 +204,7 @@ fn reach(
         let stop = board
             .memory
             .run(machine, 1_500_000_000, |m, b| runner.run(m, b))?;
-        let access = decode_device_stop(machine, stop)?;
+        let access = stop.device()?;
         dispatches += machine.dispatches() - before;
         if dispatches > 30_000_000_000 {
             return Err(format!(
@@ -229,7 +213,7 @@ fn reach(
             )
             .into());
         }
-        let Some(access) = access else {
+        let Some((access, clock)) = access else {
             restart_batch(machine)
                 .map_err(|error| format!("before {target_cs:04X}:{target_ip:04X}: {error}"))?;
             continue;
@@ -248,7 +232,7 @@ fn reach(
             }
             reached = (cs, ip) == target;
         }
-        board.answer(access, machine)?;
+        board.answer(access, clock)?;
         if reached {
             return Ok(());
         }
@@ -431,9 +415,7 @@ pub(super) fn boot(
         verify_post(&machine, &board)?;
         (machine, board)
     } else {
-        let (memory, mut machine) = Memory::initialize(initial_core(initial, true), &initial.ram)?;
-        machine.write_cell(IRQ_POLL, 1);
-        machine.write_cell(STEP_COUNT, u16::MAX);
+        let (memory, machine) = Memory::initialize([0; CORE_CELLS], &initial.ram)?;
         // Two populated banks, monochrome display, one drive, no expansion RAM.
         let board = Board::new(
             TimerClock::new(0),
@@ -631,26 +613,26 @@ pub(super) fn check_masked_dma(program: &Program) -> Result<()> {
     board.disk.write(0x3F2, 0x1C, 0)?;
     board.disk.advance_seek(64);
     for byte in [0x66, 0, 0, 0, 1, 2, 1, 0x2A, 0xFF] {
-        board.answer(
+        board.service(
             DeviceAccess::Write(PortWrite {
                 port: 0x3F5,
                 value: byte,
             }),
-            &mut machine,
+            64,
         )?;
     }
+    machine.write_cell(DMA_ACTIVE, u16::from(board.disk.dma_active()));
     let mut transfers = 0;
     loop {
         let stop = board
             .memory
             .run(&mut machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
-        if stop == Stop::Halted {
+        if stop == BusStop::Halted {
             break;
         }
-        let access = decode_device_stop(&machine, stop)?.unwrap();
+        let (access, clock) = stop.device()?.unwrap();
         assert_eq!(access, DeviceAccess::BusGrant);
-        board.answer(access, &mut machine)?;
-        transfers += machine.read_cell(DMA_STOLEN);
+        transfers += usize::from(board.answer(access, clock)?);
     }
     assert_eq!(transfers, 1);
     assert_eq!(machine.read_cell(STATUS), 1);

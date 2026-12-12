@@ -1,3 +1,4 @@
+mod bus;
 mod dma;
 mod fdc;
 mod late_post;
@@ -8,7 +9,8 @@ mod pit;
 mod ppi;
 
 use bf_wasm::engine::{Machine, Program, Stop};
-use memory::Memory;
+use bus::Request;
+use memory::{BusStop, Memory};
 use serde::Deserialize;
 use std::io::Read;
 use std::ops::{BitAnd, BitOr};
@@ -29,10 +31,8 @@ const CPU_CLOCK: usize = 23;
 const CPU_CLOCK_HIGH: usize = 24;
 const IRQ_POLL: usize = 28;
 const DMA_ACTIVE: usize = 33;
-const DMA_GRANT: usize = 34;
-const DMA_STOLEN: usize = 35;
 const PF_LEFT: usize = 40;
-const CORE_HEADER: usize = 49;
+const CORE_HEADER: usize = 54;
 const STRIDE: usize = 27;
 const AX: usize = 0;
 const CS: usize = 1;
@@ -172,7 +172,7 @@ impl TestMachine {
         })
     }
 
-    fn run(&mut self, program: &Program, budget: u64) -> Result<Stop> {
+    fn run(&mut self, program: &Program, budget: u64) -> Result<BusStop> {
         self.memory
             .run(&mut self.cpu, budget, |m, b| Ok(m.run(program, b)?))
     }
@@ -212,7 +212,7 @@ impl Literal {
                     jumps[open] = pc;
                     jumps[pc] = open;
                 }
-                b'+' | b'-' | b'<' | b'>' | b'?' | b'!' => {}
+                b'+' | b'-' | b'<' | b'>' | b',' | b'.' => {}
                 _ => return Err(format!("unexpected command at offset {pc}").into()),
             }
         }
@@ -232,16 +232,16 @@ impl Literal {
         let (mut pc, mut pointer) = (0, 0usize);
         for _ in 0..self.step_budget {
             match self.code.get(pc) {
-                None if pointer == 0 => return Ok(TestState { core: tape, memory }),
+                None if pointer == 0 && memory.bus.idle() => {
+                    return Ok(TestState { core: tape, memory })
+                }
                 None => return Err(format!("finished at tape cell {pointer}").into()),
-                Some(strobe @ (b'?' | b'!')) if pointer == memory::MEMORY_STROBE => {
-                    let address = memory::sample_address(|i| tape[i])? as u32;
-                    if *strobe == b'?' {
-                        tape[2] = u16::from(memory.read(address));
-                    } else {
-                        memory.write(address, u8::try_from(tape[2])?);
+                Some(b'.') => {
+                    if memory.output(tape[pointer] as u8, &mut |_| {})?.is_some() {
+                        return Err("unexpected device request in CPU-only test".into());
                     }
                 }
+                Some(b',') => tape[pointer] = u16::from(memory.bus.receive()?),
                 Some(b'+') => tape[pointer] = tape[pointer].wrapping_add(1),
                 Some(b'-') => tape[pointer] = tape[pointer].wrapping_sub(1),
                 Some(b'>') if pointer + 1 < tape.len() => pointer += 1,
@@ -267,7 +267,7 @@ impl Literal {
 fn execute_optimized(program: &Program, core: Core, ram: &[(u32, u8)]) -> Result<TestMachine> {
     let mut machine = TestMachine::new(core, ram)?;
     match machine.run(program, STEP_BUDGET)? {
-        Stop::Halted if machine.pointer() == 0 => Ok(machine),
+        BusStop::Halted if machine.pointer() == 0 => Ok(machine),
         stop => Err(format!("unexpected stop {stop:?} at cell {}", machine.pointer()).into()),
     }
 }
@@ -585,16 +585,19 @@ fn check_biu(program: &Program) -> Result<()> {
     core[STEP_COUNT] = 5;
     let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
     let mut cycles = Vec::new();
-    let stop = memory.run(&mut machine, STEP_BUDGET, |machine, budget| {
-        let stop = machine.run(program, budget)?;
-        if let Stop::Hook(strobe) = stop {
-            cycles.push((strobe, memory::sample_address(|i| machine.read_cell(i))?));
-        }
-        Ok(stop)
-    })?;
-    assert_eq!(stop, Stop::Halted);
-    let read = b'?';
-    let write = b'!';
+    let stop = memory.run_observed(
+        &mut machine,
+        STEP_BUDGET,
+        |m, b| Ok(m.run(program, b)?),
+        |request| match request {
+            Request::Read(address) => cycles.push((false, address)),
+            Request::Write(address, _) => cycles.push((true, address)),
+            Request::Device(..) => panic!("unexpected device request"),
+        },
+    )?;
+    assert_eq!(stop, BusStop::Halted);
+    let read = false;
+    let write = true;
     assert_eq!(
         cycles,
         [
@@ -662,35 +665,36 @@ fn check_locked_bus(program: &Program) -> Result<()> {
     let mut operand_cycles = Vec::new();
     let mut grants = 0;
     loop {
-        let stop = memory.run(&mut machine, STEP_BUDGET, |m, b| {
-            let stop = m.run(program, b)?;
-            if let Stop::Hook(strobe @ (b'?' | b'!')) = stop {
-                let address = memory::sample_address(|i| m.read_cell(i))?;
-                if (0x200..=0x201).contains(&address) {
-                    operand_cycles.push((strobe, address, grants));
+        let stop = memory.run_observed(
+            &mut machine,
+            STEP_BUDGET,
+            |m, b| Ok(m.run(program, b)?),
+            |request| match request {
+                Request::Read(address @ (0x200..=0x201)) => {
+                    operand_cycles.push((false, address, grants))
                 }
-            }
-            Ok(stop)
-        })?;
-        if stop == Stop::Halted {
+                Request::Write(address @ (0x200..=0x201), _) => {
+                    operand_cycles.push((true, address, grants))
+                }
+                _ => {}
+            },
+        )?;
+        let Some((access, _)) = stop.device()? else {
             break;
-        }
-        assert_eq!(
-            decode_device_stop(&machine, stop)?,
-            Some(DeviceAccess::BusGrant)
-        );
+        };
+        assert_eq!(access, DeviceAccess::BusGrant);
         grants += 1;
-        machine.write_cell(DMA_ACTIVE, 1);
+        memory.bus.answer(&[1, 0]);
     }
     let first = operand_cycles.first().unwrap().2;
     assert!(first > 0 && grants > first);
     assert_eq!(
         operand_cycles,
         [
-            (b'?', 0x200, first),
-            (b'?', 0x201, first),
-            (b'!', 0x200, first),
-            (b'!', 0x201, first)
+            (false, 0x200, first),
+            (false, 0x201, first),
+            (true, 0x200, first),
+            (true, 0x201, first)
         ]
     );
     assert_eq!(register(&machine, AX), 0x89AB);
@@ -731,7 +735,7 @@ fn check_live_prefetch(program: &Program) -> Result<()> {
             core[STEP_COUNT] = steps;
             let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
             let stop = memory.run(&mut machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
-            assert_eq!(stop, Stop::Halted);
+            assert_eq!(stop, BusStop::Halted);
             let state = outcome(machine.tape())?;
             assert_eq!(state.status, 1);
             assert_eq!(state.regs.ax, expected_ax);
@@ -777,18 +781,15 @@ fn check_inflight_checkpoint(program: &Program) -> Result<()> {
         memory.run(m, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))
     };
     let stop = run(&mut memory, &mut machine)?;
-    assert_eq!(
-        decode_device_stop(&machine, stop)?,
-        Some(DeviceAccess::Read(8))
-    );
+    assert_eq!(stop.device()?, Some((DeviceAccess::Read(8), 14)));
     assert_eq!(cpu_clock(|i| machine.read_cell(i)), 14); // 18 clocks across 32-bit wrap
     assert_eq!(outcome(machine.tape())?.queue, [0xAA]);
     assert_eq!(machine.read_cell(PF_LEFT), 2);
     let mut saved = Vec::new();
     machine.write_checkpoint(program, &mut saved)?;
     let mut resumed = Machine::read_checkpoint(program, saved.as_slice(), machine.tape_len())?;
-    resumed.write_cell(PORT_VALUE, 0x48);
-    assert_eq!(run(&mut memory, &mut resumed)?, Stop::Halted);
+    memory.bus.answer(&[0, 0x48]);
+    assert_eq!(run(&mut memory, &mut resumed)?, BusStop::Halted);
     assert_eq!(resumed.read_cell(STATUS), 1);
     assert_eq!(register(&resumed, AX), 0x49);
     memory.verify(&[(3, 0x48)]);
@@ -1258,7 +1259,7 @@ fn cold_reset_snapshot(rom: &[u8]) -> Result<Snapshot> {
         return Err("expected the April 24, 1981 IBM 5150 U33 8 KiB ROM".into());
     }
     // Seed the onboard RAM before reset to make each BIOS store observable.
-    // The guard marks the upper bound of the tested range on the tape.
+    // The guard marks the upper bound of the tested range in guest RAM.
     let mut ram: Vec<_> = (0..ONBOARD_RAM)
         .map(|address| {
             let byte = match address {
@@ -1385,12 +1386,6 @@ enum DeviceReply {
     Stop,
 }
 
-fn port_number(machine: &Machine) -> Result<u16> {
-    let lo = u8::try_from(machine.read_cell(PORT_LOW))?;
-    let hi = u8::try_from(machine.read_cell(PORT_HIGH))?;
-    Ok(u16::from_le_bytes([lo, hi]))
-}
-
 fn cpu_clock(read_cell: impl Fn(usize) -> u16) -> u32 {
     u32::from(read_cell(CPU_CLOCK)) | (u32::from(read_cell(CPU_CLOCK_HIGH)) << 16)
 }
@@ -1418,18 +1413,16 @@ fn resume_device_io(
     let start = machine.dispatches();
     loop {
         let remaining = dispatch_budget.saturating_sub(machine.dispatches() - start);
-        let Some(access) = next_device_access(program, machine, remaining)? else {
+        let Some((access, clock)) = next_device_access(program, machine, remaining)? else {
             return Ok(());
         };
         let takes_byte = matches!(
             access,
             DeviceAccess::Read(_) | DeviceAccess::SampleIntr | DeviceAccess::AcknowledgeVector
         );
-        match service(access, cpu_clock(|index| machine.read_cell(index)))? {
-            DeviceReply::Complete if !takes_byte => {}
-            DeviceReply::Input(byte) if takes_byte => {
-                machine.write_cell(PORT_VALUE, u16::from(byte))
-            }
+        match service(access, clock)? {
+            DeviceReply::Complete if !takes_byte => machine.memory.bus.answer(&[0, 0]),
+            DeviceReply::Input(byte) if takes_byte => machine.memory.bus.answer(&[0, byte]),
             DeviceReply::Stop => return Ok(()),
             _ => return Err("device response does not match port request".into()),
         }
@@ -1440,39 +1433,8 @@ fn next_device_access(
     program: &Program,
     machine: &mut TestMachine,
     budget: u64,
-) -> Result<Option<DeviceAccess>> {
-    let stop = machine.run(program, budget)?;
-    decode_device_stop(machine, stop)
-}
-
-fn decode_device_stop(machine: &Machine, stop: Stop) -> Result<Option<DeviceAccess>> {
-    if machine.pointer() == DMA_GRANT && stop == Stop::Hook(b'$') {
-        return Ok(Some(DeviceAccess::BusGrant));
-    }
-    if machine.pointer() == 0 {
-        let status = machine.read_cell(STATUS);
-        let access = match (stop, status) {
-            (Stop::Hook(b'!'), 3) => {
-                DeviceAccess::Write(port_write(|index| machine.read_cell(index))?)
-            }
-            (Stop::Hook(b'?'), 4) => DeviceAccess::Read(port_number(machine)?),
-            (Stop::Hook(b'$'), 5) => DeviceAccess::SampleIntr,
-            (Stop::Hook(b'$'), 6) => DeviceAccess::AcknowledgeFirst,
-            (Stop::Hook(b'$'), 7) => DeviceAccess::AcknowledgeVector,
-            (Stop::Halted, _) => return Ok(None),
-            _ => {
-                return Err(
-                    format!("unexpected device-run stop {stop:?} with status {status}").into(),
-                )
-            }
-        };
-        return Ok(Some(access));
-    }
-    Err(format!(
-        "unexpected device-run stop {stop:?} at cell {}",
-        machine.pointer()
-    )
-    .into())
+) -> Result<Option<(DeviceAccess, u32)>> {
+    machine.run(program, budget)?.device()
 }
 
 fn execute_port_io(
@@ -2134,6 +2096,7 @@ fn check_bios_dma(
         }
     );
     dma.write(pending.port, pending.value)?;
+    machine.memory.bus.answer(&[0, 0]);
 
     // After master clear: five setup instructions, eight ten-instruction
     // register checks, NOT and JZ, then fourteen configuration instructions.
@@ -2775,6 +2738,7 @@ fn check_bios_keyboard(
             ),
         ]
     );
+    machine.memory.bus.answer(&[0, 0]); // Complete the pending port 61h write.
     let before_return = outcome(machine.tape())?;
     assert_eq!((before_return.regs.ip, before_return.status), (0xE6B1, 3));
     assert_eq!(controller.read(0x21)?, 0xFF);
@@ -3014,18 +2978,16 @@ fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
     core[IRQ_POLL] = 1;
     core[STEP_COUNT] = u16::MAX;
     let (mut memory, mut machine) = Memory::initialize(core, &initial.ram)?;
-    let mut next_access = |machine: &mut Machine| {
-        let stop = memory.run(machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
-        decode_device_stop(machine, stop)
-    };
-
     let start = std::time::Instant::now();
     for i in 1..=bank {
-        let access = next_access(&mut machine)?;
+        let access = memory
+            .run(&mut machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?
+            .device()?
+            .map(|(access, _)| access);
         if access != Some(DeviceAccess::Read(0x62)) {
             return Err(format!("expected parity read {i}, got {access:?}").into());
         }
-        machine.write_cell(PORT_VALUE, 0); // Inactive parity-error pins.
+        memory.bus.answer(&[0, 0]); // Inactive parity-error pins.
         if i == bank {
             // IN is already charged to STEP_COUNT. Run AND through LOOP.
             machine.write_cell(STEP_COUNT, 8);
@@ -3033,7 +2995,10 @@ fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
             machine.write_cell(STEP_COUNT, u16::MAX);
         }
     }
-    assert_eq!(next_access(&mut machine)?, None);
+    assert_eq!(
+        memory.run(&mut machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?,
+        BusStop::Halted
+    );
     let elapsed = start.elapsed();
     let dispatches = machine.dispatches();
     let result = outcome(machine.tape())?;
@@ -3075,14 +3040,15 @@ fn check_bios_ram_patterns(
     ] {
         for offset in 0..ONBOARD_RAM {
             loop {
-                let access = next_device_access(program, &mut machine, budget)?;
-                timer.advance(cpu_clock(|index| machine.read_cell(index)));
+                let (access, clock) = next_device_access(program, &mut machine, budget)?
+                    .ok_or("CPU halted before parity read")?;
+                timer.advance(clock);
                 match access {
-                    Some(DeviceAccess::SampleIntr) => {
+                    DeviceAccess::SampleIntr => {
                         assert!(!controller.intr());
-                        machine.write_cell(PORT_VALUE, 0);
+                        machine.memory.bus.answer(&[0, 0]);
                     }
-                    Some(DeviceAccess::Read(0x62)) => {
+                    DeviceAccess::Read(0x62) => {
                         budget = STEP_BUDGET;
                         break;
                     }
@@ -3130,7 +3096,7 @@ fn check_bios_ram_patterns(
             }
             let parity = switches.read(0x62)?;
             assert_eq!(parity & 0xC0, 0);
-            machine.write_cell(PORT_VALUE, u16::from(parity));
+            machine.memory.bus.answer(&[0, parity]);
         }
         println!("PASS: original BIOS read back RAM pattern {pattern:02X}h across all {ONBOARD_RAM} bytes");
     }
@@ -3351,17 +3317,18 @@ fn check_bios_pic_mask(
     machine.write_cell(STEP_COUNT, u16::MAX);
     let mut mask_accesses = Vec::new();
     let mut samples = 0;
-    while let Some(access) = next_device_access(program, &mut machine, STEP_BUDGET)? {
-        timer.advance(cpu_clock(|index| machine.read_cell(index)));
+    while let Some((access, clock)) = next_device_access(program, &mut machine, STEP_BUDGET)? {
+        timer.advance(clock);
         match access {
             DeviceAccess::Write(PortWrite { port: 0x21, value }) => {
                 controller.write(0x21, value)?;
                 mask_accesses.push((false, value));
+                machine.memory.bus.answer(&[0, 0]);
             }
             DeviceAccess::Read(0x21) => {
                 let value = controller.read(0x21)?;
                 mask_accesses.push((true, value));
-                machine.write_cell(PORT_VALUE, u16::from(value));
+                machine.memory.bus.answer(&[0, value]);
             }
             DeviceAccess::SampleIntr => {
                 assert!(!controller.intr());
@@ -3384,7 +3351,7 @@ fn check_bios_pic_mask(
                 } else if samples < WAIT_INSTRUCTIONS && machine.read_cell(STEP_COUNT) < 32 {
                     machine.write_cell(STEP_COUNT, u16::MAX);
                 }
-                machine.write_cell(PORT_VALUE, 0);
+                machine.memory.bus.answer(&[0, 0]);
             }
             _ => return Err(format!("unexpected PIC mask-test device request {access:?}").into()),
         }
@@ -3444,26 +3411,27 @@ fn check_bios_system_timer(
     let mut count_clocks = Vec::new();
     let mut ack_clocks = Vec::new();
     let mut vectors = Vec::new();
-    while let Some(access) = next_device_access(program, &mut machine, STEP_BUDGET)? {
-        let clock = cpu_clock(|index| machine.read_cell(index));
+    while let Some((access, clock)) = next_device_access(program, &mut machine, STEP_BUDGET)? {
         timer.advance(clock);
         timer.drive_irq0(controller);
         match access {
             DeviceAccess::SampleIntr => {
-                machine.write_cell(PORT_VALUE, u16::from(controller.intr()))
+                machine.memory.bus.answer(&[0, u8::from(controller.intr())])
             }
             DeviceAccess::AcknowledgeFirst => {
                 controller.acknowledge_first()?;
                 assert_eq!(controller.in_service(), 1);
                 ack_clocks.push(clock);
+                machine.memory.bus.answer(&[0, 0]);
             }
             DeviceAccess::AcknowledgeVector => {
                 let vector = controller.acknowledge_vector()?;
                 vectors.push(vector);
-                machine.write_cell(PORT_VALUE, u16::from(vector));
+                machine.memory.bus.answer(&[0, vector]);
             }
             DeviceAccess::Write(PortWrite { port, value }) => {
                 writes.push((port, value));
+                machine.memory.bus.answer(&[0, 0]);
                 match port {
                     0x20 | 0x21 => controller.write(port, value)?,
                     0x43 => timer.system.control(value)?,
@@ -3805,7 +3773,7 @@ fn main() -> Result<()> {
         if args.next().is_some() {
             return Err("unexpected RAM pass argument".into());
         }
-        return bench_ram_pass(&Program::parse(&source, true, true)?, &bios);
+        return bench_ram_pass(&Program::parse(&source, true, false)?, &bios);
     }
     if args
         .peek()
@@ -3842,7 +3810,7 @@ fn main() -> Result<()> {
         if args.next().is_some() {
             return Err("unexpected boot argument".into());
         }
-        let program = Program::parse(&fs::read_to_string(program)?, true, true)?;
+        let program = Program::parse(&fs::read_to_string(program)?, true, false)?;
         return late_post::boot(
             &program,
             &load_bios(&bios, Some(&basic))?,
@@ -3859,7 +3827,7 @@ fn main() -> Result<()> {
     let bios_rom = args.next().filter(|path| !path.is_empty());
     let basic_rom = args.next().filter(|path| !path.is_empty());
     if let Some(image) = args.next() {
-        let program = Program::parse(&fs::read_to_string(image)?, true, true)?;
+        let program = Program::parse(&fs::read_to_string(image)?, true, false)?;
         check_live_prefetch(&program)?;
         check_inflight_checkpoint(&program)?;
         check_locked_bus(&program)?;
@@ -3914,7 +3882,7 @@ fn main() -> Result<()> {
 
     println!("PASS: literal BF, 7 directed CMP cases");
 
-    let optimized = Program::parse(&source, true, true)?;
+    let optimized = Program::parse(&source, true, false)?;
     let run_inc = |snapshot: &Snapshot, reset| {
         step(snapshot, reset, |core, ram| {
             run_optimized(&optimized, core, ram, false)
@@ -3964,7 +3932,7 @@ fn main() -> Result<()> {
         0x120,
     )?;
     println!("PASS: literal multi-step BF, relocated bootstrap and INT 13h stack frame");
-    let io_program = Program::parse(&io_source, true, true)?;
+    let io_program = Program::parse(&io_source, true, false)?;
     check_biu(&io_program)?;
     late_post::check_masked_dma(&io_program)?;
     check_port_output(|core, ram| literal_batch.execute(core, ram), &io_program)?;
@@ -3983,7 +3951,7 @@ fn main() -> Result<()> {
     println!("PASS: 8237A shared byte flip-flop, register data, masks and master clear");
     println!("PASS: pending port input, AL reply and nominal I/O clocks; 8253 latch and reload");
     println!("PASS: plain BF stops at OUT and the device adapter delivers each port write once");
-    let optimized_batch = Program::parse(&run_source, true, true)?;
+    let optimized_batch = Program::parse(&run_source, true, false)?;
     let run_batch =
         |core, ram: &Ram| Ok(execute_optimized(&optimized_batch, core, ram)?.snapshot());
     check_checksum_instructions(run_batch)?;

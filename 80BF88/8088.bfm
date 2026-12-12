@@ -54,7 +54,10 @@
 #define PF_FLUSH 46
 #define BUS_LOCK 47
 #define DMA_TEST 48
-#define CORE_HEADER 49
+// Four contiguous scratch cells for serializing a clock word.
+#define WIRE_WORD 49
+#define FREE_RUNNING 53
+#define CORE_HEADER 54
 #define LANES_COUNT 27
 #define L_AX 0
 #define L_CS 1
@@ -196,7 +199,8 @@
     @segment_bit(segment) @sum_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
 }
 
-// DATA_BYTE carries D0..D7. The motherboard samples A0..A19.
+#include "bus.bfm"
+
 // A pending channel-2 operation asks the BIU for bus opportunities. The board
 // rearms DMA_ACTIVE while bytes remain. Only a completed transfer costs clocks.
 #ifdef DEVICE_BUS
@@ -205,7 +209,7 @@
     @copy(#BUS_LOCK, #DMA_TEST, #CLOCK_TMP)
     @take_if_set(#DMA_TEST, @move(#DMA_GRANT, #DMA_ACTIVE))
     @lane(#DMA_GRANT, [
-        - $ @prev(#DMA_GRANT)
+        - @prev(#DMA_GRANT) @dma_grant
         @take_if_set(#DMA_STOLEN, @advance_clock(4) @move(#DMA_ACTIVE, #DMA_GRANT))
         @next(#DMA_GRANT)
     ])
@@ -214,14 +218,6 @@
 #ifndef DEVICE_BUS
 #define yield_bus @next(0)
 #endif
-#define memory_bus(segment, offset, strobe) {
-    @drive_address_bus(segment, offset)
-    @lane(#L_ADDRESS, strobe)
-    {repeat(19, @lane(#L_ADDRESS, @clear) @prevword)}
-    @lane(#L_ADDRESS, @clear) @prev(#CORE_HEADER)
-}
-#define read_bus_byte(segment, offset) @memory_bus(segment, offset, ?)
-#define write_bus_byte(segment, offset) @memory_bus(segment, offset, !) @lane(#DATA_BYTE, @clear)
 #include "prefetch.bfm"
 #define read_segmented_byte(segment, offset) @data_cycle @read_bus_byte(segment, offset)
 #define write_segmented_byte(segment, offset) @data_cycle @write_bus_byte(segment, offset)

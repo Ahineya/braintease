@@ -1,0 +1,35 @@
+// Standard BF output sends one request byte. Standard BF input receives one
+// reply byte. All macros enter and leave at the core origin unless noted.
+#define input_byte ,
+#define bus_tag(n) @next(#WIRE_WORD) {repeat(n, +)} . @clear @prev(#WIRE_WORD)
+
+// Consume a group of physical address bits, most significant first, packing
+// into a byte by doubling the partial value as we move down each row.
+#define address_byte(folds) {
+    {repeat(folds, @move(#L_ADDRESS, #L_TOTAL)
+        @lane(#L_TOTAL, [- @prevword ++ @nextword]) @prevword)}
+    @move(#L_ADDRESS, #L_TOTAL) @lane(#L_TOTAL, . @clear)
+}
+#define send_address(segment, offset) {
+    @drive_address_bus(segment, offset)
+    @address_byte(3) @prevword @address_byte(7) @prevword @address_byte(7)
+    @prev(#CORE_HEADER)
+}
+#define read_bus_byte(segment, offset) {
+    @bus_tag(0) @send_address(segment, offset) @lane(#DATA_BYTE, @input_byte)
+}
+#define write_bus_byte(segment, offset) {
+    @bus_tag(1) @send_address(segment, offset) @lane(#DATA_BYTE, . @clear)
+}
+
+// Output a 16-bit clock word little-endian. The low byte comes directly
+// from BF output. Divide a scratch copy by 256 for the high byte.
+#define send_clock_word(src) {
+    @lane(src, .) @copy(src, #WIRE_WORD, #CLOCK_TMP)
+    @next(#WIRE_WORD) {repeat(8, @halve > @clear >> [-<<<+>>>] <<<)} . @clear @prev(#WIRE_WORD)
+}
+#define send_clock @send_clock_word(#CPU_CLOCK) @send_clock_word(#CPU_CLOCK_HIGH)
+#define send_port @lane(#PORT_LOW, .) @lane(#PORT_HIGH, .)
+#define device_reply(dst) @lane(#DMA_ACTIVE, @input_byte) @lane(dst, @input_byte)
+#define discard_reply @device_reply(#WIRE_WORD) @lane(#WIRE_WORD, @clear)
+#define dma_grant @bus_tag(8) @send_clock @device_reply(#DMA_STOLEN)

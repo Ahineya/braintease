@@ -26,6 +26,10 @@ def main(build):
                            check=True, cwd=source.parent)
             if not output.stat().st_size:
                 raise RuntimeError('bfm produced an empty CPU image')
+            with output.open('rb') as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b''):
+                    if chunk.translate(None, b'+-<>[],.\r\n\t '):
+                        raise RuntimeError('expanded CPU contains a non-Brainfuck byte')
             os.replace(output, image)
 
     with (build / '.build.lock').open('a') as lock:
@@ -34,7 +38,7 @@ def main(build):
         except BlockingIOError:
             print('[80BF88] Waiting for another CPU build...', file=sys.stderr, flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
-        inputs = [compiler, *c_dependencies(source, [source.parent])]
+        inputs = [Path(__file__), compiler, *c_dependencies(source, [source.parent])]
         if not cached_step(stamp, inputs, ['expand', '--strip-comments'],
                            expand, [image]):
             print(f'[80BF88] Reusing cached Brainfuck CPU: {image}', file=sys.stderr)

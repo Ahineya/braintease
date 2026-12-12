@@ -24,7 +24,7 @@ The two downloaded manuals are in `references/manuals/`. The hardware fixture is
 
 ## Replay the first 8088 instructions
 
-With `bfm`, `bf`, `gzip`, and Cargo on PATH, run this from the Braintease root:
+From the Braintease root, run the hardware checker with `bfm`, `gzip`, Python 3 and Cargo on PATH. The check builds the plain `bf` CLI from this checkout.
 
 ```sh
 bash 80BF88/check-inc.sh
@@ -114,9 +114,9 @@ routine at `F000:E20B`. [IBM BIOS listing](https://ps2.infania.net/IBM_5150_Tech
 
 Brainfuck decodes `OUT imm8,AL` and `OUT DX,AL` and places the port's low byte,
 its high byte, and the data byte in tape cells 18 through 20. [run.bfm](run.bfm)
-remains ordinary BF and stops at a pending write with status 3. The device
-runner calls `!` at tape cell zero to deliver that write, then Brainfuck
-retires the instruction and continues. The test adapter records the writes. Peripheral state remains ahead.
+stops at the pending write with status 3. The live image sends the port number
+and value to the motherboard through BF output, reads the reply, and retires
+the instruction.
 
 ## Replay the U33 ROM checksum
 
@@ -147,14 +147,12 @@ at the pending DMA master-clear write to port `0Dh` with `CS:IP=F000:E119`,
 then services the write and resumes the same machine.
 [IBM POST listing](https://www.minuszerodegrees.net/manuals/IBM/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=199)
 
-Brainfuck prepares port reads just as it prepares writes. Plain BF stops at
-a pending `IN` with status 4. The device runner calls `?` at tape cell zero,
-the host places the reply byte in cell 20, and Brainfuck updates AL. Both
-immediate and DX byte port addressing are exercised by the checker.
+Brainfuck prepares both immediate and DX port reads. The bounded CPU runner
+stops at a pending `IN` with status 4. The live image sends the port number
+and consumes the returned byte with a BF input instruction before updating AL.
 
 The [channel 1 model](pit.rs) implements the mode 2 countdown, low-byte
-latching, and deferred reload. At port hooks the motherboard advances the
-counter using the elapsed nominal 8088 instruction clocks on tape. The
+latching, and deferred reload. Device requests carry the CPU clock. The
 32-bit clock continues through the onboard RAM clear. Four
 CPU clocks make one timer tick. This replay uses the timing of the supported
 timer-test instruction forms. The full-system boot also accounts for code fetch and DMA stalls.
@@ -222,9 +220,9 @@ byte and its latch at the motherboard boundary.
 [IBM keyboard interface](https://ps2.infania.net/IBM_5150_Technical_Reference_6025005_AUG81.pdf#page=34) · [Intel 8259A interrupt sequence](https://bitsavers.trailing-edge.com/components/intel/_dataBooks/1979_Intel_Peripheral_Design_Handbook.pdf#page=98)
 
 The [device runner](run-io.bfm) optionally samples INTR at instruction
-boundaries using `$` with mailbox status 5. Brainfuck checks IF and the
-one-instruction inhibit before asking for the pin level. It uses two more
-`$` calls with statuses 6 and 7 for INTA, then saves FLAGS, CS and IP on
+boundaries with request 5. Brainfuck checks IF and the one-instruction
+interrupt inhibit before sampling the pin. It issues requests 6 and 7 for
+the two INTA cycles, then saves FLAGS, CS and IP on
 its stack and fetches the handler from the interrupt vector table.
 [Intel 8086 and 8088 interrupt handling](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=47)
 
@@ -447,7 +445,7 @@ with 512-byte sectors. Disk writes are the next milestone.
 
 The inspectable CPU source is `8088.bfm`, written in BALLS like Ripple’s original `cpu.bfm`, with named macros, lane definitions and `// MARK:` sections. A reader should be able to follow an instruction from fetch through writeback in BFM. At build time the macro expander produces the BF image that executes previously unseen 8088 machine code. The project inherits Ripple’s wrapping 16-bit BF cells. Guest bus data is eight bits wide.
 
-The live machine stores its CPU registers, flags, address lines and scratch state in 589
+The live machine stores its CPU registers, flags, address lines and scratch state in 594
 BF tape cells. The host backs the 20-bit physical address space with one
 1 MiB byte array. The board switches configure 32 KiB of conventional RAM.
 CPU instruction fetches, data accesses, diskette DMA and MDA video all see
@@ -456,7 +454,7 @@ the same bytes.
 | Brainfuck CPU | Host motherboard |
 | --- | --- |
 | Decode, ALU, register and flag updates, stack and control flow | Load the BIOS and BASIC ROM images and serve physical memory |
-| Select the segment and calculate the effective offset. The Bus Interface Unit (BIU) forms the 20-bit physical address and issues each byte transfer. | Sample address lines A0–A19 on a read or write strobe. Supply the addressed byte on a read or store the data byte on a write. |
+| Select the segment and calculate the effective offset. The Bus Interface Unit (BIU) forms the 20-bit physical address and issues each byte transfer. | Receive the physical address as three bytes. Supply the addressed byte on a read or store the data byte on a write. |
 | Issue port I/O, recognize and acknowledge interrupts, read vectors, push frames and execute handlers | Service ports, arbitrate PIC interrupts, advance the timer and run the keyboard/PPI, MDA, floppy controller and DMA |
 
 A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A floppy DMA transfer moves bytes through the host’s DMA controller. These three cases make the ownership rule easy to audit.
@@ -490,23 +488,37 @@ checks the data with CPU loads before and after the first byte is due.
 
 ### How the motherboard answers the CPU
 
-Ripple’s original `cpu.bfm` expands to zero BF input instructions. LOAD copies a cell from the RAM lane. A store to the mapped output address can execute `.`. The later RBF host makes device boundaries explicit with annotations such as `?` and `!`. Its runner rejects an executable comma. The Riplix shell reads keyboard status and consumes a queued byte when one is available. [Original CPU](../src/experiments/cpu.bfm) · [Ripple host contract](../src/ripple-asm/BF_HOST.md) · [RBF runner](../rbf/src/runner.rs) · [Shell input driver](../ports/fuzix/rbf/devices.c)
+The expanded live image uses the eight Brainfuck commands. It powers on from
+a zeroed tape at `FFFF:0000` and expects wrapping 16-bit cells with binary
+byte I/O. Standard output (`.`) carries bus requests and standard input
+(`,`) carries motherboard replies. In the launcher, the motherboard renders
+MDA memory and puts terminal keystrokes into the keyboard device.
 
-For every CPU memory cycle, all images run the same Brainfuck BIU macro.
-It drives A0–A19 with `((segment << 4) + offset) & 0xFFFFF` and discards
-the carry out of A19. For a word, the CPU increments the 16-bit offset
-and drives the address again for the high byte. Instruction fetches, operand
-accesses, stack transfers and interrupt-vector reads all use this path.
-The Rust tests calculate expected physical addresses independently.
+For each memory cycle the Brainfuck BIU forms
+`((segment << 4) + offset) & 0xFFFFF` and serializes the result. For a
+word access it increments the 16-bit offset and computes a second address.
+The board decodes each request from its bytes alone. [CPU bus macros](bus.bfm) · [Board protocol decoder](bus.rs)
 
-The host-RAM interface exposes twenty one-bit address lines in `L_ADDRESS`
-and an eight-bit data latch in `DATA_BYTE`. With the BF pointer on A19,
-`?` signals a memory read and `!` signals a memory write. The motherboard
-samples the lines and indexes physical memory. On a read it drives the data
-latch. On a write it samples the latch and the CPU clears it after the strobe.
-Cell zero carries the separate port and interrupt hooks. These signals describe
-a byte transaction. Individual 8088 bus clock phases are outside this interface.
-[CPU memory macros](8088.bfm) · [Host memory implementation](memory.rs)
+| Tag (decimal) | Request bytes following tag | Reply bytes in order |
+| --- | --- | --- |
+| 0, read memory | Physical address, three bytes most significant first | Memory byte |
+| 1, write memory | Physical address, then data byte | None |
+| 3, write port | Clock, port, data byte | DMA active, zero |
+| 4, read port | Clock, port | DMA active, port byte |
+| 5, sample INTR | Clock | DMA active, INTR level |
+| 6, first INTA | Clock | DMA active, zero |
+| 7, second INTA | Clock | DMA active, interrupt vector |
+| 8, grant DMA | Clock | DMA active, transfer completed |
+
+The clock is four bytes and the port is two bytes, both little-endian.
+Signal levels are 0 or 1. The CPU samples both reply bytes on every device
+request. The motherboard keeps partial requests and pending replies across
+dispatch-budget boundaries and POST checkpoints.
+
+The hardware check also launches the ordinary `bf` CLI on the **same live
+image**, starting with a zero tape. A small reset ROM stores and reloads a
+byte and writes it to a port. The fixture supplies the motherboard's bytes
+on stdin and compares the complete stream on stdout. [Byte-stream regression](fixtures/check-byte-bus.py)
 
 The former on-tape RAM implementation and standalone examples are preserved in commit `38b7a596`. For example, use `git show 38b7a596:80BF88/fixtures/ram-roundtrip.bfm` to read the original demonstration.
 

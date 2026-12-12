@@ -237,11 +237,18 @@ pub(super) fn run(
         let stop = board
             .memory
             .run(machine, 200_000, |m, b| runner.run(m, b))?;
-        guest_steps += u64::from(steps_before - machine.read_cell(STEP_COUNT));
+        let steps_after = machine.read_cell(STEP_COUNT);
+        let retired = if steps_after > steps_before {
+            // The free-running BF loop starts another 65535-instruction batch.
+            steps_before + (u16::MAX - steps_after)
+        } else {
+            steps_before - steps_after
+        };
+        guest_steps += u64::from(retired);
         dispatches += machine.dispatches() - before;
-        if stop != Stop::Budget {
-            if let Some(access) = decode_device_stop(machine, stop)? {
-                board.answer(access, machine)?;
+        if stop != BusStop::Budget {
+            if let Some((access, clock)) = stop.device()? {
+                board.answer(access, clock)?;
             } else {
                 restart_batch(machine)?;
             }

@@ -20,7 +20,7 @@ class PostCacheTest(unittest.TestCase):
             for path in [binary, *images]:
                 path.write_bytes(b'first version')
 
-            def boot(flags=('--host-ram', '--jit')):
+            def boot(flags=('--jit',)):
                 return checkpoint(root, binary, flags, images)
 
             state = boot()
@@ -31,7 +31,7 @@ class PostCacheTest(unittest.TestCase):
                 new_state = boot()
                 self.assertNotEqual(new_state, state, path.name)
                 state = new_state
-            self.assertNotEqual(boot(('--host-ram',)), state)
+            self.assertNotEqual(boot(()), state)
             self.assertEqual(runner.call_count, 7)
 
             state.write_bytes(b'incomplete')

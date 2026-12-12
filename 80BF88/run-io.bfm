@@ -1,18 +1,18 @@
 #define DEVICE_BUS 1
 #include "8088.bfm"
 
-// Motherboard hooks run at cell zero. OUT and IN use the port mailbox.
+// The status byte identifies the port or interrupt request on the wire.
 #define service_port {
-    @decode_byte(#STATUS, 3, ! @retire)
-    @decode_byte(#STATUS, 4, ? @finish_port_input @retire)
+    @decode_byte(#STATUS, 3, @lane(#STATUS, .) @send_clock @send_port @lane(#PORT_VALUE, .) @discard_reply @retire)
+    @decode_byte(#STATUS, 4, @lane(#STATUS, .) @send_clock @send_port @device_reply(#PORT_VALUE) @finish_port_input @retire)
 }
 
 // Status 5 samples INTR. The two INTA cycles use statuses 6 and 7.
 // The PIC supplies a byte on the second cycle. Brainfuck takes that vector.
 #define acknowledge_intr {
-    @data_cycle @lane(#STATUS, @clear ++++++) $ @lane(#BUS_LOCK, +)
+    @data_cycle @lane(#STATUS, @clear ++++++ .) @send_clock @discard_reply @lane(#BUS_LOCK, +)
     @charge_clocks(4) @settle_timing
-    @data_cycle @lane(#STATUS, +) $ @lane(#BUS_LOCK, -)
+    @data_cycle @lane(#STATUS, + .) @send_clock @device_reply(#PORT_VALUE) @lane(#BUS_LOCK, -)
     @lane(#DATA_BYTE, @clear) @move(#PORT_VALUE, #DATA_BYTE) @unpack_byte(2, #L_OPERAND)
     // Nominal 8088 entry is 61 clocks plus four for each of five word transfers.
     // Resume an interrupted string instruction at its first prefix.
@@ -23,7 +23,7 @@
     @enter_interrupt @charge_clocks(77) @settle_timing
 }
 #define sample_intr {
-    @lane(#STATUS, @clear +++++) @lane(#PORT_VALUE, @clear) $
+    @lane(#STATUS, @clear +++++ .) @send_clock @device_reply(#PORT_VALUE)
     @take_if_set(#PORT_VALUE, @acknowledge_intr)
 }
 #define poll_intr {
@@ -36,4 +36,15 @@
     )
 }
 
-@run_with(@poll_intr, @service_port)
+// A zeroed interpreter powers on at FFFF:0000. A debugger may instead
+// preload registers and a nonzero step count for a bounded execution.
+@decode_byte(#STEP_COUNT, 0,
+    @lane(#FREE_RUNNING, @clear +) @lane(#RESET, @clear +)
+    @lane(#IRQ_POLL, @clear +) @lane(#STEP_COUNT, -)
+)
+@lane(#STEP_COUNT, [
+    @prev(#STEP_COUNT) @run_with(@poll_intr, @service_port)
+    @copy(#FREE_RUNNING, #PF_TEST, #PF_TMP)
+    @take_if_set(#PF_TEST, @decode_byte(#STATUS, 1, @lane(#STEP_COUNT, -)))
+    @next(#STEP_COUNT)
+])
