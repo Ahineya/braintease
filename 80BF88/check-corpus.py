@@ -61,11 +61,17 @@ def main():
                         help='concurrent opcode groups (default up to 4)')
     parser.add_argument('--timing', action='store_true',
                         help='compare the live BIU final queue and bus trace on every clock')
+    parser.add_argument('--timing-image', type=Path, metavar='BF',
+                        help='replay an already expanded timing probe, for example a relocated image')
     parser.add_argument('--jit', action='store_true',
                         help='use the live native JIT for timing replay')
     parser.add_argument('--group', action='append', metavar='OPCODE',
                         help='run one opcode group, e.g. 74 or F7.6 (repeatable)')
     args = parser.parse_args()
+    if args.timing_image:
+        if not args.timing_image.is_file():
+            parser.error(f'missing timing probe {args.timing_image}')
+        args.timing = True
     if args.jit and not args.timing:
         parser.error('--jit requires --timing')
     if args.jobs < 1:
@@ -82,7 +88,10 @@ def main():
         entries = [entry for entry in entries if entry[1] in selected]
     print(f'Verified pinned V2 data, replaying {len(entries)} opcode groups with {args.jobs} workers', flush=True)
     target = Path(os.environ.get('CARGO_TARGET_DIR', cpu.parent / 'build/80bf88/cargo')).resolve()
-    for crate, binary in [(cpu.parent / 'src/bf-macro-expander', 'bfm'), (cpu, 'bf8088-check')]:
+    crates = [(cpu, 'bf8088-check')]
+    if not args.timing_image:
+        crates.append((cpu.parent / 'src/bf-macro-expander', 'bfm'))
+    for crate, binary in crates:
         subprocess.run(['cargo', 'build', '--release', '--locked', '--manifest-path', crate / 'Cargo.toml',
                         '--target-dir', target, '--bin', binary,
                         *(['--features', 'jit'] if binary == 'bf8088-check' and args.jit else [])], check=True)
@@ -90,13 +99,15 @@ def main():
     total = failures = 0
     matches = [0] * 4
     with TemporaryDirectory() as work:
-        source = Path(work) / 'snapshot.bfm'
-        if args.timing:
-            source = cpu / 'timing.bfm'
-        else:
-            source.write_text(f'#define SNAPSHOT_TIMING 1\n#include "{cpu}/run-io.bfm"\n')
-        image = Path(work) / 'snapshot.bf'
-        subprocess.run([target / 'release/bfm', 'expand', source, '--strip-comments', '-o', image], check=True)
+        image = args.timing_image
+        if image is None:
+            source = Path(work) / 'snapshot.bfm'
+            if args.timing:
+                source = cpu / 'timing.bfm'
+            else:
+                source.write_text(f'#define SNAPSHOT_TIMING 1\n#include "{cpu}/run-io.bfm"\n')
+            image = Path(work) / 'snapshot.bf'
+            subprocess.run([target / 'release/bfm', 'expand', source, '--strip-comments', '-o', image], check=True)
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(replay, checker, image, *entry, args.timing, args.jit) for entry in entries]
             for index, job in enumerate(as_completed(jobs), 1):
