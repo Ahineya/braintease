@@ -119,16 +119,25 @@ fn check_memory_bus(
     // Snapshot timing fetches only the instruction bytes absent from its supplied queue.
     // The silicon trace may prefetch beyond this instruction at any point.
     let regs = &case.initial.regs;
-    let mut fetch = case.initial.queue.len().min(case.length);
-    let mut data = transfers.iter();
+    let queued = case.initial.queue.len().min(case.length);
+    let fetches: Vec<_> = (queued..case.length)
+        .map(|i| physical(regs.cs, regs.ip.wrapping_add(i as u16)))
+        .collect();
+    if requests.len() != fetches.len() + transfers.len() {
+        return Err(format!(
+            "{} bus transfers, expected {} fetches and {} data transfers",
+            requests.len(),
+            fetches.len(),
+            transfers.len()
+        )
+        .into());
+    }
+    // A demand fetch and an operand read can use the same physical address.
+    // Keep both interpretations until the remaining bus transfers disambiguate.
+    let mut positions = vec![0];
+    let mut next = Vec::new();
     let mut written = std::collections::BTreeMap::new();
-    for request in requests {
-        if fetch < case.length
-            && *request == Request::Read(physical(regs.cs, regs.ip.wrapping_add(fetch as u16)))
-        {
-            fetch += 1;
-            continue;
-        }
+    for (index, request) in requests.iter().enumerate() {
         let (write, address, value) = match *request {
             Request::Read(address) => (
                 false,
@@ -144,22 +153,29 @@ fn check_memory_bus(
             }
             Request::Device(..) => unreachable!(),
         };
-        let next = data.next();
         let mask = masks
             .iter()
             .find(|(a, _)| write && *a == address)
             .map_or(0xff, |(_, m)| *m);
-        if !next.is_some_and(|&(w, a, v)| w == write && a == address && (v ^ value) & mask == 0) {
-            return Err(format!("bus {request:?} value {value:02X}, expected {next:?}").into());
+        next.clear();
+        for &fetch in &positions {
+            if transfers
+                .get(index - fetch)
+                .is_some_and(|&(w, a, v)| w == write && a == address && (v ^ value) & mask == 0)
+            {
+                next.push(fetch);
+            }
+            if !write && fetches.get(fetch) == Some(&address) {
+                next.push(fetch + 1);
+            }
         }
-    }
-    if fetch != case.length || data.len() != 0 {
-        return Err(format!(
-            "unmatched instruction bytes {}, data transfers {:?}",
-            case.length - fetch,
-            data.as_slice().first()
-        )
-        .into());
+        if next.is_empty() {
+            return Err(
+                format!("unmatched transfer {index}: {request:?} value {value:02X}").into(),
+            );
+        }
+        next.dedup();
+        std::mem::swap(&mut positions, &mut next);
     }
     Ok(())
 }

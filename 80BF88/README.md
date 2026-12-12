@@ -40,7 +40,7 @@ and RAM. A directed `80 BE` case also checks BP-relative addressing through SS.
 
 Guest RAM occupies a linear 1 MiB array on the motherboard.
 The hardware register replays select `SNAPSHOT_TIMING` for nominal instruction
-clocks and the supplied queue bytes. The live image exercises the running BIU. Per-clock comparison against silicon remains open.
+clocks and the supplied queue bytes. The timing replay runs the live BIU and compares its queue and bus cycles with the same silicon captures.
 
 ## 8088 instruction coverage
 
@@ -59,9 +59,10 @@ addresses, data and order of memory and port transfers. The captures include pre
 and undocumented encodings. Directed checks cover HLT wakeup, a single-step
 trap during REP, POP CS, LOCK, WAIT and word I/O across port FFFFh.
 The model retains status 2 for unimplemented reserved encodings, including
-FE /2. Instruction timings are nominal. The silicon replays use the supplied
-initial queue and compare architectural effects. Live BIU tests exercise
-prefetch, DMA ownership and interrupt delivery separately. During an interrupted
+FE /2. The architectural checker starts from the supplied queue and checks
+instruction effects. The BIU regression fixture compares the final queue and
+observed bus clocks against 29 captures, including a code/data address alias.
+Directed system tests also exercise DMA ownership and interrupt delivery. During an interrupted
 repeat the original chip saves the IP of the last prefix. With multiple prefixes,
 the order can therefore change what IRET resumes. [Intel 8086 Family User’s Manual, string instructions](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=65)
 
@@ -76,17 +77,67 @@ of opcode groups to run concurrently.
 python3 80BF88/check-corpus.py /path/to/8088/v2
 ```
 
-The snapshot comparisons cover instruction effects and ordered data transfers.
-Silicon prefetch activity, the final hardware queue and per-clock bus timing
-are outside this comparison. The checker applies upstream's undefined flag
-masks. For a variable shift or rotate it also checks all flags when CL is zero
-and omits OF when the count exceeds one.
+The architectural replay checks instruction effects and ordered data transfers.
+It applies upstream's undefined flag masks. For a variable shift or rotate it
+also checks all flags when CL is zero and omits OF when the count exceeds one.
+
+### Compare the live BIU with the hardware captures
+
+```sh
+python3 80BF88/check-corpus.py --timing
+python3 80BF88/check-corpus.py --timing --group 74 --group D3.6
+```
+
+The report counts matches for the byte-for-byte final queue, elapsed clocks,
+bus trace, and both queue and bus together. Each failing group prints up to two
+capture indices with actual and expected results. The command exits nonzero
+when a capture differs.
+
+Clock zero is the first QS opcode indication. A capture with a prefilled queue
+starts idle. In the other captures the first opcode has just left the queue
+and the following code read is already at T2. The probe runs the live BF
+scheduler through the dequeue of the following instruction's first byte,
+then inspects the queue and compares registers at the retired IP. The test
+rig supplies instruction bytes followed by NOPs to code reads, even if an
+operand read at the same address returns a different byte. The live PC
+continues to serve both from shared memory. [V2 capture conventions](https://github.com/SingleStepTests/8088/tree/8c57917bdb99550f4e3a1f90cef0d0f499f6aaf9#prefetched-tests)
+
+The probe observes the clock, type and address of each BF-issued T1 and checks
+the corresponding motherboard transfer at the end of T3. Transfer starts and
+the final clock determine T1–T4, idle states, ALE, bus status, and the 8288
+memory and I/O strobes on these no-wait-state captures. The projector checks
+that representation against every captured clock. The comparison covers
+addresses while ALE is asserted. Intermediate QS indications, segment status
+and multiplexed pin levels outside the address window have separate semantics
+and are outside this check. The Rust observer supplies external bus data and
+compares results. All scheduling runs in Brainfuck.
+
+On the pinned V2 corpus, 2,954,377 of 3,007,000 final queues match.
+The elapsed clock count matches in 2,642,893 captures, and 2,636,118 match
+both the final queue and the entire checked bus trace. All captures match in
+275 of 323 opcode groups. The architectural replay passes all 323 groups.
+
+| Groups with timing differences | Instructions |
+| --- | --- |
+| 86–87, 8F, FF.6–7 | XCHG, POP r/m, PUSH r/m and its alias |
+| 9A, C0–C3, C8–CB, E8, EA, FF.2–5 | Near and far calls, returns and jumps, including RET aliases |
+| CC–CF | Interrupt entry and return |
+| A4–A7, AA–AF | String operations, including repeats |
+| C4–C7 | LES, LDS and immediate MOV. C6 and C7 match in 9,383 and 9,386 of 10,000 captures respectively. |
+| D4–D5, F6.4–7, F7.4–7 | AAM, AAD, multiply and divide |
+
+For example, far CALL (9A) produces the expected final queue in every capture.
+In case 0 its first stack write starts at clock 10. The chip starts it at
+clock 15 and retires in 39 clocks, compared with the model's 46. More work on
+the execution unit's sequence of bus requests is needed for these paths.
 
 To regenerate the compact MIT-licensed fixture from the pinned upstream checkout:
 
 ```sh
 python3 80BF88/fixtures/sample-isa.py /path/to/8088/v2 \
     80BF88/references/SingleStepTests/v2/isa-sample.json.gz
+python3 80BF88/fixtures/sample-isa.py --biu /path/to/8088/v2 \
+    80BF88/references/SingleStepTests/v2/biu-sample.json.gz
 ```
 
 The data and flag masks come from [SingleStepTests/8088 revision 8c57917](https://github.com/SingleStepTests/8088/tree/8c57917bdb99550f4e3a1f90cef0d0f499f6aaf9/v2).
@@ -501,7 +552,7 @@ with 512-byte sectors. Disk writes are the next milestone.
 
 The inspectable CPU source is `8088.bfm`, written in BALLS like Ripple’s original `cpu.bfm`, with named macros, lane definitions and `// MARK:` sections. A reader should be able to follow an instruction from fetch through writeback in BFM. At build time the macro expander produces the BF image that executes previously unseen 8088 machine code. The project inherits Ripple’s wrapping 16-bit BF cells. Guest bus data is eight bits wide.
 
-The live machine stores its CPU registers, flags, address lines and scratch state in 686
+The live machine stores its CPU registers, flags, address lines and scratch state in 690
 BF tape cells. The host backs the 20-bit physical address space with one
 1 MiB byte array. The board switches configure 32 KiB of conventional RAM.
 CPU instruction fetches, data accesses, diskette DMA and MDA video all see
@@ -520,18 +571,20 @@ A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A flo
 The live Brainfuck BIU has a four-byte instruction queue. It can use four
 free guest clocks to fetch one byte at `CS:(IP + queue length)`, with 16-bit
 offset wrap. IP advances when the execution unit consumes a byte. A demand
-fetch stalls an empty queue. A store can overwrite a queued or in-flight
-opcode, and the CPU still executes the sampled byte. A taken control transfer
-discards queued bytes and the pending fetch. POST checkpoints save this state.
+fetch stalls an empty queue. The BIU latches the physical address at T1,
+samples the code byte at the end of T3 and enqueues it at T4. A store after
+sampling leaves the queued byte intact. A taken branch finishes an issued
+bus cycle before discarding the sequential queue and fetching from its
+target. POST checkpoints preserve the queue, sampled byte and bus phase.
 [Brainfuck prefetch](prefetch.bfm) · [Intel 8088 datasheet, p. 14](https://datasheets.chipdb.org/Intel/x86/808x/datashts/8088/231456-006.pdf#page=14)
 
-Each implemented instruction charges nominal execution time. The BIU charges
-operand and I/O cycles as they happen, then spends the remaining clocks on
-prefetch at instruction or REP iteration boundaries. Demand fetch stalls and
-DMA grants add elapsed time separately. This is a transaction-level model.
-Internal microcode scheduling, operand-dependent multiply/divide timing,
-exact effective-address timing for every form, and READY wait states remain
-outside its timing guarantees.
+Instruction-byte consumption, displacement calculation and operand requests
+can overlap prefetch. A full queue takes two idle clocks to resume fetching.
+A write can retire while T4 still owns the bus. The CPU has explicit schedules
+for instruction families including ALU operations, shifts, stack register
+transfers and port I/O. Other instruction paths spend nominal EU clocks
+at retirement. Their bus cycles can still diverge from silicon. The corpus
+also leaves READY wait states untested.
 [Intel instruction timing tables](https://dosdays.co.uk/media/intel/1981_iAPX_86_88_Users_Manual.pdf#page=69)
 
 During a floppy read the board signals an active DMA channel. The BIU offers

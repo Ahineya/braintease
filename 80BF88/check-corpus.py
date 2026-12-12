@@ -1,4 +1,4 @@
-"""Replay every architectural capture from the pinned SingleStepTests/8088 V2 release."""
+"""Replay architectural state or BIU timing from the pinned SingleStepTests/8088 V2 release."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import hashlib
@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 
+from fixtures.biu_corpus import project_timing
 from fixtures.isa_corpus import groups, project, records
 
 
@@ -29,23 +30,23 @@ def verify_input(source, entries):
         raise ValueError('V2 data differs from the pinned corpus. See 80BF88/README.md.')
 
 
-def replay(checker, image, path, group, mask):
+def replay(checker, image, path, group, mask, timing):
     count = 0
-    # Only the active groups need space for a projection. Their big cycle
-    # arrays are discarded once port transfers have been extracted.
+    projector = project_timing if timing else project
+    # Only active workers retain a projection of their raw clock arrays.
     with TemporaryFile(mode='w+', encoding='utf-8') as data:
         data.write('[')
         for record in records(path):
-            case = project(group, record, mask)
+            case = projector(group, record, mask)
             if count:
                 data.write(',\n')
             data.write(json.dumps(case, separators=(',', ':')))
             count += 1
         data.write(']')
         data.seek(0)
-        result = subprocess.run([checker, '--check-isa', image], stdin=data,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    return group, count, result.returncode, result.stdout
+        result = subprocess.run([checker, '--check-biu' if timing else '--check-isa', image], stdin=data,
+                                capture_output=True, text=True)
+    return group, count, result.returncode, result.stdout, result.stderr
 
 
 def main():
@@ -55,6 +56,10 @@ def main():
                         help='upstream v2 directory (default build/80bf88/corpus/v2)')
     parser.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1),
                         help='concurrent opcode groups (default up to 4)')
+    parser.add_argument('--timing', action='store_true',
+                        help='compare the live BIU final queue and bus trace on every clock')
+    parser.add_argument('--group', action='append', metavar='OPCODE',
+                        help='run one opcode group, e.g. 74 or F7.6 (repeatable)')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('--jobs must be positive')
@@ -62,6 +67,12 @@ def main():
         parser.error(f'missing V2 corpus in {args.source}. Supply the upstream v2 directory.')
     entries = list(groups(args.source))
     verify_input(args.source, entries)
+    if args.group:
+        selected = {group.upper() for group in args.group}
+        unknown = selected - {group for _, group, _ in entries}
+        if unknown:
+            parser.error(f'unknown opcode groups: {sorted(unknown)}')
+        entries = [entry for entry in entries if entry[1] in selected]
     print(f'Verified pinned V2 data, replaying {len(entries)} opcode groups with {args.jobs} workers', flush=True)
     target = Path(os.environ.get('CARGO_TARGET_DIR', cpu.parent / 'build/80bf88/cargo')).resolve()
     for crate, binary in [(cpu.parent / 'src/bf-macro-expander', 'bfm'), (cpu, 'bf8088-check')]:
@@ -69,23 +80,39 @@ def main():
                         '--target-dir', target, '--bin', binary], check=True)
     checker = target / 'release' / 'bf8088-check'
     total = failures = 0
+    matches = [0] * 4
     with TemporaryDirectory() as work:
         source = Path(work) / 'snapshot.bfm'
-        source.write_text(f'#define SNAPSHOT_TIMING 1\n#include "{cpu}/run-io.bfm"\n')
+        if args.timing:
+            source = cpu / 'timing.bfm'
+        else:
+            source.write_text(f'#define SNAPSHOT_TIMING 1\n#include "{cpu}/run-io.bfm"\n')
         image = Path(work) / 'snapshot.bf'
         subprocess.run([target / 'release/bfm', 'expand', source, '--strip-comments', '-o', image], check=True)
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-            jobs = [pool.submit(replay, checker, image, *entry) for entry in entries]
+            jobs = [pool.submit(replay, checker, image, *entry, args.timing) for entry in entries]
             for index, job in enumerate(as_completed(jobs), 1):
-                group, count, status, output = job.result()
+                group, count, status, output, details = job.result()
                 total += count
+                summary = ''
+                if args.timing and output.strip():
+                    executed, queue, elapsed, bus, both = map(int, output.split())
+                    if executed != count:
+                        raise ValueError(f'{group} replayed {executed} of {count} captures')
+                    for i, value in enumerate((queue, elapsed, bus, both)):
+                        matches[i] += value
+                    summary = f', queue {queue}, clocks {elapsed}, bus {bus}, both {both}'
+                    status = status or int(both != count)
                 failures += int(status != 0)
-                print(f'[{index}/{len(jobs)}] {group}: {count} captures, '
+                print(f'[{index}/{len(jobs)}] {group}: {count} captures{summary}, '
                       f'{"FAIL" if status else "PASS"}', flush=True)
                 if status:
-                    print(output, file=sys.stderr, flush=True)
-    if total != CAPTURES or failures:
-        sys.exit(f'{total}/{CAPTURES} captures, {failures} failing opcode groups')
+                    print(details or output, file=sys.stderr, flush=True)
+    if args.timing:
+        print(f'{total:,} captures: exact queue {matches[0]:,}, clocks {matches[1]:,}, '
+              f'bus {matches[2]:,}, queue and bus {matches[3]:,}', flush=True)
+    if (not args.group and total != CAPTURES) or failures:
+        sys.exit(f'{total:,} captures, {failures} failing opcode groups')
     print(f'PASS: {total:,} hardware captures across {len(entries)} opcode groups')
 
 

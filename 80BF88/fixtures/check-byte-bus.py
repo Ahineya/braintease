@@ -17,14 +17,15 @@ def check(image, interpreter):
 
     for i, opcode in enumerate(rom):
         read(0xffff0 + i, opcode)
-        if i == 4:
+        if i == 5:
             requests.extend(bytes.fromhex('01 00 12 34 5a'))
-        if i == 9:
+        if i == 10:
             read(0x1234, 0x5a)
 
-    # OUT at guest clock 70, little-endian port 0080h, data 5Ah.
-    requests.extend(bytes.fromhex('03 46 00 00 00 80 00 5a'))
-    replies.extend((0, 0))
+        if i == 12:
+            # OUT completes T3 at guest clock 69. The low port byte is first.
+            requests.extend(bytes.fromhex('03 45 00 00 00 80 00 5a'))
+            replies.extend((0, 0))
     result = subprocess.run([*interpreter, image], input=replies,
                             stdout=subprocess.PIPE, timeout=120, check=True)
     if result.stdout != requests:

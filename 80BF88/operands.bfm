@@ -42,12 +42,12 @@
         @get_rm(word) @copy_word(#L_IMMEDIATE, #L_OPERAND) @get_register(#REG_FIELD, word)
         @rm_cases(@charge_clocks(3), {if(word, @charge_clocks(18), @charge_clocks(13))})
     )
-    @decode_byte(#FORM, 3, @fetch_value(word, #L_OPERAND) @group_operand(word))
-    @decode_byte(#FORM, 4, @fetch @unpack_signed_byte(#L_OPERAND) @group_operand(word))
+    @decode_byte(#FORM, 3, @group_operand(word) @fetch_value(word, #L_OPERAND))
+    @decode_byte(#FORM, 4, @group_operand(word) @fetch @unpack_signed_byte(#L_OPERAND))
 }
 #define group_operand(word) {
     @lane(#ALU_OP, @clear) @copy(#REG_FIELD, #ALU_OP, #CONTROL_TMP)
-    @get_rm(word) @rm_cases(@charge_clocks(4), {if(word, @charge_clocks(24), @charge_clocks(17))})
+    @get_rm(word) @rm_cases(@charge_clocks(4), @fetch_gap(2) {if(word, @charge_clocks(24), @charge_clocks(17))})
 }
 #define and_alu_bit {
     @move(#L_IMMEDIATE, #L_TEST) @take_if_set(#L_TEST, @move(#L_OPERAND, #L_IMMEDIATE)) @lane(#L_OPERAND, @clear)
@@ -57,8 +57,10 @@
     @swap_alu_words @subtract_operands_with_borrow(high, upper, zf, borrow) @copy_word(#L_OPERAND, #L_IMMEDIATE)
 }
 #define execute_binary(word, high, upper, zf) {
+    @lane(#RM_MEMORY, @clear)
     @lane(#WRITE_BACK, +) @decode_byte(#FORM, 2, @lane(#WRITE_BACK, @clear))
     @take_if_set(#WRITE_BACK, @prepare_rm)
+    @decode_byte(#RM_MEMORY, 1, @issue_ea(0))
     @initialize_binary(word)
     @decode_byte(#ALU_OP, 0, @add_register_operand(#L_IMMEDIATE, high, upper, zf))
     @decode_byte(#ALU_OP, 1, @word_rows(@or_alu_bit) @logic_flags(word))
@@ -72,6 +74,15 @@
     @lane(#WRITE_BACK, +)
     @decode_byte(#ALU_OP, 7, @lane(#WRITE_BACK, @clear))
     @decode_byte(#ALU_OP, 8, @lane(#WRITE_BACK, @clear))
+    @decode_byte(#RM_MEMORY, 1,
+        @decode_byte(#WRITE_BACK, 0,
+            @fetch_gap(3) {if(word, @decode_byte(#FORM, 3, @fetch_gap(2)), @next(0))}
+            @spend_tail)
+        @decode_byte(#WRITE_BACK, 1,
+            @decode_byte(#FORM, 1, @eu_tail(3))
+            @decode_byte(#FORM, 0, @issue_operand(5))
+            @decode_byte(#FORM, 3, @issue_operand(3))
+            @decode_byte(#FORM, 4, @issue_operand(3))))
     @take_if_set(#WRITE_BACK,
         @decode_byte(#FORM, 1, @put_register(#REG_FIELD, word))
         @decode_byte(#FORM, 2, {if(word, @copy_word(#L_IMMEDIATE, #L_AX),
@@ -110,7 +121,7 @@
         @shift_right_once(#L_IMMEDIATE, high) @restore_shift_bit(high))
 }
 #define shift_group(word, high, below, upper, zf) {
-    @prepare_rm @get_rm(word)
+    @prepare_rm @decode_byte(#RM_MEMORY, 1, @issue_ea(0)) @get_rm(word)
     @decode_byte(#FORM, 0, @lane(#SHIFT_COUNT, +) @rm_cases(@charge_clocks(2), @charge_clocks(20)))
     @decode_byte(#FORM, 1,
         @pack_byte(0, #L_CX) @move(#DATA_BYTE, #SHIFT_COUNT)
@@ -119,7 +130,7 @@
     @copy(#SHIFT_COUNT, #WRITE_BACK, #CONTROL_TMP)
     @take_if_set(#WRITE_BACK,
         @lane(#SHIFT_COUNT, [- @prev(#SHIFT_COUNT)
-            @shift_once(high) @decode_byte(#FORM, 1, @charge_clocks(4)) @next(#SHIFT_COUNT)])
+            @shift_once(high) @decode_byte(#FORM, 1, @add_shift_clocks @charge_clocks(4)) @next(#SHIFT_COUNT)])
         @take_if_set(#SHIFT_SINGLE,
             @decode_byte(#REG_FIELD, 0, @left_shift_overflow(#L_IMMEDIATE, high))
             @decode_byte(#REG_FIELD, 1, @rotate_right_overflow(high, below))
@@ -136,11 +147,14 @@
             @next(#CONTROL_TMP) ]]]])
     )
     // The 8088 writes the operand back even when CL is zero.
-    @put_rm(word) @end_operands
+    @decode_byte(#RM_MEMORY, 1,
+        @decode_byte(#FORM, 0, @issue_ea(4))
+        @decode_byte(#FORM, 1, @issue_ea(9)))
+    @put_rm(word) @lane(#ISSUE_TICKS, @clear) @end_operands
 }
 
 #define inc_dec_rm(word, high, upper, zf) {
-    @get_rm(word)
+    @decode_byte(#RM_MEMORY, 1, @issue_ea(0)) @get_rm(word)
     @decode_byte(#REG_FIELD, 0, @increment_register(#L_IMMEDIATE, high, upper, zf))
     @decode_byte(#REG_FIELD, 1,
         @at_row(0, @copy(#L_FLAGS, #L_TEMP_WORD, #L_COPY_TMP))
@@ -148,6 +162,7 @@
         @at_row(0, @lane(#L_IMMEDIATE, +)) @subtract_operands(high, upper, zf)
         @copy_word(#L_OPERAND, #L_IMMEDIATE)
         @at_row(0, @lane(#L_FLAGS, @clear) @move(#L_TEMP_WORD, #L_FLAGS)))
+    @decode_byte(#RM_MEMORY, 1, @issue_operand(4))
     @put_rm(word) @rm_cases(@charge_clocks(3), {if(word, @charge_clocks(29), @charge_clocks(21))})
     @end_operands
 }

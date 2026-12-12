@@ -1,13 +1,36 @@
 // One four-clock code read can be in flight in addition to completed queue
 // bytes, with at most four bytes queued and in flight together. EU IP always
 // names the next byte to consume. Only the BIU reads ahead of that address.
+// The capture image exposes the address at T1. The motherboard image emits
+// only its regular bus protocol. Both execute the same BIU scheduling macros.
+#ifdef BIU_TRACE
+#define trace_address(kind, seg, off) @bus_tag(kind) @send_address(seg, off)
+#define trace_port(kind) @bus_tag(kind) @lane(#WIRE_WORD, .) @lane(#PORT_HIGH, .) @lane(#PORT_LOW, .)
+#endif
+#ifndef BIU_TRACE
+#define trace_address(kind, seg, off) @next(0)
+#define trace_port(kind) @next(0)
+#endif
 #ifdef SNAPSHOT_TIMING
-// Single-instruction captures supply queue contents but no initial bus phase.
+// The architectural projection omits the bus phase and uses nominal clocks.
+#define fetch_gap(n) @next(0)
+#define timed_relative(body) body
+#define issue_operand(n) @next(0)
+#define issue_ea(extra) @next(0)
+#define ea_gap(extra) @next(0)
+#define timed_ea_tail(extra) @next(0)
+#define add_shift_clocks @next(0)
+#define ea_decode @next(0)
+#define ea_remaining(n) @next(0)
+#define eu_tail(n) @next(0)
+#define spend_tail @next(0)
+#define queue_was_full @next(0)
+#define prefix_clocks @next(0)
 #define charge_clocks(n) @advance_clock(n)
 #define finish_inflight @next(0)
+#define finish_transfer @next(0)
 #define idle_grant @yield_bus
-#define data_cycle @yield_bus
-#define fetch_wait @next(0)
+#define data_cycle_with(start) @yield_bus start
 #define demand_cycle @yield_bus
 #define settle_timing @next(0)
 #define discard_prefetch @next(0)
@@ -24,47 +47,112 @@
     @take_if_set(#PF_TMP, body)
 }
 #define enqueue_latch {
-    @pf_if_eq(#QUEUE_COUNT, 0, @move(#PF_LATCH, #QUEUE_0))
+    @pf_if_eq(#QUEUE_COUNT, 0, @move(#PF_LATCH, #QUEUE_0) @set_field(#PF_FRESH, 1))
     @pf_if_eq(#QUEUE_COUNT, 1, @move(#PF_LATCH, #QUEUE_1))
     @pf_if_eq(#QUEUE_COUNT, 2, @move(#PF_LATCH, #QUEUE_2))
     @pf_if_eq(#QUEUE_COUNT, 3, @move(#PF_LATCH, #QUEUE_3))
     @lane(#QUEUE_COUNT, +)
 }
+#define finish_transfer @take_if_set(#BUS_T4, @advance_clock(1))
 #define start_prefetch {
+    @finish_transfer
     @copy_word(#L_IP, #L_FETCH_OFFSET)
     @copy(#QUEUE_COUNT, #PF_COUNT, #PF_TMP)
     @lane(#PF_COUNT, [- @prev(#PF_COUNT) @increment_word(#L_FETCH_OFFSET) @next(#PF_COUNT)])
-    @yield_bus
-    @move(#DATA_BYTE, #PF_SAVED_DATA)
-    @read_bus_byte(#L_CS, #L_FETCH_OFFSET)
-    @move(#DATA_BYTE, #PF_LATCH) @move(#PF_SAVED_DATA, #DATA_BYTE)
+    @yield_bus @trace_address(9, #L_CS, #L_FETCH_OFFSET)
+    // ALE latches all twenty physical address bits at T1. Preserve them
+    // independently of CS:IP, which can change before the data sampling edge.
+    @drive_address_bus(#L_CS, #L_FETCH_OFFSET)
+    {repeat(19, @lane(#L_FETCH_OFFSET, @clear) @move(#L_ADDRESS, #L_FETCH_OFFSET) @prevword)}
+    @lane(#L_FETCH_OFFSET, @clear) @move(#L_ADDRESS, #L_FETCH_OFFSET) @prev(#CORE_HEADER)
     @lane(#PF_LEFT, ++++)
 }
-// Finish the current bus transaction before granting another master or
-// starting an operand transfer. The already sampled byte survives stores.
-#define finish_inflight {
-    @lane(#PF_LEFT, [- @prev(#PF_LEFT)
-        @advance_clock(1) @pf_if_eq(#PF_LEFT, 0, @enqueue_latch)
-        @next(#PF_LEFT)])
+#define sample_prefetch {
+    @bus_tag(0) @next(#CORE_HEADER)
+    {repeat(19, @move(#L_FETCH_OFFSET, #L_ADDRESS) @nextword)}
+    @move(#L_FETCH_OFFSET, #L_ADDRESS) @send_driven_address
+    @lane(#PF_LATCH, @input_byte)
 }
-#define fetch_wait @pf_if_eq(#QUEUE_COUNT, 0, @finish_inflight)
-#define demand_cycle @yield_bus @advance_clock(4)
-#define idle_grant @pf_if_eq(#PF_LEFT, 0, @yield_bus)
-#define data_cycle {
-    @finish_inflight @yield_bus @advance_clock(4) @lane(#BUS_TICKS, ++++)
+#define prefetch_tick {
+    @lane(#PF_FRESH, @clear) @advance_clock(1) @lane(#PF_LEFT, -)
+    @pf_if_eq(#PF_LEFT, 1, @sample_prefetch)
+    @pf_if_eq(#PF_LEFT, 0, @enqueue_latch)
+}
+#define finish_inflight {
+    @finish_transfer
+    @lane(#PF_LEFT, [ @prev(#PF_LEFT) @prefetch_tick @next(#PF_LEFT)])
+}
+#define start_if_space {
+    @lane(#PF_START, +)
+    @pf_if_eq(#QUEUE_COUNT, 4, @lane(#PF_START, @clear))
+    @take_if_set(#PF_START, @start_prefetch)
+}
+#define idle_prefetch_tick {
+    // Resuming a full, suspended queue takes two idle clocks.
+    @lane(#PF_START, +)
+    @copy(#PF_DELAY, #PF_COUNT, #PF_TMP)
+    @take_if_set(#PF_COUNT, @lane(#PF_DELAY, -) @lane(#PF_START, @clear))
+    @take_if_set(#PF_START, @pf_if_eq(#PF_LEFT, 0, @start_if_space))
+    @lane(#PF_START, +)
+    @copy(#PF_LEFT, #PF_COUNT, #PF_TMP)
+    @take_if_set(#PF_COUNT, @prefetch_tick @lane(#PF_START, @clear))
+    @take_if_set(#PF_START, @lane(#PF_FRESH, @clear) @advance_clock(1))
+}
+// A write releases the EU at the end of T3. Its T4 still owns the bus.
+#define idle_tick @pf_if_eq(#BUS_T4, 0, @idle_prefetch_tick) @finish_transfer
+#define queue_was_full @pf_if_eq(#QUEUE_COUNT, 4, @set_field(#PF_DELAY, 2))
+#define prefix_clocks @idle_tick @idle_tick
+#define fetch_gap(n) @set_field(#FETCH_GAP, n)
+#define fetch_wait {
+    @lane(#FETCH_GAP, [- @prev(#FETCH_GAP) @idle_tick @lane(#BUS_TICKS, +) @next(#FETCH_GAP)])
+    @pf_if_eq(#QUEUE_COUNT, 0,
+        @pf_if_eq(#PF_LEFT, 0, @start_prefetch)
+        @finish_inflight)
+    @take_if_set(#PF_FRESH, @idle_tick)
+}
+#define idle_grant @pf_if_eq(#BUS_T4, 0, @pf_if_eq(#PF_LEFT, 0, @yield_bus))
+#define data_cycle_with(start) {
+    @finish_inflight @lane(#PF_FRESH, @clear) @yield_bus start
+    @advance_clock(3) @set_field(#BUS_T4, 1)
+    @lane(#BUS_TICKS, ++++) @lane(#PF_DELAY, @clear)
 }
 #define discard_prefetch {
-    @lane(#PF_LATCH, @clear) @lane(#PF_LEFT, @clear) @lane(#PF_FLUSH, @clear +)
+    // A transfer that already asserted ALE still completes on the old address.
+    @finish_inflight @lane(#PF_FRESH, @clear) @lane(#PF_DELAY, @clear) @lane(#RETIRE_TIMING, @clear +)
 }
-#define idle_tick {
-    @pf_if_eq(#PF_LEFT, 0,
-        @lane(#PF_START, +)
-        @pf_if_eq(#QUEUE_COUNT, 4, @lane(#PF_START, @clear))
-        @take_if_set(#PF_START, @start_prefetch)
-    )
-    @advance_clock(1)
-    @copy(#PF_LEFT, #PF_TEST, #PF_TMP)
-    @take_if_set(#PF_TEST, @lane(#PF_LEFT, -) @pf_if_eq(#PF_LEFT, 0, @enqueue_latch))
+// During EU address preparation the BIU can still initiate a code fetch.
+#define eu_gap @lane(#FETCH_GAP, [- @prev(#FETCH_GAP) @idle_tick @next(#FETCH_GAP)])
+#define spend_tail @eu_gap
+#define eu_tail(n) @fetch_gap(n) @spend_tail
+#define issue_operand(n) @fetch_gap(n) @issue_ready
+#define ea_gap(extra) @fetch_gap(extra) @move(#ISSUE_TICKS, #FETCH_GAP)
+#define issue_ea(extra) @ea_gap(extra) @issue_ready
+#define timed_ea_tail(extra) @ea_gap(extra) @spend_tail @set_field(#RETIRE_TIMING, 2)
+#define add_shift_clocks @lane(#ISSUE_TICKS, ++++)
+#define ea_remaining(n) @set_field(#ISSUE_TICKS, n)
+#define ea_decode {
+    // Microcode forms a single-register EA in four clocks. Paired-register
+    // forms add two or three clocks before requesting a displacement.
+    @ea_remaining(4)
+    @decode_byte(#RM_FIELD, 0, @ea_remaining(6))
+    @decode_byte(#RM_FIELD, 3, @ea_remaining(6))
+    @decode_byte(#RM_FIELD, 1, @ea_remaining(7))
+    @decode_byte(#RM_FIELD, 2, @ea_remaining(7))
+    @lane(#FETCH_GAP, @clear) @copy(#ISSUE_TICKS, #FETCH_GAP, #PF_TMP)
+}
+#define issue_ready {
+    @eu_gap
+    // A late request misses the current address setup window. The BIU
+    // finishes T4 and uses two idle clocks before issuing operand T1.
+    @pf_if_eq(#PF_LEFT, 1, @finish_inflight)
+    @pf_if_eq(#PF_LEFT, 0, @advance_clock(2))
+    @set_field(#RETIRE_TIMING, 2)
+}
+// The EU suspends sequential reads after decoding the displacement. An
+// accepted transfer finishes, then IP correction precedes the target fetch.
+#define timed_relative(body) {
+    @fetch_gap(1) @pf_if_eq(#BRANCH_REQUEST, 1, @fetch_gap(3))
+    @eu_gap @finish_inflight body @advance_clock(6) @set_field(#RETIRE_TIMING, 2)
 }
 // Operand transfers are included in Intel's nominal instruction times and
 // have already advanced the clock. Spend the remaining EU clocks on overlap.
@@ -74,9 +162,12 @@
         @move(#EU_TICKS, #PF_COUNT)
         @lane(#PF_COUNT, [- @prev(#PF_COUNT) @move(#PF_COUNT, #EU_TICKS) @next(#PF_COUNT)])
         @next(#BUS_TICKS)])
-    @take_if_set(#PF_FLUSH,
+    @pf_if_eq(#RETIRE_TIMING, 2, @lane(#EU_TICKS, @clear))
+    @take_if_set(#RETIRE_TIMING,
         @lane(#EU_TICKS, [- @prev(#EU_TICKS) @advance_clock(1) @next(#EU_TICKS)])
     )
     @lane(#EU_TICKS, [- @prev(#EU_TICKS) @idle_tick @next(#EU_TICKS)])
 }
 #endif
+
+#define data_cycle @data_cycle_with(@next(0)) @finish_transfer

@@ -1,3 +1,4 @@
+mod biu_tests;
 mod bus;
 mod dma;
 mod fdc;
@@ -33,7 +34,7 @@ const CPU_CLOCK_HIGH: usize = 24;
 const IRQ_POLL: usize = 28;
 const DMA_ACTIVE: usize = 33;
 const PF_LEFT: usize = 40;
-const CORE_HEADER: usize = 66;
+const CORE_HEADER: usize = 70;
 const STRIDE: usize = 31;
 const AX: usize = 0;
 const CS: usize = 1;
@@ -756,7 +757,8 @@ fn check_live_prefetch(program: &Program) -> Result<()> {
     Ok(())
 }
 
-/// IN leaves six EU clocks free: STOSB is queued and INC is half fetched.
+/// The store wins the bus before the next opcode fetch. Checkpoint that
+/// fetch at T3, then change RAM again after the board has sampled the byte.
 fn check_inflight_checkpoint(program: &Program) -> Result<()> {
     let initial = Snapshot {
         regs: Registers {
@@ -783,18 +785,36 @@ fn check_inflight_checkpoint(program: &Program) -> Result<()> {
         memory.run(m, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))
     };
     let stop = run(&mut memory, &mut machine)?;
-    assert_eq!(stop.device()?, Some((DeviceAccess::Read(8), 14)));
-    assert_eq!(cpu_clock(|i| machine.read_cell(i)), 14); // 18 clocks across 32-bit wrap
+    assert_eq!(stop.device()?, Some((DeviceAccess::Read(8), 13)));
+    assert_eq!(cpu_clock(|i| machine.read_cell(i)), 13); // 17 clocks across 32-bit wrap
     assert_eq!(outcome(machine.tape())?.queue, [0xAA]);
-    assert_eq!(machine.read_cell(PF_LEFT), 2);
+    assert_eq!(machine.read_cell(PF_LEFT), 0);
+    memory.bus.answer(&[0, 0x48]);
+    let mut saw_opcode = false;
+    loop {
+        match machine.run(program, STEP_BUDGET)? {
+            Stop::Output(b) => assert!(memory
+                .output(b, &mut |request| {
+                    saw_opcode |= request == Request::Read(3);
+                })?
+                .is_none()),
+            Stop::Input if saw_opcode => break,
+            Stop::Input => machine.provide_input(memory.bus.receive()?)?,
+            stop => return Err(format!("expected opcode read after STOSB, got {stop:?}").into()),
+        }
+    }
+    assert_eq!(cpu_clock(|i| machine.read_cell(i)), 21);
+    assert_eq!(machine.read_cell(PF_LEFT), 1);
+    memory.verify(&[(3, 0x48)]);
+    memory.write(3, 0x40);
     let mut saved = Vec::new();
     machine.write_checkpoint(program, &mut saved)?;
     let mut resumed = Machine::read_checkpoint(program, saved.as_slice(), machine.tape_len())?;
-    memory.bus.answer(&[0, 0x48]);
+    resumed.provide_input(memory.bus.receive()?)?;
     assert_eq!(run(&mut memory, &mut resumed)?, BusStop::Halted);
     assert_eq!(resumed.read_cell(STATUS), 1);
-    assert_eq!(register(&resumed, AX), 0x49);
-    memory.verify(&[(3, 0x48)]);
+    assert_eq!(register(&resumed, AX), 0x47);
+    memory.verify(&[(3, 0x40)]);
     println!("PASS: checkpoint resumed an in-flight fetch across clock wrap and a guest store");
     Ok(())
 }
@@ -2357,7 +2377,7 @@ fn check_instruction_clocks(run: impl Fn(Core, &Ram) -> Result<Core>) -> Result<
         (&[0x46], 2),
         (&[0xFE, 0xCC], 3),
         (&[0xD0, 0xE4], 2),
-        (&[0x9F], 4),
+        (&[0x9F], 2),
         (&[0xFA], 2),
         (&[0x89, 0xD8], 2),
         (&[0x8B, 0xD8], 2),
@@ -3789,6 +3809,10 @@ fn load_bios(rom: &[u8], basic: Option<&[u8]>) -> Result<Snapshot> {
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "--check-biu").is_some() {
+        let image = fs::read_to_string(args.next().ok_or("missing live timing image")?)?;
+        return biu_tests::check(&Program::parse(&image, true, false)?);
+    }
     if args.next_if(|arg| arg == "--check-isa").is_some() {
         let image = fs::read_to_string(args.next().ok_or("missing snapshot-timing I/O image")?)?;
         return isa_tests::check(&Program::parse(&image, true, false)?);

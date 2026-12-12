@@ -2,20 +2,20 @@
 #include "8088.bfm"
 
 // The status byte identifies the port or interrupt request on the wire.
-#define next_port {
+#define next_port(kind) {
     @copy(#PORT_LOW, #DATA_BYTE, #CONTROL_TMP) @unpack_byte(0, #L_TEMP_WORD)
     @copy(#PORT_HIGH, #DATA_BYTE, #CONTROL_TMP) @unpack_byte(8, #L_TEMP_WORD)
     @increment_word(#L_TEMP_WORD)
     @pack_bits(0, 7, #L_TEMP_WORD, #PORT_LOW) @pack_bits(8, 7, #L_TEMP_WORD, #PORT_HIGH)
-    @clear_word(#L_TEMP_WORD) @data_cycle
+    @clear_word(#L_TEMP_WORD) @data_cycle_with(@trace_port(kind))
 }
 #define service_port {
     @decode_byte(#STATUS, 3, @lane(#STATUS, .) @send_clock @send_port @lane(#PORT_VALUE, .) @discard_reply
-        @take_if_set(#PORT_WORD, @next_port @lane(#STATUS, .) @send_clock @send_port
-            @pack_byte(8, #L_AX) @lane(#DATA_BYTE, . @clear) @discard_reply) @retire)
-    @decode_byte(#STATUS, 4, @lane(#STATUS, .) @send_clock @send_port @device_reply(#PORT_VALUE) @finish_port_input
-        @take_if_set(#PORT_WORD, @next_port @lane(#STATUS, .) @send_clock @send_port
-            @device_reply(#DATA_BYTE) @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX)) @retire)
+        @take_if_set(#PORT_WORD, @next_port(13) @lane(#STATUS, .) @send_clock @send_port
+            @pack_byte(8, #L_AX) @lane(#DATA_BYTE, . @clear) @discard_reply @settle_timing) @retire)
+    @decode_byte(#STATUS, 4, @lane(#STATUS, .) @send_clock @send_port @device_reply(#PORT_VALUE) @finish_transfer @finish_port_input
+        @take_if_set(#PORT_WORD, @next_port(12) @lane(#STATUS, .) @send_clock @send_port
+            @device_reply(#DATA_BYTE) @finish_transfer @clear_byte(#L_AX, 8) @unpack_byte(8, #L_AX) @settle_timing) @retire)
 }
 
 // Status 5 samples INTR. The two INTA cycles use statuses 6 and 7.
@@ -43,6 +43,7 @@
     )
 }
 
+#ifndef BIU_TRACE
 // A zeroed interpreter powers on at FFFF:0000. A debugger may instead
 // preload registers and a nonzero step count for a bounded execution.
 @decode_byte(#STEP_COUNT, 0,
@@ -55,3 +56,4 @@
     @take_if_set(#PF_TEST, @decode_byte(#STATUS, 1, @lane(#STEP_COUNT, -)))
     @next(#STEP_COUNT)
 ])
+#endif

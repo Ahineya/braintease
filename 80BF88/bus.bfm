@@ -10,11 +10,11 @@
         @lane(#L_TOTAL, [- @prevword ++ @nextword]) @prevword)}
     @move(#L_ADDRESS, #L_TOTAL) @lane(#L_TOTAL, . @clear)
 }
-#define send_address(segment, offset) {
-    @drive_address_bus(segment, offset)
+#define send_driven_address {
     @address_byte(3) @prevword @address_byte(7) @prevword @address_byte(7)
     @prev(#CORE_HEADER)
 }
+#define send_address(segment, offset) @drive_address_bus(segment, offset) @send_driven_address
 #define read_bus_byte(segment, offset) {
     @bus_tag(0) @send_address(segment, offset) @lane(#DATA_BYTE, @input_byte)
 }

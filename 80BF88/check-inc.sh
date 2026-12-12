@@ -37,8 +37,8 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Hardware snapshots have no in-flight fetch phase. Replay their supplied bytes
-# with nominal timing, then exercise the complete BIU in the system images.
+# Architectural projections replay their supplied queue with nominal timing.
+# The timing fixture and system tests exercise the live BIU.
 expand_snapshot() {
     printf '#define SNAPSHOT_TIMING 1\n#include "%s/%s"\n' "$PWD" "$1" > "$work/snapshot.bfm"
     bfm expand "$work/snapshot.bfm" --strip-comments -o "$2"
@@ -47,6 +47,10 @@ expand_snapshot step.bfm "$work/8088.bf"
 expand_snapshot run.bfm "$work/run.bf"
 expand_snapshot run-io.bfm "$work/run-io.bf"
 bfm expand run-io.bfm --strip-comments -o "$work/live.bf"
+bfm expand timing.bfm --strip-comments -o "$work/timing.bf"
+gzip -dc references/SingleStepTests/v2/biu-sample.json.gz |
+    cargo run --quiet --release --locked --bin bf8088-check -- --check-biu "$work/timing.bf"
+echo "PASS: hardware final queue and per-clock bus timing fixture"
 # The standalone CLI and the embedded engine use different release profiles.
 plain_target="${CARGO_TARGET_DIR:-$PWD/target}/plain-bf"
 cargo build --quiet --release --locked --manifest-path ../src/rust-bf/Cargo.toml \

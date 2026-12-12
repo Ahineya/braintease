@@ -1,0 +1,15 @@
+#define BIU_TRACE 1
+#include "run-io.bfm"
+
+// V2 observes clock zero at the QS first-byte indication. With an initially
+// empty queue the opcode has just been fetched and the following code read
+// is entering T2. Prime that real transaction from CS:IP and guest memory.
+@pf_if_eq(#QUEUE_COUNT, 0,
+    @read_bus_byte(#L_CS, #L_IP) @move(#DATA_BYTE, #QUEUE_0) @lane(#QUEUE_COUNT, +)
+    @start_prefetch @idle_tick)
+@lane(#CPU_CLOCK, @clear +)
+
+@step_with(@poll_intr) @service_port
+// The next opcode has left the queue at the right edge. Observe that dequeue
+// without executing it or including it in the retired architectural IP.
+@fetch_gap(0) @fetch @decrement_word(#L_IP)

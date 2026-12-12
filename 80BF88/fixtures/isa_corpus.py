@@ -53,15 +53,20 @@ def records(path):
             raise ValueError(f'trailing data in {path}')
 
 
-def project(group, record, mask):
+def defined_flags(group, initial, mask):
     opcode = group.split('.')[0]
-    initial = record['initial']
     if opcode in ('D2', 'D3'):
         count = initial['regs']['cx'] & 255
         if count == 0:
             mask = 0xffff  # A zero count preserves every flag.
         elif count > 1:
             mask &= ~0x0800  # OF is defined only for a one-bit shift.
+    return mask
+
+
+def project(group, record, mask):
+    initial = record['initial']
+    mask = defined_flags(group, initial, mask)
     ports = []
     memory = []
     kind, address = None, None
