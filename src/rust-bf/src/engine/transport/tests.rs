@@ -293,3 +293,75 @@ fn long_cleared_ranges_match_literal_with_overlapping_state_and_occupied_holes()
         }
     }
 }
+
+#[test]
+fn rewinds_match_literal_with_mixed_marks_payloads_and_sentinels() {
+    // The CPU uses separate marker and transfer lanes at byte and page strides.
+    for (stride, payload, hops) in [(6, 3, 150), (1536, 4, 5)] {
+        for backward in [false, true] {
+            let (advance, retreat) = if backward { ("<", ">") } else { (">", "<") };
+            let body = format!(
+                "[-{}[-{}+{}]{}{}]",
+                ">".repeat(payload),
+                advance.repeat(stride),
+                retreat.repeat(stride),
+                "<".repeat(payload),
+                advance.repeat(stride),
+            );
+            let program = Program::parse(&body, true, false).unwrap();
+            assert!(Transport::parse(&program, 0).is_some());
+            let pos = |i| 8 + stride * if backward { hops - i } else { i };
+            let mut initial = vec![0; 16 + stride * hops];
+            let source = format!("{}{body}!", ">".repeat(pos(0)));
+            for i in 0..hops {
+                initial[pos(i)] = 1;
+            }
+            initial[pos(0) + payload] = 2;
+            initial[pos(1) + payload] = u16::MAX; // Occupied destination wraps to 1.
+            initial[pos(hops - 2)] = 3;
+            initial[pos(hops - 1)] = u16::MAX;
+            compare(&source, &initial, false, true);
+            for hole in [0, 1, hops / 2] {
+                let mut with_hole = initial.clone();
+                with_hole[pos(hole)] = 0;
+                compare(&source, &with_hole, false, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn long_rewind_resumes_after_budget_and_respects_a_host_inserted_stop() {
+    let p = Program::parse("[- >[-<<<<+>>>>] <<<<<]", true, false).unwrap();
+    let mut m = Machine::new(4098).unwrap();
+    m.pointer = 4096;
+    m.write_cell(m.pointer + 1, 23);
+    assert!(m.tape.assign_uniform(1, 4093, 4, 0, 0));
+    assert!(m.tape.assign_uniform(4, 4096, 4, 0, 1));
+    assert_eq!(m.run(&p, 1).unwrap(), Stop::Budget);
+    assert_eq!(m.pointer(), 4096 - 4 * SCAN_LIMIT);
+    assert_eq!(m.read_cell(m.pointer() + 1), 23);
+    m.write_cell(40, 0);
+    while m.run(&p, 1).unwrap() == Stop::Budget {}
+    assert!(m.dispatches() < 10);
+    assert_eq!(m.pointer(), 40);
+    assert_eq!(m.read_cell(41), 23);
+    for i in (4..=4096).step_by(4) {
+        assert_eq!(m.read_cell(i), u16::from(i < 40));
+    }
+}
+
+#[test]
+fn rewind_falls_back_at_a_tape_edge_and_rejects_predicate_aliases() {
+    let body = "[->[-<<<<+>>>>]<<<<<]";
+    let mut initial = vec![0; 12];
+    initial[1] = 1;
+    initial[2] = 3;
+    compare(&format!(">{body}"), &initial, false, false);
+    compare(&format!(">{body}"), &initial, true, false);
+
+    for alias in ["[-<<<<[->>>>+<<<<]>>>>>>>>]", "[-<[->>>>+<<<<]>>>>->]"] {
+        let program = Program::parse(alias, true, false).unwrap();
+        assert!(Transport::parse(&program, 0).is_none());
+    }
+}

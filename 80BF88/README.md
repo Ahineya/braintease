@@ -258,6 +258,21 @@ RAM boundary byte and ROM. The PPI supplies inactive parity-error pins for
 this replay. The last pass leaves the bank zeroed. The ROM returns through
 its dummy stack and takes the success branch to `F000:E1F2`.
 
+To time one pass on the release runner, run these commands from the repository root
+with the April 1981 BIOS in the launcher's media directory.
+
+```sh
+scripts/run-80bf88.sh --build-only
+build/80bf88/cargo/release/bf8088-check --bench-ram-pass \
+    build/80bf88/run-io.bf build/80bf88/media/5700051.bin
+```
+
+The benchmark starts at `F000:E030` with the first bank filled with `FFh`.
+It times the ROM through the last `LOOP` at `F000:E045`, including all
+16,384 parity-port reads. After timing it checks the exit at `F000:E047`,
+the index registers, the full bank of `55h` bytes, the guard byte and the BIOS
+ROM. Build time, BF parsing and tape initialization are outside the timed pass.
+
 ## Replay the PIC mask and system timer tests
 
 From `F000:E1F2`, the BIOS installs the NMI and Print Screen vectors, writes

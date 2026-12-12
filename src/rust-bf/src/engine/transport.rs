@@ -1,5 +1,5 @@
 //! Guarded moving state: local affine transfers carry a small vector through
-//! zero cells, either along an invariant predicate or a migrating countdown.
+//! zero cells along a predicate trail or a migrating countdown.
 //! Everything is derived from BF offsets; no guest layout or opcode is known.
 use super::{Machine, Op, Program, BLOCK_LIMIT, SCAN_LIMIT};
 
@@ -86,8 +86,11 @@ impl Transport {
                 }
                 decrement = true;
             } else {
+                // A rewind decrements the current predicate and advances to a
+                // different one. No transfer may touch this predicate lane.
+                let rewind = !counted && sources.len() == 1 && offset == 0 && delta == u16::MAX;
                 if mark.is_some()
-                    || offset.rem_euclid(step) == 0
+                    || (offset.rem_euclid(step) == 0 && !rewind)
                     || sources
                         .iter()
                         .any(|(s, _)| (offset - s).rem_euclid(step) == 0)
@@ -147,6 +150,10 @@ impl Transport {
         } else {
             (start - self.minimum.unsigned_abs()) / step + 1
         };
+        if self.mark == Some((0, u16::MAX)) {
+            self.rewind(m, safe.min(SCAN_LIMIT));
+            return true;
+        }
         let probe_limit = (SCAN_LIMIT / (self.groups.len() + 2)).min(64);
         let mut count = safe;
         if self.counted {
@@ -284,6 +291,51 @@ impl Transport {
             self.next - 1
         };
         true
+    }
+    // Each visited mark is decremented once. The independent transfer loop
+    // adds the carried value to each occupied payload cell modulo 2^16.
+    // Keep that sum local until the sentinel or the end of this bounded slice.
+    fn rewind(&self, m: &mut Machine, limit: usize) {
+        let start = m.pointer as isize;
+        let offset = self.sources[0];
+        let mut pointer = start;
+        let mut carry = 0u16;
+        let mut cleared_payload = false;
+        for _ in 0..limit {
+            let mark = m.tape[pointer as usize];
+            if mark == 0 {
+                break;
+            }
+            m.tape[pointer as usize] = mark - 1;
+            let source = (pointer + offset) as usize;
+            let value = m.tape[source];
+            if value != 0 {
+                carry = carry.wrapping_add(value);
+                m.tape[source] = 0;
+                cleared_payload = true;
+            }
+            pointer += self.stride;
+        }
+        // Marks and payloads can only lose nonzero entries until the final
+        // deposit. Invalidate those cached facts once for the whole slice.
+        let last = pointer - self.stride;
+        let step = self.stride.unsigned_abs();
+        m.scan_cache
+            .invalidate_run(start as usize, last as usize, step);
+        if cleared_payload {
+            m.scan_cache
+                .invalidate_run((start + offset) as usize, (last + offset) as usize, step);
+        }
+        if carry != 0 {
+            let dest = (pointer + offset) as usize;
+            m.write_tape(dest, m.tape[dest].wrapping_add(carry));
+        }
+        m.pointer = pointer as usize;
+        m.pc = if m.tape[m.pointer] == 0 {
+            self.next
+        } else {
+            self.next - 1
+        };
     }
 }
 

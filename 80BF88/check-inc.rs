@@ -2653,6 +2653,76 @@ fn check_interruptible_store(program: &Program, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Time the ROM's first backward pass from the end of its FF fill to the
+/// fall-through of LOOP. Parsing, tape setup and verification are outside it.
+fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
+    let mut initial = cold_reset_snapshot(bios)?;
+    let bank = ONBOARD_RAM as u16;
+    initial.regs = Registers {
+        cs: 0xF000,
+        ip: 0xE030,
+        ss: 0xF000,
+        sp: 0xE01A,
+        ax: 0xFFFF,
+        dx: 0xAA55,
+        bx: bank,
+        cx: bank,
+        si: bank - 1,
+        di: bank - 1,
+        flags: 0xF416,
+        ..Registers::default()
+    };
+    initial.queue.clear();
+    for (address, byte) in &mut initial.ram {
+        if *address < ONBOARD_RAM {
+            *byte = 0xFF;
+        }
+    }
+    let mut core = initial_core(&initial, false);
+    core[IRQ_POLL] = 1;
+    core[STEP_COUNT] = u16::MAX;
+    let mut machine = Machine::new(tape_size(&initial.ram))?;
+    initialize(machine.tape_mut(), core, &initial.ram);
+
+    let start = std::time::Instant::now();
+    for i in 1..=bank {
+        let access = next_device_access(program, &mut machine, STEP_BUDGET)?;
+        if access != Some(DeviceAccess::Read(0x62)) {
+            return Err(format!("expected parity read {i}, got {access:?}").into());
+        }
+        machine.write_cell(PORT_VALUE, 0); // Inactive parity-error pins.
+        if i == bank {
+            // IN is already charged to STEP_COUNT. Run AND through LOOP.
+            machine.write_cell(STEP_COUNT, 8);
+        } else if machine.read_cell(STEP_COUNT) < 32 {
+            machine.write_cell(STEP_COUNT, u16::MAX);
+        }
+    }
+    assert_eq!(
+        next_device_access(program, &mut machine, STEP_BUDGET)?,
+        None
+    );
+    let elapsed = start.elapsed();
+    let dispatches = machine.dispatches();
+    let tape = machine.tape();
+    let result = outcome(tape)?;
+    assert_eq!(result.status, 1);
+    assert_eq!((result.regs.cs, result.regs.ip), (0xF000, 0xE047));
+    assert_eq!(
+        (result.regs.cx, result.regs.si, result.regs.di),
+        (0, u16::MAX, u16::MAX)
+    );
+    for (address, byte) in &mut initial.ram {
+        if *address < ONBOARD_RAM {
+            *byte = 0x55;
+        }
+    }
+    verify_ram(tape, &initial.ram);
+    println!("16 KiB BIOS FF -> 55 pass in {:.3} s, {dispatches} BF dispatches, {} guest clocks, {bank} parity reads",
+        elapsed.as_secs_f64(), cpu_clock(|i| tape[i]));
+    Ok(())
+}
+
 fn check_bios_ram_patterns(
     program: &Program,
     checkpoint: &[u16],
@@ -3367,6 +3437,15 @@ fn load_bios(rom: &[u8], basic: Option<&[u8]>) -> Result<Snapshot> {
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--bench-ram-pass") {
+        args.next();
+        let source = fs::read_to_string(args.next().ok_or("missing expanded device runner")?)?;
+        let bios = fs::read(args.next().ok_or("missing IBM 5150 BIOS ROM")?)?;
+        if args.next().is_some() {
+            return Err("unexpected RAM pass argument".into());
+        }
+        return bench_ram_pass(&Program::parse(&source, true, true)?, &bios);
+    }
     if args
         .peek()
         .is_some_and(|arg| arg == "--boot" || arg == "--interactive")
