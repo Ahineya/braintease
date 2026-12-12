@@ -1,9 +1,10 @@
+#define DEVICE_BUS 1
 #include "8088.bfm"
 
 // Motherboard hooks run at cell zero. OUT and IN use the port mailbox.
 #define service_port {
-    @decode_byte(#STATUS, 3, ! @retire)
-    @decode_byte(#STATUS, 4, ? @finish_port_input @retire)
+    @decode_byte(#STATUS, 3, @yield_bus ! @retire)
+    @decode_byte(#STATUS, 4, @yield_bus ? @finish_port_input @retire)
 }
 
 // Status 5 samples INTR. The two INTA cycles use statuses 6 and 7.
@@ -26,6 +27,7 @@
     @take_if_set(#PORT_VALUE, @acknowledge_intr)
 }
 #define poll_intr {
+    @yield_bus
     @copy(#IRQ_POLL, #CONTROL_TMP, #DECODE_TMP)
     @take_if_set(#IRQ_SHADOW, @lane(#CONTROL_TMP, @clear))
     @take_if_set(#CONTROL_TMP,

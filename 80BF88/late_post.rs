@@ -80,7 +80,8 @@ impl Board {
         {
             machine.write_cell(PORT_VALUE, u16::from(value));
         }
-        if machine.read_cell(STEP_COUNT) < 32 {
+        machine.write_cell(DMA_ACTIVE, u16::from(self.disk.dma_active()));
+        if access != DeviceAccess::BusGrant && machine.read_cell(STEP_COUNT) < 32 {
             machine.write_cell(STEP_COUNT, u16::MAX);
         }
         Ok(())
@@ -98,15 +99,20 @@ impl Board {
         if port_b & 1 != 0 {
             self.speaker.advance(ticks);
         }
-        self.disk.advance(clock, &mut self.dma, |address, byte| {
-            if address < self.conventional_bytes {
-                self.memory.write(machine, address, byte);
-            }
-        });
+        self.disk.advance_seek(clock);
+        if access == DeviceAccess::BusGrant {
+            let transferred = self.disk.grant_dma(clock, &mut self.dma, |address, byte| {
+                if address < self.conventional_bytes {
+                    self.memory.write(machine, address, byte);
+                }
+            });
+            machine.write_cell(DMA_STOLEN, u16::from(transferred));
+        }
         self.pic.set_irq(6, self.disk.irq());
         self.timer.drive_irq0(&mut self.pic);
         self.pic.set_irq(1, self.ppi.keyboard_irq());
         match access {
+            DeviceAccess::BusGrant => Ok(None),
             DeviceAccess::SampleIntr => Ok(Some(u8::from(self.pic.intr()))),
             DeviceAccess::AcknowledgeFirst => {
                 self.pic.acknowledge_first()?;
@@ -596,4 +602,78 @@ fn wait_for_console(
             return Err("timed out waiting for expected DOS console text".into());
         }
     }
+}
+
+/// No interrupt poll or port access separates these two guest memory loads.
+pub(super) fn check_masked_dma(program: &Program, host_ram: bool) -> Result<()> {
+    let mut code = vec![0xA0, 0x00, 0x02]; // MOV AL,[0200h] before DMA is due
+    code.extend([0x90; 64]);
+    code.extend([0xA2, 0x01, 0x02, 0xA0, 0x00, 0x02]); // save first AL, then reread
+    let initial = Snapshot {
+        regs: Registers {
+            ip: 0x1000,
+            flags: 0xF002,
+            ..Registers::default()
+        },
+        queue: vec![],
+        ram: code
+            .into_iter()
+            .enumerate()
+            .map(|(i, byte)| (0x1000 + i as u32, byte))
+            .collect(),
+    };
+    let mut core = initial_core(&initial, false);
+    core[IRQ_POLL] = 1;
+    core[STEP_COUNT] = 67;
+    core[CPU_CLOCK] = 64;
+    let (memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+    let mut board = Board::new(
+        TimerClock::new(64),
+        pic::Controller::default(),
+        ppi::SystemPorts::new(0x35, 0),
+        BOOT_RAM,
+        memory,
+    );
+    let mut media = vec![0; 160 * 1024];
+    media[0] = 0x5A;
+    board.disk.mount(media)?;
+    board.dma.write(0x0B, 0x46)?;
+    for byte in [0, 2] {
+        board.dma.write(4, byte)?;
+    }
+    for byte in [0, 0] {
+        board.dma.write(5, byte)?;
+    }
+    board.dma.write(0x0A, 2)?;
+    board.disk.write(0x3F2, 0x1C, 0)?;
+    board.disk.advance_seek(64);
+    for byte in [0x66, 0, 0, 0, 1, 2, 1, 0x2A, 0xFF] {
+        board.answer(
+            DeviceAccess::Write(PortWrite {
+                port: 0x3F5,
+                value: byte,
+            }),
+            &mut machine,
+        )?;
+    }
+    let mut transfers = 0;
+    loop {
+        let stop = board
+            .memory
+            .run(&mut machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
+        if stop == Stop::Halted {
+            break;
+        }
+        let access = decode_device_stop(&machine, stop)?.unwrap();
+        assert_eq!(access, DeviceAccess::BusGrant);
+        board.answer(access, &mut machine)?;
+        transfers += machine.read_cell(DMA_STOLEN);
+    }
+    assert_eq!(transfers, 1);
+    assert_eq!(machine.read_cell(STATUS), 1);
+    assert_eq!(register(&machine, AX), 0x5A);
+    assert_eq!(register(&machine, FLAGS), 0xF002);
+    board.memory.verify(&machine, &[(0x200, 0x5A), (0x201, 0)]);
+    println!("PASS: BIU granted diskette DMA before a masked-interrupt RAM load");
+    Ok(())
 }

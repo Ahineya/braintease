@@ -51,12 +51,7 @@ impl Drive {
         Ok(())
     }
 
-    pub fn advance(
-        &mut self,
-        clock: u32,
-        dma: &mut dma::Controller,
-        mut write_ram: impl FnMut(u32, u8),
-    ) {
+    pub fn advance_seek(&mut self, clock: u32) {
         if let Some((started, duration, status, cylinder)) = self.in_motion {
             if clock.wrapping_sub(started) >= duration {
                 self.cylinder = cylinder;
@@ -64,39 +59,55 @@ impl Drive {
                 self.in_motion = None;
             }
         }
-        if let Some(mut read) = self.reading.take() {
-            while clock.wrapping_sub(read.clock) >= BYTE_CLOCKS {
-                let Some((address, terminal)) = dma.diskette_write() else {
-                    self.read_result(0x40, 0x10, read.cylinder, read.sector);
-                    return;
-                };
-                let sector_index = usize::from(read.cylinder) * usize::from(SECTORS)
-                    + usize::from(read.sector - 1);
-                let byte = self.media.as_ref().unwrap()[sector_index * SECTOR_BYTES + read.byte];
-                write_ram(address, byte);
-                read.clock = read.clock.wrapping_add(BYTE_CLOCKS);
-                read.byte += 1;
-                let end_of_sector = read.byte == SECTOR_BYTES;
-                if terminal {
-                    let (cylinder, sector) = if end_of_sector && read.sector == read.end_sector {
-                        (read.cylinder + 1, 1)
-                    } else {
-                        (read.cylinder, read.sector + 1)
-                    };
-                    self.read_result(0, 0, cylinder, sector);
-                    return;
-                }
-                if end_of_sector {
-                    if read.sector == read.end_sector {
-                        self.read_result(0x40, 0x80, read.cylinder, read.sector);
-                        return;
-                    }
-                    read.sector += 1;
-                    read.byte = 0;
-                }
-            }
+    }
+
+    pub fn dma_active(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    pub fn grant_dma(
+        &mut self,
+        clock: u32,
+        dma: &mut dma::Controller,
+        mut write_ram: impl FnMut(u32, u8),
+    ) -> bool {
+        let Some(mut read) = self.reading.take() else {
+            return false;
+        };
+        if clock.wrapping_sub(read.clock) < BYTE_CLOCKS {
             self.reading = Some(read);
+            return false;
         }
+        let Some((address, terminal)) = dma.diskette_write() else {
+            self.read_result(0x40, 0x10, read.cylinder, read.sector);
+            return false;
+        };
+        let sector_index =
+            usize::from(read.cylinder) * usize::from(SECTORS) + usize::from(read.sector - 1);
+        let byte = self.media.as_ref().unwrap()[sector_index * SECTOR_BYTES + read.byte];
+        write_ram(address, byte);
+        read.clock = read.clock.wrapping_add(BYTE_CLOCKS);
+        read.byte += 1;
+        let end_of_sector = read.byte == SECTOR_BYTES;
+        if terminal {
+            let (cylinder, sector) = if end_of_sector && read.sector == read.end_sector {
+                (read.cylinder + 1, 1)
+            } else {
+                (read.cylinder, read.sector + 1)
+            };
+            self.read_result(0, 0, cylinder, sector);
+            return true;
+        }
+        if end_of_sector {
+            if read.sector == read.end_sector {
+                self.read_result(0x40, 0x80, read.cylinder, read.sector);
+                return true;
+            }
+            read.sector += 1;
+            read.byte = 0;
+        }
+        self.reading = Some(read);
+        true
     }
 
     fn read_result(&mut self, st0: u8, st1: u8, cylinder: u8, sector: u8) {
@@ -253,7 +264,7 @@ mod tests {
         }
         dma.write(0x0A, 2).unwrap();
         drive.write(0x3F2, 0x1C, 0).unwrap();
-        drive.advance(64, &mut dma, |_, _| unreachable!());
+        drive.advance_seek(64);
         drive.write(0x3F5, 8, 64).unwrap();
         assert_eq!(drive.read(0x3F5), Ok(0xC0));
         assert_eq!(drive.read(0x3F5), Ok(0));
@@ -262,14 +273,15 @@ mod tests {
         }
         let mut written = Vec::new();
         let transfer_clocks = BYTE_CLOCKS * (2 * SECTOR_BYTES) as u32;
-        drive.advance(64 + transfer_clocks - 1, &mut dma, |addr, value| {
+        while drive.grant_dma(64 + transfer_clocks - 1, &mut dma, |addr, value| {
             written.push((addr, value))
-        });
+        }) {}
         assert_eq!(written.len(), 2 * SECTOR_BYTES - 1);
         assert!(!drive.irq());
-        drive.advance(64 + transfer_clocks, &mut dma, |addr, value| {
-            written.push((addr, value))
-        });
+        assert!(
+            drive.grant_dma(64 + transfer_clocks, &mut dma, |addr, value| written
+                .push((addr, value)))
+        );
         assert!(drive.irq());
         assert_eq!(drive.read(0x3F4), Ok(0xD0));
         assert_eq!(drive.read(0x3F5), Ok(0));

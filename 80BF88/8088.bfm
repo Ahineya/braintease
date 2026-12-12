@@ -39,7 +39,11 @@
 #define MOD_FIELD 31
 #define MEMORY_FORM 32
 
-#define CORE_HEADER 33
+#define DMA_ACTIVE 33
+#define DMA_GRANT 34
+#define DMA_STOLEN 35
+#define CLOCK_TMP 36
+#define CORE_HEADER 37
 #define LANES_COUNT 26
 #define L_AX 0
 #define L_CS 1
@@ -285,8 +289,24 @@
 }
 // Both RAM backends use the same BIU. The host samples the address lines
 // at the read/write strobe on A19. DATA_BYTE carries D0..D7.
+// A pending channel-2 operation asks the BIU for bus opportunities. The board
+// rearms DMA_ACTIVE while bytes remain. Only a completed transfer costs clocks.
+#ifdef DEVICE_BUS
+#define yield_bus {
+    @move(#DMA_ACTIVE, #DMA_GRANT)
+    @lane(#DMA_GRANT, [
+        - $ @prev(#DMA_GRANT)
+        @take_if_set(#DMA_STOLEN, @charge_clocks(4) @move(#DMA_ACTIVE, #DMA_GRANT))
+        @next(#DMA_GRANT)
+    ])
+}
+#endif
+#ifndef DEVICE_BUS
+#define yield_bus @next(0)
+#endif
 #ifdef HOST_RAM
 #define memory_bus(segment, offset, strobe) {
+    @yield_bus
     @drive_address_bus(segment, offset)
     @lane(#L_ADDRESS, strobe)
     {repeat(19, @lane(#L_ADDRESS, @clear) @prevword)}
@@ -297,6 +317,7 @@
 #endif
 #ifndef HOST_RAM
 #define read_segmented_byte(segment, offset) {
+    @yield_bus
     @lane(#DATA_BYTE, @clear)
     @address_to_ram(segment, offset)
     @read_ram
@@ -538,6 +559,7 @@
 #define pack_byte(first_row, src) @pack_bits(first_row, 7, src, #DATA_BYTE)
 #ifndef HOST_RAM
 #define write_segmented_byte(segment, offset) {
+    @yield_bus
     @lane(#DATA_BYTE, [
         - @prev(#DATA_BYTE) @ram_base @lane(#M_TRANSFER, +) @core_base @next(#DATA_BYTE)
     ])
@@ -917,7 +939,7 @@
 // there was no carry. Both paths leave the scratch cell at zero.
 #define charge_clocks(n) {
     @lane(#CPU_CLOCK, {repeat(n, +)})
-    @copy(#CPU_CLOCK, #CLOCK_TICKS, #DECODE_TMP)
+    @copy(#CPU_CLOCK, #CLOCK_TICKS, #CLOCK_TMP)
     @lane(#CPU_CLOCK_HIGH, +)
     @lane(#CLOCK_TICKS,
         {repeat(n, [-)}

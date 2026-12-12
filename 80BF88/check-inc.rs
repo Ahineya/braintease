@@ -28,7 +28,10 @@ const PORT_VALUE: usize = 20;
 const CPU_CLOCK: usize = 23;
 const CPU_CLOCK_HIGH: usize = 24;
 const IRQ_POLL: usize = 28;
-const CORE_HEADER: usize = 33;
+const DMA_ACTIVE: usize = 33;
+const DMA_GRANT: usize = 34;
+const DMA_STOLEN: usize = 35;
+const CORE_HEADER: usize = 37;
 const STRIDE: usize = 26;
 const AX: usize = 0;
 const CS: usize = 1;
@@ -1179,6 +1182,7 @@ fn port_write(read_cell: impl Fn(usize) -> u16) -> Result<PortWrite> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DeviceAccess {
+    BusGrant,
     Read(u16),
     Write(PortWrite),
     SampleIntr,
@@ -1254,6 +1258,9 @@ fn next_device_access(
 }
 
 fn decode_device_stop(machine: &Machine, stop: Stop) -> Result<Option<DeviceAccess>> {
+    if machine.pointer() == DMA_GRANT && stop == Stop::Hook(b'$') {
+        return Ok(Some(DeviceAccess::BusGrant));
+    }
     if machine.pointer() == 0 {
         let status = machine.read_cell(STATUS);
         let access = match (stop, status) {
@@ -2488,6 +2495,7 @@ fn check_bios_keyboard(
         switches.advance(clock);
         controller.set_irq(1, switches.keyboard_irq());
         let value = match access {
+            DeviceAccess::BusGrant => return Err("unexpected DMA grant in keyboard test".into()),
             DeviceAccess::SampleIntr => return Ok(DeviceReply::Input(u8::from(controller.intr()))),
             DeviceAccess::AcknowledgeFirst => {
                 controller.acknowledge_first()?;
@@ -3630,7 +3638,9 @@ fn main() -> Result<()> {
     let basic_rom = args.next().filter(|path| !path.is_empty());
     if let Some(host_image) = args.next() {
         let source = fs::read_to_string(host_image)?;
-        check_biu(&Program::parse(&source, true, true)?)?;
+        let host = Program::parse(&source, true, true)?;
+        check_biu(&host)?;
+        late_post::check_masked_dma(&host, true)?;
     }
     let source = fs::read_to_string(step_path)?;
     let run_source = fs::read_to_string(run_path)?;
@@ -3730,6 +3740,7 @@ fn main() -> Result<()> {
     )?;
     println!("PASS: literal multi-step BF, relocated bootstrap and INT 13h stack frame");
     let io_program = Program::parse(&io_source, true, true)?;
+    late_post::check_masked_dma(&io_program, false)?;
     check_port_output(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_port_input(|core, ram| literal_batch.execute(core, ram), &io_program)?;
     check_pit_latch()?;
