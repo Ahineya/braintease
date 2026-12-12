@@ -65,15 +65,13 @@
     @yield_bus @trace_address(9, #L_CS, #L_FETCH_OFFSET)
     // ALE latches all twenty physical address bits at T1. Preserve them
     // independently of CS:IP, which can change before the data sampling edge.
-    @drive_address_bus(#L_CS, #L_FETCH_OFFSET)
-    {repeat(19, @lane(#L_FETCH_OFFSET, @clear) @move(#L_ADDRESS, #L_FETCH_OFFSET) @prevword)}
-    @lane(#L_FETCH_OFFSET, @clear) @move(#L_ADDRESS, #L_FETCH_OFFSET) @prev(#CORE_HEADER)
-    @lane(#PF_LEFT, ++++)
+    // The logical offset is private to this fetch. Turn it into the address
+    // latch in place, then consume those same twenty bits at the sampling edge.
+    @drive_address_bits(#L_CS, #L_FETCH_OFFSET, @nextwords(4), @move(#L_FETCH_OFFSET, #L_TOTAL))
+    @prevwords(19) @prev(#CORE_HEADER) @lane(#PF_LEFT, ++++)
 }
 #define sample_prefetch {
-    @bus_tag(0) @next(#CORE_HEADER)
-    {repeat(19, @move(#L_FETCH_OFFSET, #L_ADDRESS) @nextword)}
-    @move(#L_FETCH_OFFSET, #L_ADDRESS) @send_driven_address
+    @bus_tag(0) @next(#CORE_HEADER) @nextwords(19) @send_driven_address(#L_FETCH_OFFSET)
     @lane(#PF_LATCH, @input_byte)
 }
 #define prefetch_tick {

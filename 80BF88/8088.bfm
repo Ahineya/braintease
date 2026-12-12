@@ -170,18 +170,28 @@
 }
 #define clear_word(reg) @word_rows(@lane(reg, @clear))
 #define copy_word(src, dst) @word_rows(@lane(dst, @clear) @copy(src, dst, #L_COPY_TMP))
+// Each row holds one bit. A carry continues through ones and a borrow
+// through zeroes. A skipped bracket bypasses all remaining high bits.
+// The carry cell is empty on entry and exit, including at word wrap.
+#define toggle_bit(reg) {
+    @lane(#L_QUOTIENT, +) @take_if_set(reg, @lane(#L_QUOTIENT, -))
+    @move(#L_QUOTIENT, reg)
+}
 #define increment_word(reg) {
-    @next(#CORE_HEADER) @lane(#L_TOTAL, +)
-    {repeat(15, @increment_bit(reg) @carry_to_next_row)}
-    @increment_bit(reg) @lane(#L_QUOTIENT, @clear)
-    @prevwords(15) @prev(#CORE_HEADER)
+    @next(#CORE_HEADER)
+    {repeat(15, @lane(#L_QUOTIENT, +)
+        @next(reg) [- @prev(reg) @lane(#L_QUOTIENT, -) @nextword)}
+    @toggle_bit(reg)
+    {repeat(15, @prevword @next(reg) ] @prev(reg) @move(#L_QUOTIENT, reg))}
+    @prev(#CORE_HEADER)
 }
 #define decrement_word(reg) {
-    // Adding FFFF decrements a word modulo 16 bits.
     @next(#CORE_HEADER)
-    {repeat(15, @lane(#L_TOTAL, +) @increment_bit(reg) @carry_to_next_row)}
-    @lane(#L_TOTAL, +) @increment_bit(reg) @lane(#L_QUOTIENT, @clear)
-    @prevwords(15) @prev(#CORE_HEADER)
+    {repeat(15, @lane(#L_QUOTIENT, +) @take_if_set(reg, @lane(#L_QUOTIENT, -))
+        @next(#L_QUOTIENT) [- @prev(#L_QUOTIENT) @lane(reg, +) @nextword)}
+    @toggle_bit(reg)
+    {repeat(15, @prevword @next(#L_QUOTIENT) ] @prev(#L_QUOTIENT))}
+    @prev(#CORE_HEADER)
 }
 #define add_bit(src, dst) {
     @move(dst, #L_TOTAL)
@@ -211,14 +221,19 @@
 // Drive A0..A19 with (segment << 4) + offset. The low four lines come
 // directly from the offset. Bits 4..15 add both operands, and bits 16..19
 // add only the segment and carry. Discard carry out of A19, preserving FLAGS.
-// Enter at the core origin with L_ADDRESS clear. Exit at the base of row 19.
-#define drive_address_bus(segment, offset) {
+// The caller supplies the low four lines and the offset bits for rows 4..15.
+// Enter at the core origin and exit at the base of row 19.
+#define drive_address_bits(segment, lines, low_nibble, offset_bit) {
     @next(#CORE_HEADER)
-    {repeat(4, @copy(offset, #L_ADDRESS, #L_COPY_TMP) @nextword)}
-    {repeat(12, @segment_bit(segment) @copy(offset, #L_TOTAL, #L_COPY_TMP)
-        @sum_bit(#L_ADDRESS) @carry_to_next_row)}
-    {repeat(3, @segment_bit(segment) @sum_bit(#L_ADDRESS) @carry_to_next_row)}
-    @segment_bit(segment) @sum_bit(#L_ADDRESS) @lane(#L_QUOTIENT, @clear)
+    low_nibble
+    {repeat(12, @segment_bit(segment) offset_bit @sum_bit(lines) @carry_to_next_row)}
+    {repeat(3, @segment_bit(segment) @sum_bit(lines) @carry_to_next_row)}
+    @segment_bit(segment) @sum_bit(lines) @lane(#L_QUOTIENT, @clear)
+}
+#define drive_address_bus(segment, offset) {
+    @drive_address_bits(segment, #L_ADDRESS,
+        {repeat(4, @copy(offset, #L_ADDRESS, #L_COPY_TMP) @nextword)},
+        @copy(offset, #L_TOTAL, #L_COPY_TMP))
 }
 
 #include "bus.bfm"

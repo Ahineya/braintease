@@ -5,16 +5,16 @@
 
 // Consume a group of physical address bits, most significant first, packing
 // into a byte by doubling the partial value as we move down each row.
-#define address_byte(folds) {
-    {repeat(folds, @move(#L_ADDRESS, #L_TOTAL)
+#define address_byte(lines, folds) {
+    {repeat(folds, @move(lines, #L_TOTAL)
         @lane(#L_TOTAL, [- @prevword ++ @nextword]) @prevword)}
-    @move(#L_ADDRESS, #L_TOTAL) @lane(#L_TOTAL, . @clear)
+    @move(lines, #L_TOTAL) @lane(#L_TOTAL, . @clear)
 }
-#define send_driven_address {
-    @address_byte(3) @prevword @address_byte(7) @prevword @address_byte(7)
+#define send_driven_address(lines) {
+    @address_byte(lines, 3) @prevword @address_byte(lines, 7) @prevword @address_byte(lines, 7)
     @prev(#CORE_HEADER)
 }
-#define send_address(segment, offset) @drive_address_bus(segment, offset) @send_driven_address
+#define send_address(segment, offset) @drive_address_bus(segment, offset) @send_driven_address(#L_ADDRESS)
 #define read_bus_byte(segment, offset) {
     @bus_tag(0) @send_address(segment, offset) @lane(#DATA_BYTE, @input_byte)
 }
