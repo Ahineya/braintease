@@ -2,10 +2,10 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How one thing led to another</title>
+<title>Brainteaseverse</title>
 <style>
 :root{--paper:#efe8d3;--sheet:#f8f3e4;--ink:#1d2f2e;--soft:#5d6a62;--line:#cdc4a8;--ember:#b9502f;--teal:#315856;--ochre:#c98a2e;
- --braintease:#315856;--riplix:#5a5b8c;--rfl:#b9502f;--themike:#8a4a6c;--ahibasic:#6a7b2c;--syma-fe:#2d7a8c;--syma-website:#2d7a8c;--bar:56px;--side:390px}
+ --braintease:#315856;--riplix:#5a5b8c;--rfl:#b9502f;--themike:#8a4a6c;--ahibasic:#6a7b2c;--syma-fe:#2d7a8c;--syma-website:#2d7a8c;--garrbagio:#b8862d;--differentially:#7d6a55;--shady:#4f7fa8;--synth-tutorial:#6b8f5e;--faust-ide-next:#6b8f5e;--mephisto:#9c6644;--mephisto2:#9c6644;--vcv-myth-plugin:#6e6a78;--bar:56px;--side:390px}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
 body{font:16px/1.5 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--paper);overflow:hidden}
 button,input{font:inherit;color:inherit}button{cursor:pointer}
@@ -58,7 +58,7 @@ footer label{font-size:14px;color:var(--soft);margin-right:3px}
 @media(prefers-reduced-motion:no-preference){.node,.kin,.tie,.lead{transition:opacity .25s}}
 </style>
 <header>
-  <h1>How one thing led to another</h1><div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1>Brainteaseverse</h1><div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="switch" role="group" aria-label="What to draw"><button id="line" aria-pressed="true">Family line</button><button id="all" aria-pressed="false">Everything</button></div>
   <button class="plain" id="play">Play</button>
   <div class="find"><input id="find" type="search" placeholder="Find something" aria-label="Find something" autocomplete="off"><ul id="found" hidden></ul></div>
@@ -74,7 +74,7 @@ const $ = s => document.querySelector(s), NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.append(...kids); return e; };
 const html = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const k in props) k in e ? e[k] = props[k] : e.setAttribute(k, props[k]); e.append(...kids.filter(k => k != null)); return e; };
 const CW = 232, RH = 42, BW = 196, BH = 29, TOP = 70;
-const repos = { braintease: "Braintease", riplix: "Riplix", rfl: "RFL", themike: "Mikuseum", ahibasic: "AhiBasic", "syma-fe": "Syma", "syma-website": "Syma" };
+const repos = { braintease: "Braintease", riplix: "Riplix", rfl: "RFL", themike: "Mikuseum", ahibasic: "AhiBasic", "syma-fe": "Syma", "syma-website": "Syma", garrbagio: "Garbaggio", differentially: "Differentially", shady: "Shady", "synth-tutorial": "Faust", "faust-ide-next": "Faust", mephisto: "Mephisto", mephisto2: "Mephisto", "vcv-myth-plugin": "Myth" };
 const N = new Map(D.nodes.map(n => [n.id, Object.assign(n, { px: n.x * CW + 18, py: n.y * RH + TOP, kids: [], ties: [] })]));
 for (const n of N.values()) if (n.from) N.get(n.from).kids.push(n);
 const color = n => `var(--${n.repo})`;
@@ -199,8 +199,8 @@ const chips = () => D.threads.forEach(t => t.chip.setAttribute("aria-pressed", t
 function about() {
   stop(); const sample = how => { const s = el("svg", { width: 46, height: 12 }); s.append(el("path", { class: `tie ${how}`, d: "M2 6H44", style: "opacity:1" })); return s; };
   const key = html("div", { className: "key" }); for (const [how, what] of [["uses", "one thing needs or contains the other"], ["moved", "something was carried over"], ["idea", "the same idea, met again"], ["story", "joined by history"]]) key.append(sample(how), what);
-  const tags = html("div", { className: "chain" }, ...Object.entries(repos).filter(([id]) => id !== "syma-website").map(([id, name]) => html("b", { className: "tag", textContent: name, style: `--c:var(--${id})` })));
-  panel(html("h2", { textContent: "How one thing led to another" }),
+  const tags = html("div", { className: "chain" }, ...Object.entries(repos).filter(([id, name], i, all) => all.findIndex(([, n]) => n === name) === i).map(([id, name]) => html("b", { className: "tag", textContent: name, style: `--c:var(--${id})` })));
+  panel(html("h2", { textContent: "Brainteaseverse" }),
     html("p", { textContent: `It begins on July 23, 2025, with an editor for a programming language that has eight symbols. This map has ${N.size} of the things that happened next.` }),
     html("p", { textContent: "The family line gives everything exactly one parent: the thing it grew out of. Choose Everything to see what else it needed, borrowed, repeated or ran into." }),
     html("h3", { textContent: "The other lines" }), key, html("h3", { textContent: "The colours are repositories" }), tags,

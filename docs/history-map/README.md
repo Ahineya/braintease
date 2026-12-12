@@ -1,4 +1,4 @@
-# How one thing led to another
+# Brainteaseverse
 
 An explorable map of the [historical archive](../historical-archive.md). Open `index.html` in a browser. It is one file and needs no server.
 
