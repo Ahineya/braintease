@@ -1,6 +1,6 @@
 #include "8088.bfm"
 
-// All hooks run at cell zero. OUT and IN use the port mailbox.
+// Motherboard hooks run at cell zero. OUT and IN use the port mailbox.
 #define service_port {
     @decode_byte(#STATUS, 3, ! @retire)
     @decode_byte(#STATUS, 4, ? @finish_port_input @retire)

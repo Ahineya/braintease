@@ -5,14 +5,23 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 project="$root/80BF88"
 out=${BF88_BUILD:-$root/build/80bf88}
 mode=--interactive
+case "$(uname -m)" in
+    arm64|aarch64|x86_64|amd64) jit=true ;;
+    *) jit=false ;;
+esac
+image_name=run-host-ram
 
 usage() {
     cat <<'HELP'
-Usage: scripts/run-80bf88.sh [--check | --build-only] [BIOS BASIC DISK]
+Usage: scripts/run-80bf88.sh [--host-ram | --tape-ram] [--jit | --no-jit] [--check | --build-only] [BIOS BASIC DISK]
 
 Cold-boot an interactive 80BF88. Type at the DOS date prompt and A>.
 Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
 
+  --host-ram    Use a shared 1 MiB host memory array (default)
+  --tape-ram    Use the Brainfuck tape for guest memory
+  --jit         Compile hot Brainfuck regions (default on ARM64 and x86-64)
+  --no-jit      Use the optimizing Brainfuck interpreter
   --check       Run the scripted PC DOS 1.00 date and DIR regression
   --build-only  Update the release tools and expanded CPU without booting
 
@@ -23,10 +32,22 @@ Defaults under build/80bf88/media (or $BF88_BUILD/media):
 HELP
 }
 
-case "${1:-}" in
-    -h|--help) usage; exit 0 ;;
-    --check|--build-only) mode=$1; shift ;;
-esac
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --jit) jit=true ;;
+        --no-jit) jit=false ;;
+        --host-ram) image_name=run-host-ram ;;
+        --tape-ram) image_name=run-io ;;
+        --check|--build-only)
+            [[ "$mode" == --interactive ]] || { usage >&2; exit 2; }
+            mode=$1 ;;
+        --) shift; break ;;
+        -*) usage >&2; exit 2 ;;
+        *) break ;;
+    esac
+    shift
+done
 case $# in
     0) set -- "$out/media/5700051.bin" "$out/media/BASIC100.rom" "$out/media/PCDOS100.img" ;;
     3) ;;
@@ -48,15 +69,35 @@ fi
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-bin="$out/cargo/release"
-for tool in "$root/src/bf-macro-expander" "$project"; do
+build_tool() {
+    local tool=$1 target=$2
+    shift 2
     echo "[80BF88] Checking release build: ${tool##*/} (Cargo reuses unchanged artifacts)" >&2
-    cargo build --locked --release --manifest-path "$tool/Cargo.toml" --target-dir "$out/cargo"
-done
+    cargo build --locked --release --manifest-path "$tool/Cargo.toml" --target-dir "$target" "$@"
+}
+build_tool "$root/src/bf-macro-expander" "$out/cargo"
+if [[ "$jit" == true ]]; then
+    target="$out/cargo-jit"
+    build_tool "$project" "$target" --features jit
+else
+    target="$out/cargo"
+    build_tool "$project" "$target"
+fi
 
-python3 "$root/scripts/build-80bf88.py" "$out"
-image="$out/run-io.bf"
+python3 "$root/scripts/build-80bf88.py" "$out" "$image_name"
+image="$out/$image_name.bf"
 if [[ "$mode" == --build-only ]]; then exit 0; fi
 if [[ "$mode" == --check ]]; then mode=--boot; fi
-echo "[80BF88] Loading and optimizing the Brainfuck CPU for cold boot..." >&2
-exec "$bin/bf8088-check" "$mode" "$image" "$@"
+set -- "$image" "$@"
+memory="tape RAM"
+if [[ "$image_name" == run-host-ram ]]; then
+    memory="host RAM"
+    set -- --host-ram "$@"
+fi
+engine=interpreter
+if [[ "$jit" == true ]]; then
+    engine=JIT
+    set -- --jit "$@"
+fi
+echo "[80BF88] Loading and optimizing the Brainfuck CPU for cold boot ($engine, $memory)..." >&2
+exec "$target/release/bf8088-check" "$mode" "$@"

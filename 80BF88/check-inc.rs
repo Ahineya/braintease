@@ -2,11 +2,13 @@ mod dma;
 mod fdc;
 mod late_post;
 mod mda;
+mod memory;
 mod pic;
 mod pit;
 mod ppi;
 
 use bf_wasm::engine::{Machine, Program, Stop};
+use memory::Memory;
 use serde::Deserialize;
 use std::io::Read;
 use std::ops::{BitAnd, BitOr};
@@ -497,6 +499,12 @@ fn check_prefetch(run: impl Fn(&Snapshot, bool) -> Result<Outcome>) -> Result<()
         }
     );
     Ok(())
+}
+
+fn register(machine: &Machine, lane: usize) -> u16 {
+    (0..16).fold(0, |value, bit| {
+        value | machine.read_cell(CORE_HEADER + bit * STRIDE + lane) << bit
+    })
 }
 
 fn physical(segment: u16, offset: u16) -> u32 {
@@ -2075,15 +2083,19 @@ fn check_clock_wrap(program: &Program) -> Result<()> {
     };
     let mut core = initial_core(&initial, false);
     core[STEP_COUNT] = 1;
-    core[CPU_CLOCK] = 0xFFFC;
-    core[CPU_CLOCK_HIGH] = 0xFFFF;
-    let mut machine =
-        execute_device_io(program, core, &initial.ram, STEP_BUDGET, |access, clock| {
-            assert!(matches!(access, DeviceAccess::Read(0x60)));
-            assert_eq!(clock, 6);
-            Ok(DeviceReply::Input(0x31))
-        })?;
-    assert_eq!(outcome(machine.tape())?.regs.ax, 0x0031);
+    // IN costs ten clocks. Exercise both sides of the carry boundary, the
+    // exact zero result and a carry out of the full 32-bit clock.
+    for start in [0u32, 0x1234_FFF5, 0x1234_FFF6, 0x1234_FFFF, 0xFFFF_FFFC] {
+        core[CPU_CLOCK] = start as u16;
+        core[CPU_CLOCK_HIGH] = (start >> 16) as u16;
+        let mut machine =
+            execute_device_io(program, core, &initial.ram, STEP_BUDGET, |access, clock| {
+                assert!(matches!(access, DeviceAccess::Read(0x60)));
+                assert_eq!(clock, start.wrapping_add(10));
+                Ok(DeviceReply::Input(0x31))
+            })?;
+        assert_eq!(outcome(machine.tape())?.regs.ax, 0x0031);
+    }
     Ok(())
 }
 
@@ -2655,7 +2667,7 @@ fn check_interruptible_store(program: &Program, bytes: &[u8]) -> Result<()> {
 
 /// Time the ROM's first backward pass from the end of its FF fill to the
 /// fall-through of LOOP. Parsing, tape setup and verification are outside it.
-fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
+fn bench_ram_pass(program: &Program, bios: &[u8], host_ram: bool) -> Result<()> {
     let mut initial = cold_reset_snapshot(bios)?;
     let bank = ONBOARD_RAM as u16;
     initial.regs = Registers {
@@ -2681,12 +2693,15 @@ fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
     let mut core = initial_core(&initial, false);
     core[IRQ_POLL] = 1;
     core[STEP_COUNT] = u16::MAX;
-    let mut machine = Machine::new(tape_size(&initial.ram))?;
-    initialize(machine.tape_mut(), core, &initial.ram);
+    let (mut memory, mut machine) = Memory::initialize(host_ram, core, &initial.ram)?;
+    let mut next_access = |machine: &mut Machine| {
+        let stop = memory.run(machine, STEP_BUDGET, |m, b| Ok(m.run(program, b)?))?;
+        decode_device_stop(machine, stop)
+    };
 
     let start = std::time::Instant::now();
     for i in 1..=bank {
-        let access = next_device_access(program, &mut machine, STEP_BUDGET)?;
+        let access = next_access(&mut machine)?;
         if access != Some(DeviceAccess::Read(0x62)) {
             return Err(format!("expected parity read {i}, got {access:?}").into());
         }
@@ -2698,14 +2713,10 @@ fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
             machine.write_cell(STEP_COUNT, u16::MAX);
         }
     }
-    assert_eq!(
-        next_device_access(program, &mut machine, STEP_BUDGET)?,
-        None
-    );
+    assert_eq!(next_access(&mut machine)?, None);
     let elapsed = start.elapsed();
     let dispatches = machine.dispatches();
-    let tape = machine.tape();
-    let result = outcome(tape)?;
+    let result = outcome(machine.tape())?;
     assert_eq!(result.status, 1);
     assert_eq!((result.regs.cs, result.regs.ip), (0xF000, 0xE047));
     assert_eq!(
@@ -2717,9 +2728,9 @@ fn bench_ram_pass(program: &Program, bios: &[u8]) -> Result<()> {
             *byte = 0x55;
         }
     }
-    verify_ram(tape, &initial.ram);
+    memory.verify(&machine, &initial.ram);
     println!("16 KiB BIOS FF -> 55 pass in {:.3} s, {dispatches} BF dispatches, {} guest clocks, {bank} parity reads",
-        elapsed.as_secs_f64(), cpu_clock(|i| tape[i]));
+        elapsed.as_secs_f64(), cpu_clock(|i| machine.read_cell(i)));
     Ok(())
 }
 
@@ -3439,18 +3450,28 @@ fn main() -> Result<()> {
     let mut args = env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == "--bench-ram-pass") {
         args.next();
+        let host_ram = args.next_if(|arg| arg == "--host-ram").is_some();
         let source = fs::read_to_string(args.next().ok_or("missing expanded device runner")?)?;
         let bios = fs::read(args.next().ok_or("missing IBM 5150 BIOS ROM")?)?;
         if args.next().is_some() {
             return Err("unexpected RAM pass argument".into());
         }
-        return bench_ram_pass(&Program::parse(&source, true, true)?, &bios);
+        return bench_ram_pass(&Program::parse(&source, true, true)?, &bios, host_ram);
     }
     if args
         .peek()
         .is_some_and(|arg| arg == "--boot" || arg == "--interactive")
     {
         let interactive = args.next().unwrap() == "--interactive";
+        let mut jit = false;
+        let mut host_ram = false;
+        while let Some(flag) = args.next_if(|arg| arg == "--jit" || arg == "--host-ram") {
+            if flag == "--jit" {
+                jit = true;
+            } else {
+                host_ram = true;
+            }
+        }
         let program = args.next().ok_or("missing expanded device runner")?;
         let bios = fs::read(args.next().ok_or("missing IBM 5150 BIOS ROM")?)?;
         let basic = fs::read(args.next().ok_or("missing Cassette BASIC ROM")?)?;
@@ -3464,6 +3485,8 @@ fn main() -> Result<()> {
             &load_bios(&bios, Some(&basic))?,
             disk,
             interactive,
+            jit,
+            host_ram,
         );
     }
     let step_path = args.next().ok_or("missing expanded single-step BF image")?;

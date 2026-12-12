@@ -262,9 +262,17 @@ To time one pass on the release runner, run these commands from the repository r
 with the April 1981 BIOS in the launcher's media directory.
 
 ```sh
-scripts/run-80bf88.sh --build-only
+scripts/run-80bf88.sh --tape-ram --no-jit --build-only
 build/80bf88/cargo/release/bf8088-check --bench-ram-pass \
     build/80bf88/run-io.bf build/80bf88/media/5700051.bin
+```
+
+For the same pass with host RAM, use the matching image and flag.
+
+```sh
+scripts/run-80bf88.sh --no-jit --build-only
+build/80bf88/cargo/release/bf8088-check --bench-ram-pass --host-ram \
+    build/80bf88/run-host-ram.bf build/80bf88/media/5700051.bin
 ```
 
 The benchmark starts at `F000:E030` with the first bank filled with `FFh`.
@@ -343,23 +351,54 @@ raw 160 KiB PC DOS 1.00 floppy in this order.
 scripts/run-80bf88.sh /path/to/5700051.bin /path/to/BASIC100.rom /path/to/PCDOS100.img
 ```
 
-For a shorter command, place the three files under `build/80bf88/media/` with
-the names shown above, then run `scripts/run-80bf88.sh`. Set `BF88_BUILD` to
-use a different build directory. Cargo checks both release binaries on launch.
+With the three files in `build/80bf88/media/` under the names shown above,
+boot with the project defaults from the repository root.
+
+```sh
+scripts/run-80bf88.sh
+```
+
+The live machine and the scripted boot check use host RAM and the native
+Brainfuck JIT on ARM64 and x86-64. Other architectures use the optimizing
+interpreter. Select `--no-jit` to run that interpreter explicitly or
+`--tape-ram` to boot with guest memory on the BF tape. The two options can
+be combined. `--host-ram` and `--jit` still select those modes explicitly.
+
+In a paired release-interpreter run on an arm64 Mac, cold reset to the first
+`A>` took 256.4 seconds with tape RAM and 31.0 seconds with host RAM. Typing
+`DIR` and waiting for the next prompt took 132.9 and 7.1 seconds respectively.
+Both runs used the live terminal, the same boot media and immediate date entry.
+Timing began on the cold-reset screen, after the build and BF parsing.
+The shorter boot and command times are why we chose host RAM for the live machine.
+In a separate pair of host-RAM runs on the same Mac, the JIT reached the
+prompt in 29.3 seconds and the interpreter in 30.7 seconds. Both took about
+seven seconds to run `DIR` and return to the prompt.
+
+Set `BF88_BUILD` to use a different build directory. Cargo checks both
+release binaries on launch.
 During expansion, the launcher shows the active macro, call count, final byte
-count and elapsed time. It saves the log under `build/80bf88/expand.log`.
+count and elapsed time. Each image has its own build stamp and expansion log
+(`expand.log` or `expand-host-ram.log`) under the build directory.
 Later runs reuse the expanded CPU when the BFM sources and the macro
 expander match. `--build-only` warms the cache without
 requiring any boot media.
 
-Every session starts at cold reset. POST can spend several minutes with a
-blank MDA screen. The live runner uses the same optimizing Brainfuck
-interpreter as the boot check. The status line shows elapsed time, sampled CS:IP, guest
+The JIT and interpreter share the expanded CPU for the selected memory
+backend. Cargo caches their runners separately under `cargo-jit` and
+`cargo` in the build directory.
+
+Every session starts at the 8088 reset vector. On a successful boot with
+the April 1981 BIOS and PC DOS 1.00, the monochrome display stays blank
+apart from the cursor during POST. The BIOS signals success with one short
+speaker beep. The motherboard models the speaker control signals, and the
+terminal runs silently. DOS asks for the date, then prints its version banner and
+`A>`. [IBM Guide to Operations, “Telling DOS the Date” and “The DOS Prompt”](https://www.minuszerodegrees.net/manuals/IBM_5150_Guide_to_Operations_6025000_AUG81.pdf#page=81)
+
+The status line shows elapsed time, sampled CS:IP, guest
 steps per second and millions of optimized Brainfuck dispatches per second.
 The full display fits in 80 columns by 26 rows. At the DOS date prompt enter
 `8-12-81` and press Enter. At `A>` type `dir` and press Enter. Your keys go
-through the XT latch and IRQ1, and DOS echoes them into the on-tape video
-buffer. Press **Ctrl+]** to leave the emulator. The floppy is read-only.
+through the XT latch and IRQ1, and DOS echoes them into video memory. Press **Ctrl+]** to leave the emulator. The floppy is read-only.
 
 ## Cold-boot PC DOS 1.00
 
@@ -375,7 +414,7 @@ bash 80BF88/check-boot.sh /path/to/5700051.bin /path/to/BASIC100.rom /path/to/PC
 The boot replay starts at reset with 32 KiB onboard, a monochrome adapter,
 and one single-sided diskette drive. The BIOS performs POST and runs its
 original bootstrap and diskette handlers. The controller paces READ DATA from
-the mounted image, and 8237A channel 2 writes the bytes to the tape before
+the mounted image, and 8237A channel 2 writes the bytes to guest memory before
 the completion IRQ. The checker compares all 512 bytes at `0000:7C00`,
 observes the first instruction branch to `0000:7C31`, then follows the DOS
 loader through the directory reads and the 20-sector load to `0060:0000`
@@ -385,8 +424,7 @@ loader through the directory reads and the 20-sector load to `0060:0000`
 kernel. DOS loads `COMMAND.COM` from disk. The check reads the date prompt
 from monochrome VRAM and enters August 12, 1981 through the XT keyboard
 latch and IRQ1. It then types `DIR`, checks the resulting listing for known
-files, and verifies the return to `A>`. The bytes the BIOS writes to the
-video buffer on the tape are the console shown by the check.
+files, and verifies the return to `A>`. The check reads the same MDA video memory as the live console.
 
 The PCjs archive's disk image has SHA-256
 `29a4c5eb355b2bfb1dbbece96d91eabc5c1331c6299437d00dd8d862ac126eb2`.
@@ -399,11 +437,17 @@ with 512-byte sectors. Disk writes are the next milestone.
 
 The inspectable CPU source is `8088.bfm`, written in BALLS like Ripple’s original `cpu.bfm`, with named macros, lane definitions and `// MARK:` sections. A reader should be able to follow an instruction from fetch through writeback in BFM. At build time the macro expander produces the BF image that executes previously unseen 8088 machine code. The project inherits Ripple’s wrapping 16-bit BF cells. Guest bus data is eight bits wide.
 
+The live machine stores its CPU registers, flags, and scratch state in 677
+BF tape cells. The host backs the 20-bit physical address space with one
+1 MiB byte array. The board switches configure 32 KiB of conventional RAM.
+CPU instruction fetches, data accesses, diskette DMA and MDA video all see
+the same bytes.
+
 | Brainfuck CPU | Host motherboard |
 | --- | --- |
-| Registers and FLAGS, decode, effective addresses, ALU, stack, control flow and ordinary RAM reads and writes | Device registers, firmware image loading and display output |
-| Segment-plus-offset calculation, 20-bit physical wrap, RAM fetches, queue flush and refill, and device address selection | Respond to memory-mapped device and port I/O accesses, supply device status, wait states and interrupt inputs |
-| Interrupt recognition, acknowledge cycles, vector lookup, stack pushes, handler entry and return, interruptible string operations | PIC arbitration, timer, keyboard/PPI, MDA, floppy controller and DMA |
+| Decode, ALU, register and flag updates, stack and control flow | Load the BIOS and BASIC ROM images and serve physical memory |
+| Select segment registers, calculate 16-bit effective offsets, issue byte transfers, consume and flush prefetched bytes | Form the 20-bit physical address and transfer a byte through the CPU’s `DATA_BYTE` cell |
+| Issue port I/O, recognize and acknowledge interrupts, read vectors, push frames and execute handlers | Service ports, arbitrate PIC interrupts, advance the timer and run the keyboard/PPI, MDA, floppy controller and DMA |
 
 A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A floppy DMA transfer moves bytes through the host’s DMA controller. These three cases make the ownership rule easy to audit.
 
@@ -411,23 +455,20 @@ A BIOS call executes the BIOS bytes. A `REP MOVSB` executes on the BF CPU. A flo
 
 Ripple’s original `cpu.bfm` expands to zero BF input instructions. LOAD copies a cell from the RAM lane. A store to the mapped output address can execute `.`. The later RBF host makes device boundaries explicit with annotations such as `?` and `!`. Its runner rejects an executable comma. The Riplix shell reads keyboard status and consumes a queued byte when one is available. [Original CPU](../src/experiments/cpu.bfm) · [Ripple host contract](../src/ripple-asm/BF_HOST.md) · [RBF runner](../rbf/src/runner.rs) · [Shell input driver](../ports/fuzix/rbf/devices.c)
 
-80BF88 uses the same separation. Ordinary RAM is a byte map on the BF tape.
-The CPU calculates the physical address, selects a page and byte, and reads
-or writes the byte in Brainfuck. Instruction fetches see the same cells as
-data accesses. A loader can install program and firmware bytes on that tape
-before execution. An ordinary Brainfuck interpreter with a sufficiently large
-tape of wrapping 16-bit cells is the reference runtime for device-free
-programs. The standalone demo exercises this contract with one instruction.
+In the default 80BF88 image, a byte read or write uses a `?` or `!` hook at
+a nonzero BF pointer. The pointer identifies the segment and offset register
+lanes. The host reads them in place and forms the 20-bit physical address
+`((segment << 4) + offset) & 0xFFFFF`. A read fills `DATA_BYTE` and a write
+consumes it. For word transfers
+the BF CPU increments the offset between byte accesses, preserving 16-bit
+offset wrap. Cell zero is reserved for motherboard port and interrupt hooks.
+[CPU memory macros](8088.bfm) · [Host memory implementation](memory.rs)
 
-The optimizing interpreter and JIT accelerate the same Brainfuck commands
-and preserve their tape semantics. CPU execution and ordinary memory access
-remain in the Brainfuck program.
-
-The motherboard adapter will handle memory-mapped devices and port I/O.
-For a device access, BF will supply the address and any outgoing data. The
-host can return device data and pin levels. Disk DMA writes directly to
-the same tape RAM under the DMA controller’s rules. There is one copy of each
-ordinary memory byte.
+The tape-RAM reference image implements segmented addressing and ordinary
+memory transfers entirely in BF. A loader places firmware and program bytes
+on the tape before execution. Device-free programs can run on an ordinary
+Brainfuck interpreter with sufficiently many wrapping 16-bit cells. The
+standalone demo and hardware capture suite exercise this path.
 
 A keystroke enters the keyboard device asynchronously. Until then the
 motherboard continues to supply its current state, and the CPU, timer and
@@ -445,7 +486,7 @@ The historical macros already passed a scratch probe at strides 4, 8 and 12. The
 
 On Ripple II, rOS reads a buffer one byte at a time. Each byte selects a block and word address, then reads the word. A 512-byte aligned read performs 1,536 storage MMIO operations. Later Riplix submits a bulk transfer into guest memory. On the 5150, the original BIOS already programs a diskette controller and 8237 DMA channel 2. That is our bulk path. [rOS disk reader](../ripple-ii/ros/disk.c) · [Storage primitives](../runtime/mmio.c) · [Ripple bulk I/O](../docs/arch/bulk-io.md)
 
-CPU fetches, CPU stores and DMA share the tape’s physical memory map. The host may cache or mmap the disk image and batch copying when intermediate effects are unobservable. Preserve controller command/result phases, DMA page and address/count semantics, terminal count, and IRQ6. Timing-sensitive execution must expose transfer progress and bus ownership at the point the guest could observe them. Use disposable media for write tests.
+CPU fetches, CPU stores and DMA share one physical memory map in either backend. The host may cache or mmap the disk image and batch copying when intermediate effects are unobservable. Preserve controller command/result phases, DMA page and address/count semantics, terminal count, and IRQ6. Timing-sensitive execution must expose transfer progress and bus ownership at the point the guest could observe them. Use disposable media for write tests.
 
 Drive the PIT, DMA and floppy from simulated time. Report guest clock cycles per wall second, retired guest instructions, BF dispatches, bus transactions and elapsed time to prompt. Compare the literal interpreter for correctness and the optimized interpreter and JIT for throughput. Historical-speed execution at about 4.77 MHz is a measurement goal. A slower machine can still execute the right bus events on the right guest clocks. [BF engine measurements](../docs/arch/bf-cpu-performance.md)
 

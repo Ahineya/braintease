@@ -3,7 +3,24 @@ use super::*;
 #[path = "console.rs"]
 mod console;
 
+// Keep the compiled regions for the whole boot, including device stops and
+// BF instruction-batch restarts. Both engines return the same device events.
+enum Runner<'p> {
+    Interpreter(&'p Program),
+    Native(Box<bf_wasm::engine::jit::Jit<'p>>),
+}
+
+impl Runner<'_> {
+    fn run(&mut self, machine: &mut Machine, budget: u64) -> Result<Stop> {
+        Ok(match self {
+            Self::Interpreter(program) => machine.run(program, budget)?,
+            Self::Native(jit) => jit.run(machine, budget)?,
+        })
+    }
+}
+
 struct Board<'a> {
+    memory: Memory,
     timer: &'a mut TimerClock,
     pic: &'a mut pic::Controller,
     ppi: &'a mut ppi::SystemPorts,
@@ -27,8 +44,10 @@ impl Board<'_> {
         pic: &'a mut pic::Controller,
         ppi: &'a mut ppi::SystemPorts,
         conventional_bytes: u32,
+        memory: Memory,
     ) -> Board<'a> {
         Board {
+            memory,
             timer,
             pic,
             ppi,
@@ -80,7 +99,7 @@ impl Board<'_> {
         }
         self.disk.advance(clock, &mut self.dma, |address, byte| {
             if address < self.conventional_bytes {
-                machine.write_cell(ram_cell(address), u16::from(byte));
+                self.memory.write(machine, address, byte);
             }
         });
         self.pic.set_irq(6, self.disk.irq());
@@ -118,7 +137,7 @@ impl Board<'_> {
                     0x3BA => {
                         let status = self
                             .display
-                            .status(clock, |address| machine.read_cell(ram_cell(address)) as u8);
+                            .status(clock, |address| self.memory.read(machine, address));
                         self.display_status[usize::from(status)] = true;
                         status
                     }
@@ -169,12 +188,6 @@ impl Board<'_> {
     }
 }
 
-fn register(machine: &Machine, lane: usize) -> u16 {
-    (0..16).fold(0, |value, bit| {
-        value | machine.read_cell(CORE_HEADER + bit * STRIDE + lane) << bit
-    })
-}
-
 // The BF program returns after a full instruction batch with interrupts disabled.
 fn restart_batch(machine: &mut Machine) -> Result<()> {
     if machine.read_cell(STATUS) != 1 || machine.read_cell(STEP_COUNT) != 0 {
@@ -188,7 +201,7 @@ fn restart_batch(machine: &mut Machine) -> Result<()> {
 }
 
 fn reach(
-    program: &Program,
+    runner: &mut Runner,
     machine: &mut Machine,
     board: &mut Board,
     target: (u16, u16),
@@ -197,7 +210,10 @@ fn reach(
     let (target_cs, target_ip) = target;
     loop {
         let before = machine.dispatches();
-        let access = next_device_access(program, machine, 1_500_000_000)?;
+        let stop = board
+            .memory
+            .run(machine, 1_500_000_000, |m, b| runner.run(m, b))?;
+        let access = decode_device_stop(machine, stop)?;
         dispatches += machine.dispatches() - before;
         if dispatches > 30_000_000_000 {
             return Err(format!(
@@ -239,11 +255,12 @@ pub(super) fn run(
     pic: &mut pic::Controller,
     ppi: &mut ppi::SystemPorts,
 ) -> Result<()> {
+    let mut runner = Runner::Interpreter(program);
     let mut machine = Machine::new(tape.len())?;
     machine.tape_mut().copy_from_slice(tape);
     machine.write_cell(STEP_COUNT, u16::MAX);
-    let mut board = Board::new(timer, pic, ppi, ONBOARD_RAM);
-    reach(program, &mut machine, &mut board, (0xF000, 0xE33B))?;
+    let mut board = Board::new(timer, pic, ppi, ONBOARD_RAM, Memory::Tape);
+    reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE33B))?;
     let tape = machine.tape();
     assert_eq!(outcome(tape)?.regs.bx as u8, 0xAA);
     assert_eq!(board.keyboard_reads, [0xAA]);
@@ -260,16 +277,16 @@ pub(super) fn run(
     if machine.tape_len() <= ram_cell(0xF6000) {
         return Ok(());
     }
-    reach(program, &mut machine, &mut board, (0xF000, 0xE352))?;
+    reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE352))?;
     assert_eq!(board.checksums, [0x8000, 0xA000, 0xC000, 0xE000]);
     println!("PASS: original BIOS checksummed the four Cassette BASIC ROMs");
-    check_video(program, &mut machine, &mut board)?;
-    check_cassette(program, &mut machine, &mut board)?;
-    check_diskette(program, &mut machine, &mut board)
+    check_video(&mut runner, &mut machine, &mut board)?;
+    check_cassette(&mut runner, &mut machine, &mut board)?;
+    check_diskette(&mut runner, &mut machine, &mut board)
 }
 
-fn check_video(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
-    reach(program, machine, board, (0xF000, 0xE4C7))?;
+fn check_video(runner: &mut Runner, machine: &mut Machine, board: &mut Board) -> Result<()> {
+    reach(runner, machine, board, (0xF000, 0xE4C7))?;
     assert_eq!(board.display.mode(), 0x29);
     for bit in [1, 8] {
         assert!(board
@@ -299,8 +316,8 @@ fn check_video(program: &Program, machine: &mut Machine, board: &mut Board) -> R
     Ok(())
 }
 
-fn check_cassette(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
-    reach(program, machine, board, (0xF000, 0xE56A))?;
+fn check_cassette(runner: &mut Runner, machine: &mut Machine, board: &mut Board) -> Result<()> {
+    reach(runner, machine, board, (0xF000, 0xE56A))?;
     assert_eq!(board.keyboard_reads, [0xAA, 0x31, 0xAA, 0]);
     let ticks = &board.cassette_reads;
     assert_eq!(ticks.len(), 4);
@@ -319,8 +336,8 @@ fn check_cassette(program: &Program, machine: &mut Machine, board: &mut Board) -
     Ok(())
 }
 
-fn check_diskette(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
-    reach(program, machine, board, (0xF000, 0xE6F2))?;
+fn check_diskette(runner: &mut Runner, machine: &mut Machine, board: &mut Board) -> Result<()> {
+    reach(runner, machine, board, (0xF000, 0xE6F2))?;
     use fdc::Command::*;
     assert_eq!(
         board.disk.commands,
@@ -366,44 +383,43 @@ pub(super) fn boot(
     initial: &Snapshot,
     disk: Vec<u8>,
     interactive: bool,
+    jit: bool,
+    host_ram: bool,
 ) -> Result<()> {
     const BOOT_RAM: u32 = 32 * 1024;
-    let mut machine = Machine::new(tape_size(&initial.ram))?;
-    initialize(
-        machine.tape_mut(),
-        initial_core(initial, true),
-        &initial.ram,
-    );
+    let mut runner = if jit {
+        Runner::Native(Box::new(bf_wasm::engine::jit::Jit::new(program)?))
+    } else {
+        Runner::Interpreter(program)
+    };
+    let (memory, mut machine) =
+        Memory::initialize(host_ram, initial_core(initial, true), &initial.ram)?;
     machine.write_cell(IRQ_POLL, 1);
     machine.write_cell(STEP_COUNT, u16::MAX);
     let mut timer = TimerClock::new(0);
     let mut pic = pic::Controller::default();
     // Two populated banks, monochrome display, one drive, no expansion RAM.
     let mut ppi = ppi::SystemPorts::new(0x35, 0);
-    let mut board = Board::new(&mut timer, &mut pic, &mut ppi, BOOT_RAM);
+    let mut board = Board::new(&mut timer, &mut pic, &mut ppi, BOOT_RAM, memory);
     if interactive {
         board.disk.mount(disk)?;
-        return console::run(program, &mut machine, &mut board);
+        return console::run(&mut runner, &mut machine, &mut board);
     }
     board.disk.mount(disk.clone())?;
-    eprintln!("Cold reset. Running the BIOS power-on self-test (several minutes)...");
+    eprintln!("Cold reset. Running the BIOS power-on self-test...");
 
-    reach(program, &mut machine, &mut board, (0xF000, 0xE33B))?;
-    reach(program, &mut machine, &mut board, (0xF000, 0xE6F2))?;
-    verify_ram(
-        machine.tape(),
-        &[(0x413, (BOOT_RAM / 1024) as u8), (0x414, 0)],
-    );
-    assert_ne!(machine.read_cell(ram_cell(0x410)) & 1, 0);
+    reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE33B))?;
+    reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE6F2))?;
+    board
+        .memory
+        .verify(&machine, &[(0x413, (BOOT_RAM / 1024) as u8), (0x414, 0)]);
+    assert_ne!(board.memory.read(&machine, 0x410) & 1, 0);
     assert_eq!(board.checksums, [0x8000, 0xA000, 0xC000, 0xE000]);
     println!("PASS: original BIOS completed cold POST with 32 KiB and a mounted 160 KiB diskette");
 
-    reach(program, &mut machine, &mut board, (0, 0x7C00))?;
+    reach(&mut runner, &mut machine, &mut board, (0, 0x7C00))?;
     for (offset, &byte) in disk[..fdc::SECTOR_BYTES].iter().enumerate() {
-        assert_eq!(
-            machine.read_cell(ram_cell(0x7C00 + offset as u32)),
-            u16::from(byte)
-        );
+        assert_eq!(board.memory.read(&machine, 0x7C00 + offset as u32), byte);
     }
     assert_eq!(
         board.disk.commands.last(),
@@ -414,32 +430,29 @@ pub(super) fn boot(
     );
     assert_eq!(board.dma.channels()[2].count.current, 0xFFFF);
     assert_ne!(board.dma.read(8)? & 4, 0);
-    reach(program, &mut machine, &mut board, (0, 0x7C31))?;
+    reach(&mut runner, &mut machine, &mut board, (0, 0x7C31))?;
     println!("PASS: BIOS boot read through DMA channel 2 and the Brainfuck CPU executed the original disk sector's first jump");
-    reach(program, &mut machine, &mut board, (0x60, 0))?;
+    reach(&mut runner, &mut machine, &mut board, (0x60, 0))?;
     let start = 7 * fdc::SECTOR_BYTES;
     let length = 20 * fdc::SECTOR_BYTES;
     for (offset, &byte) in disk[start..start + length].iter().enumerate() {
-        assert_eq!(
-            machine.read_cell(ram_cell(0x600 + offset as u32)),
-            u16::from(byte)
-        );
+        assert_eq!(board.memory.read(&machine, 0x600 + offset as u32), byte);
     }
     println!(
         "PASS: PC DOS checked the system directory, read 20 sectors and handed off to IBMBIO.COM"
     );
-    reach(program, &mut machine, &mut board, (0xB1, 0))?;
+    reach(&mut runner, &mut machine, &mut board, (0xB1, 0))?;
     println!("PASS: IBMBIO.COM initialized the BIOS interface and entered the DOS kernel");
-    reach(program, &mut machine, &mut board, (0x2B1, 0x100))?;
+    reach(&mut runner, &mut machine, &mut board, (0x2B1, 0x100))?;
     let shell_load = physical(0x2B1, 0x100);
     for (offset, &byte) in disk[0x3000..0x3040].iter().enumerate() {
         assert_eq!(
-            machine.read_cell(ram_cell(shell_load + offset as u32)),
-            u16::from(byte)
+            board.memory.read(&machine, shell_load + offset as u32),
+            byte
         );
     }
     println!("PASS: DOS loaded COMMAND.COM from disk and entered its first instruction");
-    let date_prompt = wait_for_console(program, &mut machine, &mut board, |screen| {
+    let date_prompt = wait_for_console(&mut runner, &mut machine, &mut board, |screen| {
         screen
             .iter()
             .any(|line| line.contains("Enter today's date"))
@@ -455,7 +468,7 @@ pub(super) fn boot(
     for code in [0x09, 0x0C, 0x02, 0x03, 0x0C, 0x09, 0x02, 0x1C] {
         board.ppi.queue_key(code);
     }
-    wait_for_console(program, &mut machine, &mut board, |screen| {
+    wait_for_console(&mut runner, &mut machine, &mut board, |screen| {
         screen
             .iter()
             .rev()
@@ -466,7 +479,7 @@ pub(super) fn boot(
     for code in [0x20, 0x17, 0x13, 0x1C] {
         board.ppi.queue_key(code);
     }
-    let directory = wait_for_console(program, &mut machine, &mut board, |screen| {
+    let directory = wait_for_console(&mut runner, &mut machine, &mut board, |screen| {
         screen.iter().any(|line| line.starts_with("DONKEY"))
             && screen.iter().any(|line| line.starts_with("COMM "))
             && screen
@@ -486,7 +499,7 @@ pub(super) fn boot(
 }
 
 fn wait_for_console(
-    program: &Program,
+    runner: &mut Runner,
     machine: &mut Machine,
     board: &mut Board,
     ready: impl Fn(&[String]) -> bool,
@@ -495,11 +508,11 @@ fn wait_for_console(
     const KEYBOARD_WAIT: (u16, u16) = (0xF000, 0xE847);
     let start = cpu_clock(|index| machine.read_cell(index));
     loop {
-        reach(program, machine, board, KEYBOARD_WAIT)?;
+        reach(runner, machine, board, KEYBOARD_WAIT)?;
         if !board.ppi.keyboard_pending() {
             let screen = board
                 .display
-                .text(|address| machine.read_cell(ram_cell(address)) as u8);
+                .text(|address| board.memory.read(machine, address));
             if ready(&screen) {
                 return Ok(screen);
             }

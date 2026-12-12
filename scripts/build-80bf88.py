@@ -9,12 +9,14 @@ from tempfile import TemporaryDirectory
 from build_cache import c_dependencies, cached_step
 
 
-def main(build):
+def main(build, profile):
     scripts = Path(__file__).resolve().parent
-    source = scripts.parent / '80BF88/run-io.bfm'
+    source = scripts.parent / '80BF88' / f'{profile}.bfm'
+    host_ram = profile == 'run-host-ram'
     compiler = build / 'cargo/release/bfm'
-    image = build / 'run-io.bf'
-    log = build / 'expand.log'
+    image = build / f'{profile}.bf'
+    log = build / ('expand-host-ram.log' if host_ram else 'expand.log')
+    stamp = build / ('.cpu-host-ram.json' if host_ram else '.cpu.json')
 
     def expand():
         print(f'[80BF88] Expanding {source.name} (log: {log})', file=sys.stderr, flush=True)
@@ -34,13 +36,16 @@ def main(build):
             print('[80BF88] Waiting for another CPU build...', file=sys.stderr, flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
         inputs = [compiler, *c_dependencies(source, [source.parent])]
-        if not cached_step(build / '.cpu.json', inputs, ['expand', '--strip-comments'],
+        if not cached_step(stamp, inputs, ['expand', '--strip-comments'],
                            expand, [image]):
             print(f'[80BF88] Reusing cached Brainfuck CPU: {image}', file=sys.stderr)
 
 
 if __name__ == '__main__':
     try:
-        main(Path(sys.argv[1]).resolve())
+        profile = sys.argv[2] if len(sys.argv) > 2 else 'run-host-ram'
+        if profile not in ('run-io', 'run-host-ram'):
+            sys.exit(f'Unknown 80BF88 image: {profile}')
+        main(Path(sys.argv[1]).resolve(), profile)
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)

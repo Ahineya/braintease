@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[features]
+jit = ["bf/jit"]
+
 [dependencies]
 crossterm = "0.27"
 signal-hook = "0.3"

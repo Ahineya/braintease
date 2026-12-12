@@ -110,9 +110,10 @@ impl Screen {
         Ok(screen)
     }
 
-    fn draw(&mut self, status: &str, display: &mda::Display, machine: &Machine) -> io::Result<()> {
+    fn draw(&mut self, status: &str, board: &Board, machine: &Machine) -> io::Result<()> {
         let (width, height) = terminal::size()?;
         let rows = height.saturating_sub(1).min(25);
+        let display = &board.display;
         let cursor = display.cursor();
         // On short terminals, keep the hardware cursor in view as DOS scrolls.
         let top = cursor.map_or(0, |(_, row)| (row + 1).saturating_sub(rows));
@@ -120,7 +121,7 @@ impl Screen {
         if display.mode() & 8 != 0 {
             lines.extend(
                 display
-                    .text(|addr| machine.read_cell(ram_cell(addr)) as u8)
+                    .text(|addr| board.memory.read(machine, addr))
                     .into_iter()
                     .skip(top as usize)
                     .take(rows as usize),
@@ -171,7 +172,7 @@ impl Drop for Screen {
     }
 }
 
-pub(super) fn run(program: &Program, machine: &mut Machine, board: &mut Board) -> Result<()> {
+pub(super) fn run(runner: &mut Runner, machine: &mut Machine, board: &mut Board) -> Result<()> {
     let quit = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     for signal in [
@@ -211,7 +212,7 @@ pub(super) fn run(program: &Program, machine: &mut Machine, board: &mut Board) -
                 dispatches = 0;
                 guest_steps = 0;
             }
-            screen.draw(&status, &board.display, machine)?;
+            screen.draw(&status, board, machine)?;
             // The regression inspects these histories. Bound them in an open-ended session.
             board.keyboard_reads.clear();
             board.irq_vectors.clear();
@@ -223,7 +224,9 @@ pub(super) fn run(program: &Program, machine: &mut Machine, board: &mut Board) -
         // Yield to the terminal even while POST is running with interrupts masked.
         let before = machine.dispatches();
         let steps_before = machine.read_cell(STEP_COUNT);
-        let stop = machine.run(program, 200_000)?;
+        let stop = board
+            .memory
+            .run(machine, 200_000, |m, b| runner.run(m, b))?;
         guest_steps += u64::from(steps_before - machine.read_cell(STEP_COUNT));
         dispatches += machine.dispatches() - before;
         if stop != Stop::Budget {
