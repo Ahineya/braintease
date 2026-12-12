@@ -13,7 +13,7 @@ esac
 
 usage() {
     cat <<'HELP'
-Usage: scripts/run-80bf88.sh [--jit | --no-jit] [--skip-post | --cold-boot] [--check | --check-basica | --build-only] [BIOS BASIC DISK]
+Usage: scripts/run-80bf88.sh [--jit | --no-jit] [--skip-post | --cold-boot] [--check | --check-basica | --profile-boot | --build-only] [BIOS BASIC DISK]
 
 Boot an interactive 80BF88. Type at the DOS date prompt and A>.
 Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
@@ -24,6 +24,7 @@ Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
   --cold-boot   Run from reset, including the full BIOS power-on self-test
   --check-basica  Boot DOS, start BASICA and run PRINT 2+2
   --check       Check the DOS boot, date entry and two successive DIR commands
+  --profile-boot  Measure cold reset to A> and one DIR, including guest clocks
   --build-only  Update the release tools and expanded CPU without booting
 
 Defaults under build/80bf88/media (or $BF88_BUILD/media):
@@ -40,7 +41,7 @@ while [[ $# -gt 0 ]]; do
         --cold-boot) post=cold ;;
         --jit) jit=true ;;
         --no-jit) jit=false ;;
-        --check|--check-basica|--build-only)
+        --check|--check-basica|--profile-boot|--build-only)
             [[ "$mode" == --interactive ]] || { usage >&2; exit 2; }
             mode=$1 ;;
         --) shift; break ;;
@@ -97,6 +98,7 @@ if [[ "$jit" == true ]]; then
     set -- --jit "$@"
 fi
 runner="$target/release/bf8088-check"
+if [[ "$mode" == --profile-boot ]]; then post=cold; fi
 if [[ "$post" == cached ]]; then
     state=$(python3 "$root/scripts/cache-80bf88-post.py" "$out" "$runner" "$@")
     set -- --resume-post "$state" "$@"

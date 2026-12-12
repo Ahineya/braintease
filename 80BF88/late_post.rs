@@ -5,17 +5,77 @@ mod console;
 
 // Keep the compiled regions for the whole boot, including device stops and
 // BF instruction-batch restarts. Both engines return the same device events.
-enum Runner<'p> {
+enum Engine<'p> {
     Interpreter(&'p Program),
     Native(Box<bf_wasm::engine::jit::Jit<'p>>),
 }
 
+struct Runner<'p> {
+    engine: Engine<'p>,
+    profile: Option<BootProfile>,
+}
+
+struct BootProfile {
+    start: std::time::Instant,
+    previous: std::time::Instant,
+    clock: u32,
+    dispatches: u64,
+    native: u64,
+    bytes_out: u64,
+    bus_digest: u64,
+}
+
+impl BootProfile {
+    fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            start: now,
+            previous: now,
+            clock: 0,
+            dispatches: 0,
+            native: 0,
+            bytes_out: 0,
+            bus_digest: 0xcbf29ce484222325,
+        }
+    }
+}
+
 impl Runner<'_> {
     fn run(&mut self, machine: &mut Machine, budget: u64) -> Result<Stop> {
-        Ok(match self {
-            Self::Interpreter(program) => machine.run(program, budget)?,
-            Self::Native(jit) => jit.run(machine, budget)?,
-        })
+        let before = machine.dispatches();
+        let stop = match &mut self.engine {
+            Engine::Interpreter(program) => machine.run(program, budget)?,
+            Engine::Native(jit) => jit.run(machine, budget)?,
+        };
+        if let Some(profile) = &mut self.profile {
+            profile.dispatches += machine.dispatches() - before;
+            if let Stop::Output(byte) = stop {
+                // Covers address, data and device request bytes, including their timing.
+                let clock = cpu_clock(|i| machine.read_cell(i));
+                let event = (u64::from(clock) << 8) | u64::from(byte);
+                profile.bus_digest = (profile.bus_digest ^ event).wrapping_mul(0x100000001b3);
+                profile.bytes_out += 1;
+            }
+        }
+        Ok(stop)
+    }
+
+    fn milestone(&mut self, phase: &str, machine: &Machine) {
+        let Some(p) = &mut self.profile else { return };
+        let now = std::time::Instant::now();
+        let clock = cpu_clock(|i| machine.read_cell(i));
+        let native = match &self.engine {
+            Engine::Native(jit) => jit.stats().native_dispatches,
+            Engine::Interpreter(_) => 0,
+        };
+        eprintln!("PROFILE {phase}  wall={:.3}s  total={:.3}s  guest_clocks={}  BF_dispatches={}  native_dispatches={}  output_bytes={}  bus_digest={:016x}",
+            (now - p.previous).as_secs_f64(), (now - p.start).as_secs_f64(),
+            clock.wrapping_sub(p.clock), p.dispatches, native - p.native, p.bytes_out, p.bus_digest);
+        p.previous = now;
+        p.clock = clock;
+        p.native = native;
+        p.dispatches = 0;
+        p.bytes_out = 0;
     }
 }
 
@@ -247,7 +307,10 @@ pub(super) fn run(
     ppi: &mut ppi::SystemPorts,
     has_basic: bool,
 ) -> Result<()> {
-    let mut runner = Runner::Interpreter(program);
+    let mut runner = Runner {
+        engine: Engine::Interpreter(program),
+        profile: None,
+    };
     let mut machine = Machine::new(CORE_CELLS)?;
     machine.tape_mut().copy_from_slice(&state.core);
     machine.write_cell(STEP_COUNT, u16::MAX);
@@ -395,6 +458,7 @@ pub(super) enum BootMode {
     Interactive,
     Dos,
     Basica,
+    Profile,
 }
 
 pub(super) fn boot(
@@ -405,10 +469,10 @@ pub(super) fn boot(
     jit: bool,
     post: Post,
 ) -> Result<()> {
-    let mut runner = if jit {
-        Runner::Native(Box::new(bf_wasm::engine::jit::Jit::new(program)?))
+    let engine = if jit {
+        Engine::Native(Box::new(bf_wasm::engine::jit::Jit::new(program)?))
     } else {
-        Runner::Interpreter(program)
+        Engine::Interpreter(program)
     };
     let (mut machine, mut board) = if let Post::Resume(path) = &post {
         let mut input = io::BufReader::new(fs::File::open(path)?);
@@ -434,6 +498,10 @@ pub(super) fn boot(
         (machine, board)
     };
     board.disk.mount(disk.clone())?;
+    let mut runner = Runner {
+        engine,
+        profile: (mode == BootMode::Profile).then(BootProfile::new),
+    };
     if mode == BootMode::Interactive && !matches!(post, Post::Save(_)) {
         let resumed = matches!(post, Post::Resume(_));
         return console::run(&mut runner, &mut machine, &mut board, resumed);
@@ -443,7 +511,9 @@ pub(super) fn boot(
     } else {
         eprintln!("Cold reset. Running the BIOS power-on self-test...");
         reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE33B))?;
+        runner.milestone("early POST", &machine);
         reach(&mut runner, &mut machine, &mut board, BOOTSTRAP)?;
+        runner.milestone("remaining POST", &machine);
         verify_post(&machine, &board)?;
         println!(
             "PASS: original BIOS completed cold POST with 32 KiB and a mounted 160 KiB diskette"
@@ -513,6 +583,7 @@ pub(super) fn boot(
             .find(|line| !line.is_empty())
             .is_some_and(|line| line == "A>")
     })?;
+    runner.milestone("DOS to A>", &machine);
     println!("PASS: original COMMAND.COM reached A>");
     if mode == BootMode::Basica {
         return check_basica(&mut runner, &mut machine, &mut board);
@@ -532,10 +603,14 @@ pub(super) fn boot(
     assert!(board
         .keyboard_reads
         .ends_with(&[0x20, 0xA0, 0x17, 0x97, 0x13, 0x93, 0x1C, 0x9C]));
+    runner.milestone("DIR to A>", &machine);
     for line in directory.iter().filter(|line| !line.is_empty()) {
         println!("{line}");
     }
     println!("PASS: original PC DOS 1.00 ran DIR and returned to A>");
+    if mode == BootMode::Profile {
+        return Ok(());
+    }
     // The second line uses DOS's previous-command buffer and executes INC BH.
     for code in [0x20, 0x17, 0x13] {
         board.ppi.queue_key(code);

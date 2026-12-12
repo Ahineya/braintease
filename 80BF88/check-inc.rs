@@ -3835,12 +3835,15 @@ fn main() -> Result<()> {
         }
         return bench_ram_pass(&Program::parse(&source, true, false)?, &bios);
     }
-    if args
-        .peek()
-        .is_some_and(|arg| matches!(arg.to_str(), Some("--boot" | "--basica" | "--interactive")))
-    {
+    if args.peek().is_some_and(|arg| {
+        matches!(
+            arg.to_str(),
+            Some("--boot" | "--basica" | "--interactive" | "--profile-boot")
+        )
+    }) {
         let mode = match args.next().unwrap().to_str() {
             Some("--interactive") => late_post::BootMode::Interactive,
+            Some("--profile-boot") => late_post::BootMode::Profile,
             Some("--basica") => late_post::BootMode::Basica,
             _ => late_post::BootMode::Dos,
         };
@@ -3874,7 +3877,17 @@ fn main() -> Result<()> {
         if args.next().is_some() {
             return Err("unexpected boot argument".into());
         }
+        if mode == late_post::BootMode::Profile && !matches!(post, late_post::Post::Cold) {
+            return Err("boot profiling requires a cold reset".into());
+        }
+        let started = std::time::Instant::now();
         let program = Program::parse(&fs::read_to_string(program)?, true, false)?;
+        if mode == late_post::BootMode::Profile {
+            eprintln!(
+                "PROFILE read and parse BF  wall={:.3}s",
+                started.elapsed().as_secs_f64()
+            );
+        }
         return late_post::boot(
             &program,
             &load_bios(&bios, Some(&basic))?,
