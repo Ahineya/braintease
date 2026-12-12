@@ -195,7 +195,7 @@
 }
 #define compare_string_word {
     @select_data_segment @copy_word(#L_SI, #L_EA) @read_word(#L_DATA_SEGMENT, #L_EA, #L_OPERAND)
-    @copy_word(#L_DI, #L_EA) @read_word(#L_ES, #L_EA, #L_IMMEDIATE) @compare_operands(15, 8, 9)
+    @copy_word(#L_DI, #L_EA) @issue_operand(2) @read_word(#L_ES, #L_EA, #L_IMMEDIATE) @compare_operands(15, 8, 9)
     @advance_string_index(#L_SI) @advance_string_index(#L_SI)
     @advance_string_index(#L_DI) @advance_string_index(#L_DI)
 }
@@ -206,35 +206,40 @@
 }
 // A repeat may be interrupted between iterations while CX is nonzero.
 #define string_op(form) @set_field(#FORM, form) @set_field(#FAMILY, 5)
-#define string_cycle(transfer, single, repeated) {
-    transfer
-    @decode_byte(#REPEAT_PREFIX, 0, @charge_clocks(single))
-    @copy(#REPEAT_PREFIX, #WRITE_BACK, #CONTROL_TMP) @take_if_set(#WRITE_BACK, @charge_clocks(repeated))
-}
+// CX exhaustion and the REPE/REPNE condition take different microcode exits.
+#define string_mismatch @lane(#REP_ACTIVE, @clear) @ea_remaining(1)
 #define string_compare {
-    @decode_byte(#REPEAT_PREFIX, 1, @if_zero_flag(@lane(#REP_ACTIVE, @clear)))
-    @decode_byte(#REPEAT_PREFIX, 2, @if_not_zero_flag(@lane(#REP_ACTIVE, @clear)))
+    @decode_byte(#REPEAT_PREFIX, 1, @if_zero_flag(@string_mismatch))
+    @decode_byte(#REPEAT_PREFIX, 2, @if_not_zero_flag(@string_mismatch))
+}
+#define string_cycle(transfer, setup, single_tail, repeat_tail, single, repeated) {
+    @issue_operand(setup) transfer
+    @decode_byte(#REPEAT_PREFIX, 0, @eu_tail(single_tail) @charge_clocks(single))
+    @copy(#REPEAT_PREFIX, #WRITE_BACK, #CONTROL_TMP)
+    @take_if_set(#WRITE_BACK, @eu_tail(repeat_tail) @charge_clocks(repeated))
 }
 #define execute_string(poll) {
     @lane(#REP_ACTIVE, +)
     @copy(#REPEAT_PREFIX, #WRITE_BACK, #CONTROL_TMP)
-    @take_if_set(#WRITE_BACK, @charge_clocks(9) @lane(#REP_ACTIVE, @clear) @if_cx_nonzero(@lane(#REP_ACTIVE, +)))
+    @take_if_set(#WRITE_BACK, @charge_clocks(9) @timed_ea_tail(7) @lane(#REP_ACTIVE, @clear) @if_cx_nonzero(@lane(#REP_ACTIVE, +)))
     @lane(#REP_ACTIVE, [- @prev(#REP_ACTIVE)
-        @decode_byte(#FORM, 0, @string_cycle(@move_string_byte, 18, 17))
-        @decode_byte(#FORM, 1, @string_cycle(@move_string_word, 26, 25))
-        @decode_byte(#FORM, 2, @string_cycle(@compare_string_byte, 22, 22))
-        @decode_byte(#FORM, 3, @string_cycle(@compare_string_word, 30, 30))
-        @decode_byte(#FORM, 4, @string_cycle(@store_al, 11, 10))
-        @decode_byte(#FORM, 5, @string_cycle(@store_ax, 15, 14))
-        @decode_byte(#FORM, 6, @string_cycle(@load_al, 12, 13))
-        @decode_byte(#FORM, 7, @string_cycle(@load_ax_string, 16, 17))
-        @decode_byte(#FORM, 8, @string_cycle(@scan_string_byte, 15, 15))
-        @decode_byte(#FORM, 9, @string_cycle(@scan_string_word, 19, 19))
+        @decode_byte(#FORM, 0, @string_cycle(@move_string_byte, 3, 3, 2, 18, 17))
+        @decode_byte(#FORM, 1, @string_cycle(@move_string_word, 3, 3, 2, 26, 25))
+        @decode_byte(#FORM, 2, @string_cycle(@compare_string_byte, 4, 4, 4, 22, 22))
+        @decode_byte(#FORM, 3, @string_cycle(@compare_string_word, 4, 4, 4, 30, 30))
+        @decode_byte(#FORM, 4, @string_cycle(@store_al, 3, 3, 2, 11, 10))
+        @decode_byte(#FORM, 5, @string_cycle(@store_ax, 3, 3, 2, 15, 14))
+        @decode_byte(#FORM, 6, @string_cycle(@load_al, 3, 3, 4, 12, 13))
+        @decode_byte(#FORM, 7, @string_cycle(@load_ax_string, 3, 3, 4, 16, 17))
+        @decode_byte(#FORM, 8, @string_cycle(@scan_string_byte, 5, 4, 4, 15, 15))
+        @decode_byte(#FORM, 9, @string_cycle(@scan_string_word, 5, 4, 4, 19, 19))
         @copy(#REPEAT_PREFIX, #WRITE_BACK, #CONTROL_TMP)
         @take_if_set(#WRITE_BACK,
-            @decrement_word(#L_CX) @settle_timing @if_cx_nonzero(@lane(#REP_ACTIVE, +))
+            @decrement_word(#L_CX) @ea_remaining(2)
+            @if_cx_nonzero(@lane(#REP_ACTIVE, +) @ea_remaining(0))
             @decode_byte(#FORM, 2, @string_compare) @decode_byte(#FORM, 3, @string_compare)
             @decode_byte(#FORM, 8, @string_compare) @decode_byte(#FORM, 9, @string_compare)
+            @timed_ea_tail(0) @settle_timing
             @copy(#REP_ACTIVE, #WRITE_BACK, #CONTROL_TMP) @take_if_set(#WRITE_BACK, @instruction_boundary(poll)))
         @next(#REP_ACTIVE)])
     @retire

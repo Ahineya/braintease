@@ -681,7 +681,7 @@
 }
 #define move_string_byte {
     @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_SI)
-    @write_segmented_byte(#L_ES, #L_DI)
+    @issue_operand(1) @write_segmented_byte(#L_ES, #L_DI)
     @advance_string_index(#L_SI) @advance_string_index(#L_DI)
 }
 #define load_ax_string {
@@ -693,14 +693,14 @@
     @select_data_segment @copy_word(#L_SI, #L_OPERAND)
     @read_word(#L_DATA_SEGMENT, #L_OPERAND, #L_IMMEDIATE)
     @copy_word(#L_DI, #L_OPERAND)
-    @write_word(#L_ES, #L_OPERAND, #L_IMMEDIATE)
+    @issue_operand(1) @write_word(#L_ES, #L_OPERAND, #L_IMMEDIATE)
     @clear_word(#L_OPERAND) @clear_word(#L_IMMEDIATE)
     @advance_string_index(#L_SI) @advance_string_index(#L_SI)
     @advance_string_index(#L_DI) @advance_string_index(#L_DI)
 }
 #define compare_string_byte {
     @select_data_segment @read_segmented_byte(#L_DATA_SEGMENT, #L_SI) @unpack_byte(0, #L_OPERAND)
-    @read_segmented_byte(#L_ES, #L_DI) @unpack_byte(0, #L_IMMEDIATE)
+    @issue_operand(2) @read_segmented_byte(#L_ES, #L_DI) @unpack_byte(0, #L_IMMEDIATE)
     @compare_operands(7, 0, 1)
     @advance_string_index(#L_SI) @advance_string_index(#L_DI)
 }
