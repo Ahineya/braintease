@@ -61,7 +61,9 @@ trap during REP, POP CS, LOCK, WAIT and word I/O across port FFFFh.
 The model retains status 2 for unimplemented reserved encodings, including
 FE /2. The architectural checker starts from the supplied queue and checks
 instruction effects. The BIU regression fixture compares the final queue and
-observed bus clocks against 29 captures, including a code/data address alias.
+observed bus clocks against 656 captures. It includes a full and an empty
+queue from every opcode group, plus ten regressions covering address aliasing,
+queue refill, REP and arithmetic branches.
 Directed system tests also exercise DMA ownership and interrupt delivery. During an interrupted
 repeat the original chip saves the IP of the last prefix. With multiple prefixes,
 the order can therefore change what IRET resumes. [Intel 8086 Family User’s Manual, string instructions](https://bitsavers.trailing-edge.com/components/intel/8086/9800722-03_The_8086_Family_Users_Manual_Oct79.pdf#page=65)
@@ -112,24 +114,16 @@ and multiplexed pin levels outside the address window have separate semantics
 and are outside this check. The Rust observer supplies external bus data and
 compares results. All scheduling runs in Brainfuck.
 
-On the pinned V2 corpus, 2,954,377 of 3,007,000 final queues match.
-The elapsed clock count matches in 2,642,893 captures, and 2,636,118 match
-both the final queue and the entire checked bus trace. All captures match in
-275 of 323 opcode groups. The architectural replay passes all 323 groups.
+All 3,007,000 pinned V2 captures across 323 opcode groups match the final
+queue, elapsed clock count and complete checked bus trace. The architectural
+replay also matches all 3,007,000 captures.
 
-| Groups with timing differences | Instructions |
-| --- | --- |
-| 86–87, 8F, FF.6–7 | XCHG, POP r/m, PUSH r/m and its alias |
-| 9A, C0–C3, C8–CB, E8, EA, FF.2–5 | Near and far calls, returns and jumps, including RET aliases |
-| CC–CF | Interrupt entry and return |
-| A4–A7, AA–AF | String operations, including repeats |
-| C4–C7 | LES, LDS and immediate MOV. C6 and C7 match in 9,383 and 9,386 of 10,000 captures respectively. |
-| D4–D5, F6.4–7, F7.4–7 | AAM, AAD, multiply and divide |
-
-For example, far CALL (9A) produces the expected final queue in every capture.
-In case 0 its first stack write starts at clock 10. The chip starts it at
-clock 15 and retires in 39 clocks, compared with the model's 46. More work on
-the execution unit's sequence of bus requests is needed for these paths.
+The sequence matters even when the register results already agree. On a far
+CALL the BIU fetches the first target byte before writing the return IP to
+the stack. REP comparisons have different exits for a changed comparison
+result and an exhausted count. MUL and DIV overlap prefetch with EU work
+whose duration depends on the operand bits, including paths that fault
+before or after the division loop. [8088 microcode disassembly](https://www.reenigne.org/blog/8086-microcode-disassembled/)
 
 To regenerate the compact MIT-licensed fixture from the pinned upstream checkout:
 
@@ -579,13 +573,12 @@ target. POST checkpoints preserve the queue, sampled byte and bus phase.
 [Brainfuck prefetch](prefetch.bfm) · [Intel 8088 datasheet, p. 14](https://datasheets.chipdb.org/Intel/x86/808x/datashts/8088/231456-006.pdf#page=14)
 
 Instruction-byte consumption, displacement calculation and operand requests
-can overlap prefetch. A full queue takes two idle clocks to resume fetching.
-A write can retire while T4 still owns the bus. The CPU has explicit schedules
-for instruction families including ALU operations, shifts, stack register
-transfers and port I/O. Other instruction paths spend nominal EU clocks
-at retirement. Their bus cycles can still diverge from silicon. The corpus
-also leaves READY wait states untested.
-[Intel instruction timing tables](https://dosdays.co.uk/media/intel/1981_iAPX_86_88_Users_Manual.pdf#page=69)
+can overlap prefetch. During T2 of a code fetch, the BIU checks whether
+the in-flight byte reserves the fourth queue slot. In that case it defers
+setting up another fetch. An EU request arriving during the restart can take
+the address bus for an operand transfer. A write releases the EU at the end
+of T3 while T4 still owns the bus. The V2 captures exercise a bus with READY
+asserted throughout. [8088 bus and prefetch timing](https://martypc.blogspot.com/2024/02/the-complete-bus-logic-of-intel-8088.html)
 
 During a floppy read the board signals an active DMA channel. The BIU offers
 the bus independently of IF. At each grant the controller can transfer one due

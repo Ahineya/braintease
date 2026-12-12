@@ -1,4 +1,4 @@
-"""Project 16 captures per V2 group plus the AAM divide-error regression."""
+"""Project architectural or bus timing regressions from each pinned V2 group."""
 import argparse
 import gzip
 import json
@@ -10,9 +10,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fixtures.biu_corpus import project_timing
 from fixtures.isa_corpus import groups, project, records
 
-# Two starts per instruction family exercise both a full and an empty queue.
-BIU_GROUPS = {'03', '40', '50', '58', '74', '8B', '90', 'A1', 'A2',
-              'D0.4', 'D3.6', 'E5', 'EB', 'EF'}
+# The first two captures in each group start with full and empty queues.
+# Keep additional cases for bus phases and arithmetic branches they miss.
+BIU_EXTRA = {
+    '03': (2019,),       # CODE and MEMR return different bytes at the same address
+    'A5': (3,),          # REP with CX zero
+    'C6': (14,),         # dequeue the immediate as the final queue slot fills
+    'C7': (20, 1796),    # both alignments of the two immediate bytes
+    'D4': (277,),        # AAM with radix zero
+    'F6.5': (327,),      # signed multiply by the most-negative byte
+    'F6.6': (2,),        # unsigned quotient overflow before the division loop
+    'F7.7': (5, 14),     # late signed overflow and a successful signed division
+}
 
 
 def main():
@@ -23,15 +32,12 @@ def main():
     args = parser.parse_args()
     cases = []
     for path, group, mask in groups(args.source):
-        if args.biu and group not in BIU_GROUPS:
-            continue
         source = records(path)
         if args.biu:
             for record in islice(source, 2):
                 cases.append(project_timing(group, record, mask))
-            if group == '03':
-                # The rig returns different CODE and MEMR values at the same address.
-                case = next(r for r in source if r['idx'] == 2019)
+            for index in BIU_EXTRA.get(group, ()):
+                case = next(r for r in source if r['idx'] == index)
                 cases.append(project_timing(group, case, mask))
             continue
         for record in islice(source, 16):
@@ -40,7 +46,7 @@ def main():
             # First AAM with radix zero in this capture file.
             record = next(record for record in source if record['idx'] == 277)
             cases.append(project(group, record, mask))
-    expected = len(BIU_GROUPS) * 2 + 1 if args.biu else 323 * 16 + 1
+    expected = 323 * 2 + sum(map(len, BIU_EXTRA.values())) if args.biu else 323 * 16 + 1
     if len(cases) != expected:
         raise ValueError(f'expected the pinned V2 corpus (323 groups), read {len(cases)} cases')
     with args.output.open('wb') as out, gzip.GzipFile(filename='', fileobj=out, mode='wb', mtime=0) as zipped:
