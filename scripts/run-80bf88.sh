@@ -5,6 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 project="$root/80BF88"
 out=${BF88_BUILD:-$root/build/80bf88}
 mode=--interactive
+post=cached
 case "$(uname -m)" in
     arm64|aarch64|x86_64|amd64) jit=true ;;
     *) jit=false ;;
@@ -13,15 +14,17 @@ image_name=run-host-ram
 
 usage() {
     cat <<'HELP'
-Usage: scripts/run-80bf88.sh [--host-ram | --tape-ram] [--jit | --no-jit] [--check | --build-only] [BIOS BASIC DISK]
+Usage: scripts/run-80bf88.sh [--host-ram | --tape-ram] [--jit | --no-jit] [--skip-post | --cold-boot] [--check | --build-only] [BIOS BASIC DISK]
 
-Cold-boot an interactive 80BF88. Type at the DOS date prompt and A>.
+Boot an interactive 80BF88. Type at the DOS date prompt and A>.
 Ctrl+] exits. An 80-column terminal with 26 rows fits the screen and status.
 
   --host-ram    Use a shared 1 MiB host memory array (default)
   --tape-ram    Use the Brainfuck tape for guest memory
   --jit         Compile hot Brainfuck regions (default on ARM64 and x86-64)
   --no-jit      Use the optimizing Brainfuck interpreter
+  --skip-post   Resume at the BIOS bootstrap (default, runs POST on a cache miss)
+  --cold-boot   Run from reset, including the full BIOS power-on self-test
   --check       Run the scripted PC DOS 1.00 date and DIR regression
   --build-only  Update the release tools and expanded CPU without booting
 
@@ -35,6 +38,8 @@ HELP
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --skip-post) post=cached ;;
+        --cold-boot) post=cold ;;
         --jit) jit=true ;;
         --no-jit) jit=false ;;
         --host-ram) image_name=run-host-ram ;;
@@ -99,5 +104,13 @@ if [[ "$jit" == true ]]; then
     engine=JIT
     set -- --jit "$@"
 fi
-echo "[80BF88] Loading and optimizing the Brainfuck CPU for cold boot ($engine, $memory)..." >&2
-exec "$target/release/bf8088-check" "$mode" "$@"
+runner="$target/release/bf8088-check"
+if [[ "$post" == cached ]]; then
+    state=$(python3 "$root/scripts/cache-80bf88-post.py" "$out" "$runner" "$@")
+    set -- --resume-post "$state" "$@"
+    start="BIOS bootstrap"
+else
+    start="cold reset"
+fi
+echo "[80BF88] Starting at $start ($engine, $memory)..." >&2
+exec "$runner" "$mode" "$@"

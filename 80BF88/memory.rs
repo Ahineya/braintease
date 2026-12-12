@@ -5,19 +5,27 @@ use super::*;
 const DATA_BYTE: usize = 2;
 const BUS_POINTERS: usize = STRIDE * STRIDE;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum Memory {
     Tape,
     Host(Vec<u8>),
 }
 
 impl Memory {
+    pub(super) fn tape_cells(host: bool, image: &Ram) -> usize {
+        if host {
+            RAM_BASE.max(1 + BUS_POINTERS)
+        } else {
+            tape_size(image)
+        }
+    }
+
     pub(super) fn initialize(host: bool, core: Core, image: &Ram) -> Result<(Self, Machine)> {
+        let mut machine = Machine::new(Self::tape_cells(host, image))?;
         if !host {
-            let mut machine = Machine::new(tape_size(image))?;
             initialize(machine.tape_mut(), core, image);
             return Ok((Self::Tape, machine));
         }
-        let mut machine = Machine::new(RAM_BASE.max(1 + BUS_POINTERS))?;
         machine.tape_mut()[..RAM_BASE].copy_from_slice(&core);
         let mut bytes = vec![0; 1 << 20];
         for &(address, byte) in image {

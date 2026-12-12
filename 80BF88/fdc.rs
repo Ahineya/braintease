@@ -2,7 +2,7 @@
 use super::dma;
 use std::collections::VecDeque;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     SenseInterrupt,
     Specify(u8, u8),
@@ -17,6 +17,7 @@ const CYLINDERS: u8 = 40;
 // At 250 kbit/s on a 4.77 MHz machine, a byte arrives every ~153 clocks.
 const BYTE_CLOCKS: u32 = 153;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ReadData {
     clock: u32,
     cylinder: u8,
@@ -25,7 +26,7 @@ struct ReadData {
     byte: usize,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Drive {
     dor: u8,
     cylinder: u8,
@@ -35,6 +36,7 @@ pub struct Drive {
     in_motion: Option<(u32, u32, u8, u8)>,
     pub commands: Vec<Command>,
     step_clocks: u32,
+    #[serde(skip)] // Reattach the selected diskette at the bootstrap boundary.
     media: Option<Vec<u8>>,
     reading: Option<ReadData>,
     read_interrupt: bool,

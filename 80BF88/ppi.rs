@@ -12,6 +12,7 @@ const BAT_OK: u8 = 0xAA;
 // Enough clocks for one XT serial byte and an idle interval.
 const KEYBOARD_BYTE_CLOCKS: u32 = 5_000;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SystemPorts {
     sw1: u8,
     sw2: u8,

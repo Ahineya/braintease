@@ -172,7 +172,12 @@ impl Drop for Screen {
     }
 }
 
-pub(super) fn run(runner: &mut Runner, machine: &mut Machine, board: &mut Board) -> Result<()> {
+pub(super) fn run(
+    runner: &mut Runner,
+    machine: &mut Machine,
+    board: &mut Board,
+    resumed: bool,
+) -> Result<()> {
     let quit = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     for signal in [
@@ -188,11 +193,16 @@ pub(super) fn run(runner: &mut Runner, machine: &mut Machine, board: &mut Board)
     let mut sample = start;
     let mut dispatches = 0;
     let mut guest_steps = 0_u64;
-    let mut status = "80BF88  Cold reset  |  Ctrl+] quit".to_owned();
+    let start_state = if resumed {
+        "BIOS bootstrap"
+    } else {
+        "Cold reset"
+    };
+    let mut status = format!("80BF88  {start_state}  |  Ctrl+] quit");
     loop {
         let now = Instant::now();
         if now >= refresh {
-            if quit.load(Ordering::Relaxed) || !keyboard(board.ppi)? {
+            if quit.load(Ordering::Relaxed) || !keyboard(&mut board.ppi)? {
                 return Ok(());
             }
             if now.duration_since(sample) >= Duration::from_secs(1) {

@@ -1,6 +1,6 @@
 // The 5150 uses one edge-triggered 8259A in 8086 mode at ports 20h/21h.
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq, Clone, serde::Serialize, serde::Deserialize)]
 enum Phase {
     #[default]
     Idle,
@@ -9,7 +9,7 @@ enum Phase {
     Ready,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Controller {
     phase: Phase,
     vector_base: u8,

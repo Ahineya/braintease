@@ -19,11 +19,12 @@ impl Runner<'_> {
     }
 }
 
-struct Board<'a> {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Board {
     memory: Memory,
-    timer: &'a mut TimerClock,
-    pic: &'a mut pic::Controller,
-    ppi: &'a mut ppi::SystemPorts,
+    timer: TimerClock,
+    pic: pic::Controller,
+    ppi: ppi::SystemPorts,
     irq_vectors: Vec<u8>,
     keyboard_reads: Vec<u8>,
     checksums: Vec<u16>,
@@ -38,14 +39,14 @@ struct Board<'a> {
     nmi_enabled: bool,
 }
 
-impl Board<'_> {
-    fn new<'a>(
-        timer: &'a mut TimerClock,
-        pic: &'a mut pic::Controller,
-        ppi: &'a mut ppi::SystemPorts,
+impl Board {
+    fn new(
+        timer: TimerClock,
+        pic: pic::Controller,
+        ppi: ppi::SystemPorts,
         conventional_bytes: u32,
         memory: Memory,
-    ) -> Board<'a> {
+    ) -> Board {
         Board {
             memory,
             timer,
@@ -103,7 +104,7 @@ impl Board<'_> {
             }
         });
         self.pic.set_irq(6, self.disk.irq());
-        self.timer.drive_irq0(self.pic);
+        self.timer.drive_irq0(&mut self.pic);
         self.pic.set_irq(1, self.ppi.keyboard_irq());
         match access {
             DeviceAccess::SampleIntr => Ok(Some(u8::from(self.pic.intr()))),
@@ -179,7 +180,7 @@ impl Board<'_> {
                         .into())
                     }
                 }
-                self.timer.drive_irq0(self.pic);
+                self.timer.drive_irq0(&mut self.pic);
                 self.pic.set_irq(1, self.ppi.keyboard_irq());
                 self.pic.set_irq(6, self.disk.irq());
                 Ok(None)
@@ -259,7 +260,13 @@ pub(super) fn run(
     let mut machine = Machine::new(tape.len())?;
     machine.tape_mut().copy_from_slice(tape);
     machine.write_cell(STEP_COUNT, u16::MAX);
-    let mut board = Board::new(timer, pic, ppi, ONBOARD_RAM, Memory::Tape);
+    let mut board = Board::new(
+        timer.clone(),
+        pic.clone(),
+        ppi.clone(),
+        ONBOARD_RAM,
+        Memory::Tape,
+    );
     reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE33B))?;
     let tape = machine.tape();
     assert_eq!(outcome(tape)?.regs.bx as u8, 0xAA);
@@ -378,6 +385,28 @@ fn check_diskette(runner: &mut Runner, machine: &mut Machine, board: &mut Board)
     Ok(())
 }
 
+pub(super) enum Post {
+    Cold,
+    Save(std::path::PathBuf),
+    Resume(std::path::PathBuf),
+}
+
+const BOOT_RAM: u32 = 32 * 1024;
+const BOOTSTRAP: (u16, u16) = (0xF000, 0xE6F2);
+
+fn verify_post(machine: &Machine, board: &Board) -> Result<()> {
+    if (register(machine, CS), register(machine, IP)) != BOOTSTRAP
+        || board.conventional_bytes != BOOT_RAM
+        || board.memory.read(machine, 0x413) != (BOOT_RAM / 1024) as u8
+        || board.memory.read(machine, 0x414) != 0
+        || board.memory.read(machine, 0x410) & 1 == 0
+        || board.checksums != [0x8000, 0xA000, 0xC000, 0xE000]
+    {
+        return Err("unexpected state at the 5150 BIOS bootstrap entry".into());
+    }
+    Ok(())
+}
+
 pub(super) fn boot(
     program: &Program,
     initial: &Snapshot,
@@ -385,37 +414,66 @@ pub(super) fn boot(
     interactive: bool,
     jit: bool,
     host_ram: bool,
+    post: Post,
 ) -> Result<()> {
-    const BOOT_RAM: u32 = 32 * 1024;
     let mut runner = if jit {
         Runner::Native(Box::new(bf_wasm::engine::jit::Jit::new(program)?))
     } else {
         Runner::Interpreter(program)
     };
-    let (memory, mut machine) =
-        Memory::initialize(host_ram, initial_core(initial, true), &initial.ram)?;
-    machine.write_cell(IRQ_POLL, 1);
-    machine.write_cell(STEP_COUNT, u16::MAX);
-    let mut timer = TimerClock::new(0);
-    let mut pic = pic::Controller::default();
-    // Two populated banks, monochrome display, one drive, no expansion RAM.
-    let mut ppi = ppi::SystemPorts::new(0x35, 0);
-    let mut board = Board::new(&mut timer, &mut pic, &mut ppi, BOOT_RAM, memory);
-    if interactive {
-        board.disk.mount(disk)?;
-        return console::run(&mut runner, &mut machine, &mut board);
-    }
+    let (mut machine, mut board) = if let Post::Resume(path) = &post {
+        let mut input = io::BufReader::new(fs::File::open(path)?);
+        let cells = Memory::tape_cells(host_ram, &initial.ram);
+        let machine = Machine::read_checkpoint(program, &mut input, cells)?;
+        let board: Board = serde_json::from_reader(input)?;
+        let valid_memory = match &board.memory {
+            Memory::Host(bytes) => host_ram && bytes.len() == 1 << 20,
+            Memory::Tape => !host_ram,
+        };
+        if machine.tape_len() != cells || !valid_memory {
+            return Err("POST checkpoint memory layout differs".into());
+        }
+        verify_post(&machine, &board)?;
+        (machine, board)
+    } else {
+        let (memory, mut machine) =
+            Memory::initialize(host_ram, initial_core(initial, true), &initial.ram)?;
+        machine.write_cell(IRQ_POLL, 1);
+        machine.write_cell(STEP_COUNT, u16::MAX);
+        // Two populated banks, monochrome display, one drive, no expansion RAM.
+        let board = Board::new(
+            TimerClock::new(0),
+            pic::Controller::default(),
+            ppi::SystemPorts::new(0x35, 0),
+            BOOT_RAM,
+            memory,
+        );
+        (machine, board)
+    };
     board.disk.mount(disk.clone())?;
-    eprintln!("Cold reset. Running the BIOS power-on self-test...");
-
-    reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE33B))?;
-    reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE6F2))?;
-    board
-        .memory
-        .verify(&machine, &[(0x413, (BOOT_RAM / 1024) as u8), (0x414, 0)]);
-    assert_ne!(board.memory.read(&machine, 0x410) & 1, 0);
-    assert_eq!(board.checksums, [0x8000, 0xA000, 0xC000, 0xE000]);
-    println!("PASS: original BIOS completed cold POST with 32 KiB and a mounted 160 KiB diskette");
+    if interactive && !matches!(post, Post::Save(_)) {
+        let resumed = matches!(post, Post::Resume(_));
+        return console::run(&mut runner, &mut machine, &mut board, resumed);
+    }
+    if matches!(post, Post::Resume(_)) {
+        println!("Resumed verified POST at F000:E6F2. Running the BIOS diskette bootstrap...");
+    } else {
+        eprintln!("Cold reset. Running the BIOS power-on self-test...");
+        reach(&mut runner, &mut machine, &mut board, (0xF000, 0xE33B))?;
+        reach(&mut runner, &mut machine, &mut board, BOOTSTRAP)?;
+        verify_post(&machine, &board)?;
+        println!(
+            "PASS: original BIOS completed cold POST with 32 KiB and a mounted 160 KiB diskette"
+        );
+        if let Post::Save(path) = post {
+            use std::io::Write;
+            let mut output = io::BufWriter::new(fs::File::create(path)?);
+            machine.write_checkpoint(program, &mut output)?;
+            serde_json::to_writer(&mut output, &board)?;
+            output.flush()?;
+            return Ok(());
+        }
+    }
 
     reach(&mut runner, &mut machine, &mut board, (0, 0x7C00))?;
     for (offset, &byte) in disk[..fdc::SECTOR_BYTES].iter().enumerate() {

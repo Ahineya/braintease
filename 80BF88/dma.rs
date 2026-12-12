@@ -1,6 +1,6 @@
 // 8237A registers and the 5150 diskette DMA channel.
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Register {
     pub base: u16,
     pub current: u16,
@@ -16,13 +16,14 @@ impl Register {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Channel {
     pub address: Register,
     pub count: Register,
     pub mode: u8,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Controller {
     channels: [Channel; 4],
     high_byte: bool,

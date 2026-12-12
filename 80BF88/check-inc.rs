@@ -1671,6 +1671,7 @@ fn check_pit_latch() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, serde::Serialize, Deserialize)]
 struct TimerClock {
     refresh: pit::Channel1,
     system: pit::Channel0,
@@ -3465,11 +3466,27 @@ fn main() -> Result<()> {
         let interactive = args.next().unwrap() == "--interactive";
         let mut jit = false;
         let mut host_ram = false;
-        while let Some(flag) = args.next_if(|arg| arg == "--jit" || arg == "--host-ram") {
-            if flag == "--jit" {
-                jit = true;
-            } else {
-                host_ram = true;
+        let mut post = late_post::Post::Cold;
+        while let Some(flag) = args.next_if(|arg| {
+            matches!(
+                arg.to_str(),
+                Some("--jit" | "--host-ram" | "--save-post" | "--resume-post")
+            )
+        }) {
+            match flag.to_str() {
+                Some("--jit") => jit = true,
+                Some("--host-ram") => host_ram = true,
+                _ => {
+                    if !matches!(post, late_post::Post::Cold) {
+                        return Err("select one POST checkpoint operation".into());
+                    }
+                    let path = args.next().ok_or("missing POST checkpoint path")?.into();
+                    post = if flag == "--save-post" {
+                        late_post::Post::Save(path)
+                    } else {
+                        late_post::Post::Resume(path)
+                    };
+                }
             }
         }
         let program = args.next().ok_or("missing expanded device runner")?;
@@ -3487,6 +3504,7 @@ fn main() -> Result<()> {
             interactive,
             jit,
             host_ram,
+            post,
         );
     }
     let step_path = args.next().ok_or("missing expanded single-step BF image")?;

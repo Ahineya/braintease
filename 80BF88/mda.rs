@@ -1,6 +1,6 @@
 // The MDA's 6845 registers and status pins. The display buffer is read
 // through the motherboard's scanout view of the same Brainfuck tape RAM.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Display {
     index: u8,
     regs: [u8; 18],

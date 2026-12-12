@@ -387,7 +387,29 @@ The JIT and interpreter share the expanded CPU for the selected memory
 backend. Cargo caches their runners separately under `cargo-jit` and
 `cargo` in the build directory.
 
-Every session starts at the 8088 reset vector. On a successful boot with
+### Starting after POST
+
+The launcher and `--check` default to `--skip-post`. On the first run, the
+original BIOS executes from reset through POST. At the bootstrap entry
+`F000:E6F2`, the runner verifies the installed memory size, diskette equipment
+bit and BASIC checksums. It saves the BF execution position and tape, guest RAM,
+and motherboard state, including the interrupt controllers, timer phase, display,
+keyboard and diskette controller. Each subsequent boot restores this point,
+mounts the selected diskette and executes the original BIOS disk bootstrap.
+DOS loads from disk and asks for the date each time.
+
+The cache under `$BF88_BUILD/post/` is keyed by the contents of the runner,
+expanded CPU, BIOS, BASIC and diskette plus the selected execution options.
+CPU and device changes can affect POST. If an input changes or the saved
+file fails its checksum, the launcher runs POST again. To exercise the full
+reset path explicitly, use either command.
+
+```sh
+scripts/run-80bf88.sh --cold-boot
+scripts/run-80bf88.sh --check --cold-boot
+```
+
+On a successful cold boot with
 the April 1981 BIOS and PC DOS 1.00, the monochrome display stays blank
 apart from the cursor during POST. The BIOS signals success with one short
 speaker beep. The motherboard models the speaker control signals, and the
@@ -400,7 +422,7 @@ The full display fits in 80 columns by 26 rows. At the DOS date prompt enter
 `8-12-81` and press Enter. At `A>` type `dir` and press Enter. Your keys go
 through the XT latch and IRQ1, and DOS echoes them into video memory. Press **Ctrl+]** to leave the emulator. The floppy is read-only.
 
-## Cold-boot PC DOS 1.00
+## Test the PC DOS 1.00 boot
 
 Supply the April 24, 1981 U33 BIOS, the combined 32 KiB Cassette BASIC ROMs,
 and an original raw 160 KiB PC DOS 1.00 disk image. Use `scripts/run-80bf88.sh --check`
@@ -411,9 +433,9 @@ or pass the three paths explicitly to the original check entry point.
 bash 80BF88/check-boot.sh /path/to/5700051.bin /path/to/BASIC100.rom /path/to/PCDOS100.img
 ```
 
-The boot replay starts at reset with 32 KiB onboard, a monochrome adapter,
-and one single-sided diskette drive. The BIOS performs POST and runs its
-original bootstrap and diskette handlers. The controller paces READ DATA from
+The boot replay uses 32 KiB onboard, a monochrome adapter and one single-sided
+diskette drive. Pass `--cold-boot` before the three paths to include POST on
+every run. Both paths execute the original bootstrap and diskette handlers. The controller paces READ DATA from
 the mounted image, and 8237A channel 2 writes the bytes to guest memory before
 the completion IRQ. The checker compares all 512 bytes at `0000:7C00`,
 observes the first instruction branch to `0000:7C31`, then follows the DOS

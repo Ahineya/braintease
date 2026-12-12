@@ -1,11 +1,11 @@
 // The 5150 system timer drives IRQ0 with its gate tied high.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum SystemMode {
     TerminalCount,
     SquareWave,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Channel0 {
     mode: Option<SystemMode>,
     pending_low: Option<u8>,
@@ -131,7 +131,7 @@ impl Channel0 {
 // The 5150 refresh timer uses 8253 channel 1 with GATE held high.
 // This models its binary, low-byte-only mode 2 and count latch.
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Channel1 {
     configured: bool,
     reload: u32,
